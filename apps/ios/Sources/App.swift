@@ -39,7 +39,11 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
               let url = message.frameInfo.request.url, LocalAssets.local(url),
               url.path == LocalAssets.start.path, let fields = message.body as? [String: Any]
         else { replyHandler(nil, "Unknown source"); return }
-        replyHandler(controller.device(fields), nil)
+        if fields["op"] as? String == "liveContainer" {
+            controller.launchGuest(fields, reply: replyHandler)
+        } else {
+            replyHandler(controller.device(fields), nil)
+        }
     }
 }
 
@@ -147,6 +151,46 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
         default: return ["error": "Unknown action"]
         }
         return [:]
+    }
+
+    fileprivate func launchGuest(_ fields: [String: Any],
+                                reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
+        guard presentedViewController == nil, UIApplication.shared.applicationState == .active,
+              let name = fields["name"] as? String,
+              name.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9_ .-]{0,118}\.app\z"#,
+                         options: .regularExpression) != nil,
+              !name.contains("..") else {
+            reply(["error": "Check the guest filename and return to Mygent."], nil)
+            return
+        }
+        var parts = URLComponents()
+        parts.scheme = "livecontainer"
+        parts.host = "livecontainer-launch"
+        parts.queryItems = [URLQueryItem(name: "bundle-name", value: name)]
+        guard let url = parts.url else {
+            reply(["error": "Invalid guest filename."], nil)
+            return
+        }
+        let prompt = UIAlertController(title: "Open LiveContainer?",
+            message: "Send the guest filename \(name) to the installed handler for livecontainer://. Only continue if you trust that app.",
+            preferredStyle: .alert)
+        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
+            reply(["message": "Cancelled."], nil)
+        })
+        prompt.addAction(UIAlertAction(title: "Open", style: .default) { _ in
+            guard UIApplication.shared.applicationState == .active else {
+                reply(["error": "Return to Mygent."], nil)
+                return
+            }
+            UIApplication.shared.open(url, options: [:]) { accepted in
+                if accepted {
+                    reply(["message": "iOS accepted the link. Check the guest in LiveContainer."], nil)
+                } else {
+                    reply(["error": "No app accepted the link. Check that LiveContainer is installed."], nil)
+                }
+            }
+        })
+        present(prompt, animated: true)
     }
 
     private static func environment() -> String {

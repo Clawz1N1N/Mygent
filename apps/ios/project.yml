@@ -41,7 +41,7 @@ targets:
         basedOnDependencyAnalysis: false
         script: |
           set -eu
-          for asset in index.html app.js kernel.wasm pq.js standard.json hub.js hub.css backup.js mesh.js cloud.js mobile.js mobile.css; do
+          for asset in index.html app.js kernel.wasm pq.js standard.json hub.js hub.css backup.js mesh.js cloud.js mobile.js mobile.css ios-lab.js; do
             test -s "$SRCROOT/../web/$asset" || { echo "error: missing web/$asset"; exit 1; }
           done
         inputFiles:

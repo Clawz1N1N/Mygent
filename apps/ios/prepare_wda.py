@@ -1,0 +1,45 @@
+"""Prepare a clean, pinned Xcode workspace for manual signing and testing."""
+from pathlib import Path
+from subprocess import PIPE, run
+import sys
+import xml.etree.ElementTree as ET
+
+REVISION = "532b093ce86376ad0130d225a8a122171564b38e"
+REPO = "https://github.com/appium/appium-ios.git"
+
+
+def configure(scheme):
+    tree = ET.parse(scheme)
+    test = tree.find("TestAction")
+    if test is None or test.get("shouldUseLaunchSchemeArgsEnv") != "YES":
+        raise ValueError("Review the upstream scheme before running tests")
+    for key, value in (("USE_IP", "127.0.0.1"), ("USE_PORT", "8100")):
+        var = tree.find(f"LaunchAction/EnvironmentVariables/EnvironmentVariable[@key='{key}']")
+        if var is None or var.get("value") != f"$({key})" or var.get("isEnabled") != "YES":
+            raise ValueError("Unexpected upstream network defaults")
+        var.set("value", value)
+    tree.write(scheme, encoding="UTF-8", xml_declaration=True)
+
+
+def prepare(folder):
+    folder.mkdir()
+    def git(*args):
+        return run(["git", *args], cwd=folder, check=True, text=True, stdout=PIPE).stdout.strip()
+
+    git("init")
+    git("sparse-checkout", "init", "--cone")
+    git("sparse-checkout", "set", "packages/webdriveragent")
+    git("fetch", "--depth=1", REPO, REVISION)
+    git("checkout", "--detach", "FETCH_HEAD")
+    if git("rev-parse", "HEAD") != REVISION:
+        raise ValueError("Unexpected source revision")
+    project = folder / "packages/webdriveragent/WebDriverAgent.xcodeproj"
+    configure(project / "xcshareddata/xcschemes/WebDriverAgentRunner.xcscheme")
+    print("Open in Xcode, review loopback settings and select your development team")
+    print(project.resolve())
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 apps/ios/prepare_wda.py NEW_DIRECTORY")
+    prepare(Path(sys.argv[1]).expanduser())
