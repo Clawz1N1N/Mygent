@@ -1,29 +1,26 @@
-# Локальні моделі Hugging Face
+# Hugging Face model catalog
 
-Відкрийте каталог і виберіть «Встановити». Для першої спроби підійде SmolLM2-135M-Instruct Q4_K_M (105 МБ). Для LiquidAI LFM3-1.7B Q4_K_M знадобиться 1,10 ГБ лише на файл. За кнопкою «Використати» Mygent вибирає локальну модель для чату. У розділі «На пристрої» можна видалити завантажений файл.
+Open the catalog to browse public GGUF repositories. The initial search asks Hugging Face for models with up to **9 billion parameters** and sorts by downloads. Drag the slider or type a value in billions. For example, 0.135 means 135 million parameters. The input accepts increments of 0.001B and extends the slider for larger values. Select **Any size** to include models with missing counts.
 
-## Пошук і приватність
+## Explore results
 
-- Добірка з дев’яти репозиторіїв входить у застосунок. Початковий фільтр включає моделі до 9 мільярдів параметрів. Для моделей без відомої кількості параметрів виберіть «Усі розміри».
-- Поле пошуку фільтрує показаний список на пристрої. «Шукати на HF» або Enter надсилає запит у відкритий каталог Hugging Face. Застосунок бере до 50 публічних результатів GGUF для генерації тексту й сортує вибірку за назвою, параметрами, завантаженнями чи вподобаннями. У результатах пошуку відкрийте «Вибрати файл GGUF», щоб отримати розміри та доступні варіанти.
-- Кнопка встановлення завантажує файл без ключа API та без cookies. Hugging Face та його CDN бачать мережеву адресу й запитаний файл. Назва автора веде на сторінку моделі з умовами ліцензії. Добірка містить метадані, ваги розповсюджують самі автори.
-- Кожен файл прив’язаний до ревізії Git. Перед записом у IndexedDB перевіряються розмір, SHA-256 із LFS і сигнатура GGUF. Перевірка підтверджує цілісність отриманих байтів. Зважайте на репутацію автора й сумісність моделі. Перерване встановлення доведеться почати заново.
+- Online search sends the model or author text to Hugging Face after a short typing pause. Press Enter or **Search Hub** to submit immediately. The query also requests the current size range and sort order. You can sort by downloads, likes, ascending or descending parameter count, or name.
+- Each scan follows up to five pages of 100 results using the Hub's next-page cursor. **Scan next 500** continues from the last page. **Pause scan** and closing the dialog halt the current search. **Show more** displays more of the matches already loaded without contacting the Hub.
+- The scanned count includes duplicate and unavailable rows. Matches count unique public repositories with pinned revisions that pass the local checks. An architecture filter applies to the loaded results. The Hub can report inaccurate counts, particularly for companion vision encoders. Mygent excludes obvious conflicts under a size limit.
+- **On device** lists installed models regardless of the online size limit. **Offline examples** lists nine pinned examples only when explicitly selected. Their metadata is bundled but a new installation still needs network access. When offline, the catalog starts on the installed list.
 
-## Автономна робота
+## Install and use
 
-Дочекайтеся готовності PWA до автономної роботи. Ваги лишаються у сховищі цього браузера для конкретного сайту, порту й профілю. Очищення даних сайту або нестача місця можуть призвести до їх втрати. На мобільному пристрої дія «У файли» окремо експортує копію для інших застосунків і не встановлює її для чату.
+Choose **Choose GGUF file** to inspect available files at the displayed revision. Check the author's model page for licensing and suitability. A parameter count does not tell you the download size or required memory. Compatible text models can be installed from a single GGUF file up to 3 GiB. The public catalog also lists other architectures and tasks that the built-in engine cannot run.
 
-Для генерації Mygent читає локальний Blob і запускає wllama 4.0.0 (llama.cpp) у Worker на CPU через WebAssembly. Код і обидві збірки Wasm, зокрема сумісна для браузерів без JSPI, постачаються разом із застосунком. Обробка чату локальним рушієм не потребує зовнішньої служби. Контекст становить 4096 токенів, відповідь обмежена 768 токенами. Для довгих діалогів можна почати новий чат.
+Installing downloads the file from Hugging Face or its CDN without account credentials. The service receives your IP address, search parameters and requested file. Before saving to IndexedDB, Mygent checks the file size, GGUF signature and LFS SHA-256. These checks verify file integrity. Choose a trusted author. Restart interrupted downloads from the beginning.
 
-Потрібен актуальний браузер із підтримкою WebAssembly SIMD, Worker, Streams та IndexedDB. Вбудований текстовий режим приймає окремі файли GGUF до 3 ГіБ для відомих архітектур. Частини розділених моделей, адаптери та мультимедійні проєктори відфільтровано. Реальний запуск залежить від сумісності квантування, шаблону чату, лімітів WebView та обсягу доступної оперативної пам’яті. На слабших пристроях обирайте меншу модель.
+Use **Set as dispatcher** to select an installed model for routing. **Use in chat** selects it for conversation. **Remove** deletes the local copy. Mobile file export keeps a separate copy outside the browser.
 
-## Порада після збою
+## Offline operation and checks
 
-У «Сповіщення і відновлення» увімкніть локального помічника й виберіть встановлену модель GGUF. Вибір діє до перезавантаження вкладки. Після помилки помічник отримує лише категорію збою. Повідомлення чату, ключі та вихідний текст помилки залишаються поза запитом. Ліміт становить 8 токенів і 6,5 секунди на пораду. Mygent відображає лише заздалегідь підготовлені підказки. Зміну профілю, повтор запиту чи іншу дію виконуєте ви. Якщо відповідь недоступна або не розпізнана, відображається стандартна підказка.
+Installed weights belong to the current browser profile, site and port. Clearing site data or running short of disk space can remove them. Let the app finish caching its offline assets. Local inference uses wllama in a WebAssembly worker with CPU execution. Compatibility depends on architecture, quantization, chat template, WebAssembly SIMD, browser limits and available RAM.
 
-## Відтворення збірки та перевірка
-
-- `npm ci` та `node tools/build-catalog.mjs` збирають JS і копіюють Wasm із зафіксованих npm-залежностей. Повідомлення про ліцензії MIT міститься в `apps/web/engine-runtime.js`.
-- `node tools/build-catalog-data.mjs` вручну оновлює список із Hugging Face. Перед публікацією перевірте нові ревізії, назви файлів і хеші. Звичайна збірка не оновлює добірку.
-- `node --test tests/catalog.mjs` перевіряє фільтри, метадані, цілісність, скасування та запити без облікових даних.
-- Для перевірки генерації задайте `CHROMIUM_PATH` до Chromium, `MYGENT_GGUF=hub` для завантаження SmolLM2 або шлях до відповідного локального GGUF. Запустіть `node --test tests/catalog-inference.mjs`. Тест використовує тимчасовий профіль, встановлює модель через інтерфейс, вимикає мережу, перезавантажує сторінку з кешу Service Worker, генерує текст і видаляє модель. Для окремого тесту LFM3 додайте `MYGENT_LFM3=1` і забезпечте достатню пам’ять.
+- `npm ci` and `node tools/build-catalog.mjs` bundle the runtime and WebAssembly assets. The runtime includes the MIT license.
+- `node tools/build-catalog-data.mjs` updates only the pinned examples. Review revisions and hashes before release.
+- `node --test tests/catalog*.mjs` runs metadata, pagination, validation and integrity checks. Set `CHROMIUM_PATH` for the browser interaction test. Set `MYGENT_GGUF` to the local pinned SmolLM2 Q4_K_M file or `hub` for the optional install and offline inference test. Set `MYGENT_LFM3=1` to test the pinned LFM3 model instead.

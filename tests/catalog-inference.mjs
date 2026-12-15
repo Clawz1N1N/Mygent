@@ -46,16 +46,18 @@ test("GGUF runs offline after install, reload and network shutdown",{skip:!fixtu
   if(fixture!=="hub") await page.route(fileURL(repo,file),route=>route.fulfill({
     status:302,headers:{"access-control-allow-origin":"*",location:page.url()+"fixture"}
   }));
+  await page.route("https://huggingface.co/api/models?*",route=>route.abort());
   await page.evaluate(async()=>{
     window.addEventListener("mygent:model-installed",e=>window.chosen=e.detail.model);
     (await import("./catalog.js")).mountCatalog(document.querySelector("#root"));
   });
-  assert.equal(await page.getByLabel("Межа параметрів").inputValue(),"9");
-  await page.getByLabel("Пошук моделі").fill(repo.id);
+  assert.equal(await page.getByLabel("Maximum billions of parameters").inputValue(),"9");
+  await page.getByRole("button",{name:"Offline examples"}).click();
+  await page.getByLabel("Search models").fill(repo.id);
   assert.equal(await page.locator(".cat-card").count(),1);
   assert.ok(await page.locator("dialog").evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  await page.getByRole("button",{name:/Встановити/}).click();
-  await page.getByRole("button",{name:"Використати"}).click({timeout:150000});
+  await page.getByRole("button",{name:/Install ·/}).click();
+  await page.getByRole("button",{name:"Use in chat"}).click({timeout:150000});
   const id=await page.evaluate(()=>window.chosen);
   assert.equal(id,"gguf:"+file.sha256);
   await page.context().setOffline(true);
