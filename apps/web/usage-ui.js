@@ -1,15 +1,17 @@
+import {t} from './lang.js';
 import {$, node} from './ui.js';
 import {estimate, totals} from './usage.js';
 import {presets} from './providers.js';
 
-const number = new Intl.NumberFormat('uk-UA');
-const compact = new Intl.NumberFormat('uk-UA', {notation:'compact', maximumFractionDigits:1});
-const clock = new Intl.DateTimeFormat('uk-UA', {hour:'2-digit', minute:'2-digit'});
-const full = new Intl.DateTimeFormat('uk-UA', {dateStyle:'medium', timeStyle:'medium'});
-const seconds = ms => ms == null ? '' : ms < 1000 ? ms + ' мс' : number.format(Math.round(ms / 100) / 10) + ' с';
+const number = new Intl.NumberFormat('en-US');
+const compact = new Intl.NumberFormat('en-US', {notation:'compact', maximumFractionDigits:1});
+const clock = new Intl.DateTimeFormat('en-US', {hour:'2-digit', minute:'2-digit'});
+const full = new Intl.DateTimeFormat('en-US', {dateStyle:'medium', timeStyle:'medium'});
+const seconds = ms => ms == null ? '' : ms < 1000 ? ms + ' ms' : number.format(Math.round(ms / 100) / 10) + ' s';
 const names = new Map(presets.map(p => [p.id, p.label]));
 const service = a => names.get(a.provider) ?? a.provider;
 const alias = a => a.label && a.label !== service(a) ? service(a) + ' · ' + a.label : service(a);
+const labelFor = key => t(key === 'cached' ? 'cache' : key);
 const join = values => values.filter(Boolean).join(' · ');
 
 function value(t, key, fmt = number) {
@@ -22,17 +24,18 @@ function value(t, key, fmt = number) {
 
 function breakdown(t, short = false) {
   const fmt = short ? compact : number;
-  return join(['Вхід ' + value(t, 'input', fmt), 'Вихід ' + value(t, 'output', fmt), 'Кеш ' + value(t, 'cached', fmt)]);
+  return join(['input','output','cached'].map(key => labelFor(key) + ' ' + value(t, key, fmt)));
 }
 
 function table(records) {
   const t = totals(records);
   const grid = node('div', null, 'token-grid');
-  for (const [key, name] of [['input','Вхід'], ['output','Вихід'], ['cached','Кеш']]) {
+  for (const key of ['input','output','cached']) {
     const cell = node('div');
-    cell.append(node('small', name), node('strong', value(t, key)));
+    cell.append(node('small', labelFor(key)), node('strong', value(t, key)));
     if (t.estimated[key]) cell.append(node('small', number.format(t[key]) + ' + ≈' + number.format(t.estimated[key])));
-    if (key === 'cached' && t.unknownCache) cell.append(node('small', 'Немає даних для ' + t.unknownCache + ' зап.'));
+    if (key === 'cached' && t.unknownCache)
+      cell.append(node('small', 'Missing data for ' + t.unknownCache + (t.unknownCache === 1 ? ' call' : ' calls')));
     grid.append(cell);
   }
   return grid;
@@ -44,47 +47,47 @@ export function metadata(m, accounts) {
   const details = node('div');
   info.append(title, details);
   if (m.time == null) {
-    title.textContent = 'Час і токени невідомі';
-    details.textContent = 'Повідомлення без збереженої статистики.';
+    title.textContent = 'Time and token counts unavailable';
+    details.textContent = 'No statistics saved for this message.';
     return info;
   }
   const time = node('time', clock.format(m.time));
   time.dateTime = new Date(m.time).toISOString();
   time.title = full.format(m.time);
   title.append(time);
-  details.append(node('div', full.format(m.time) + ' · Символів ' + number.format(m.content.length)));
+  details.append(node('div', full.format(m.time) + ' · Characters ' + number.format(m.content.length)));
   if (m.role === 'user') {
-    title.append(' · ' + (m.command ? 'Локальна команда' : '≈' + number.format(estimate(m.content)) + ' ток.'));
-    if (m.files) title.append(' · Файлів ' + m.files);
-    if (!m.command) details.append(node('small', 'Оцінка тексту повідомлення. Увесь вхід моделі враховано раз у статистиці відповіді.'));
+    title.append(' · ' + (m.command ? 'Local command' : '≈' + number.format(estimate(m.content)) + ' tokens'));
+    if (m.files) title.append(' · Files ' + m.files);
+    if (!m.command) details.append(node('small', 'Message text estimate. The reply records the full model input once.'));
   } else {
     const calls = m.usage ?? m.archivedUsage ?? [];
     const models = [...new Set(calls.map(r => r.model))];
     const result = calls.length ? join([models.join(', '), breakdown(totals(calls))]) :
-      m.usage || m.archivedUsage ? 'Локально · без моделі' : 'Токени невідомі';
-    title.append(' · ' + join([result, seconds(m.elapsed), m.interrupted && 'Перервано']));
+      m.usage || m.archivedUsage ? 'Local · no model' : 'Unknown token count';
+    title.append(' · ' + join([result, seconds(m.elapsed), m.interrupted && 'Interrupted']));
     for (const r of calls) {
       const account = accounts.find(a => a.id === r.accountId);
-      const origin = account ? alias(account) : r.provider ? service(r) + ' · колишній профіль' : 'Архів';
-      details.append(node('strong', join([origin, r.model, seconds(r.elapsed), !r.complete && 'Неповна відповідь'])));
+      const origin = account ? alias(account) : r.provider ? service(r) + ' · former profile' : 'Archive';
+      details.append(node('strong', join([origin, r.model, seconds(r.elapsed), !r.complete && 'Incomplete response'])));
       details.append(node('div', breakdown(totals([r]))));
       details.append(node('small', join([
-        r.estimated.length === 2 ? 'Оцінка за довжиною тексту' : r.estimated.length ? 'Дані сервісу й оцінка ≈' : 'Дані сервісу',
-        r.written != null && 'Записано в кеш ' + number.format(r.written),
-        r.reasoning != null && 'З них на міркування ' + number.format(r.reasoning),
+        r.estimated.length === 2 ? 'Estimated from text length' : r.estimated.length ? 'Provider counts and estimates ≈' : 'Provider counts',
+        r.written != null && 'Cache writes ' + number.format(r.written),
+        r.reasoning != null && 'Reasoning tokens ' + number.format(r.reasoning),
       ])));
     }
-    if (calls.length) details.append(node('small', 'Кеш входить у вхід. Риска означає, що сервіс не передав даних.'));
+    if (calls.length) details.append(node('small', 'Input includes cached tokens. A dash marks unavailable data.'));
   }
   return info;
 }
 
 function windowName(w, key) {
   const mins = w.windowDurationMins;
-  if (!mins) return key === 'primary' ? 'Основне вікно' : 'Додаткове вікно';
-  if (mins === 10080) return 'Тиждень';
-  if (mins % 1440 === 0) return mins / 1440 + ' дн.';
-  return mins % 60 ? mins + ' хв' : mins / 60 + ' год';
+  if (!mins) return key === 'primary' ? 'Primary window' : 'Secondary window';
+  if (mins === 10080) return 'Week';
+  if (mins % 1440 === 0) return mins / 1440 + ' days';
+  return mins % 60 ? mins + ' min' : mins / 60 + ' hr';
 }
 function used(w) {
   return Number.isFinite(w.usedPercent) ? number.format(w.usedPercent) + '%' : '—';
@@ -94,7 +97,7 @@ const windows = item => ['primary','secondary'].filter(k => item?.[k]).map(k => 
 }));
 function subscription(box, state, refresh, label) {
   const row = node('div', null, 'row');
-  const button = node('button', state.checking ? 'Перевіряю…' : 'Оновити', 'push');
+  const button = node('button', state.checking ? 'Checking…' : 'Refresh', 'push');
   button.disabled = state.checking;
   button.onclick = refresh;
   row.append(node('strong', 'ChatGPT · '+label), button);
@@ -102,16 +105,16 @@ function subscription(box, state, refresh, label) {
   const status = state.status;
   if (state.error) box.append(node('small', state.error));
   if (!status) return;
-  const access = status.login !== 'chatgpt' ? 'Немає входу через ChatGPT' :
-    status.ordinaryUsageAllowed === false ? 'Запити заблоковано' :
-    status.ordinaryUsageAllowed ? 'Запити дозволені' : 'Доступ не підтверджено';
-  box.append(node('small', join([access, 'Перевірено ' + full.format(state.at)])));
+  const access = status.login !== 'chatgpt' ? 'Signed out of ChatGPT' :
+    status.ordinaryUsageAllowed === false ? 'Requests blocked' :
+    status.ordinaryUsageAllowed ? 'Requests permitted' : 'Access unconfirmed';
+  box.append(node('small', join([access, 'Checked ' + full.format(state.at)])));
   let any = false;
   for (const item of [status, ...(status.additional ?? [])]) {
     for (const w of windows(item)) {
       any = true;
       const reset = w.resetsAt * 1000;
-      const label = join([item.name ?? 'Codex', w.name, 'Використано ' + used(w)]);
+      const label = join([item.name ?? 'Codex', w.name, 'Used ' + used(w)]);
       box.append(node('div', label, 'quota-label'));
       if (Number.isFinite(w.usedPercent)) {
         const bar = node('progress');
@@ -120,28 +123,28 @@ function subscription(box, state, refresh, label) {
         bar.setAttribute('aria-label', label);
         box.append(bar);
       }
-      if (reset > 0 && reset < 8640000000000000) box.append(node('small', 'Оновлення ' + full.format(reset)));
+      if (reset > 0 && reset < 8640000000000000) box.append(node('small', 'Resets ' + full.format(reset)));
     }
   }
-  if (!any) box.append(node('small', 'Сервіс не передав вікон квоти.'));
+  if (!any) box.append(node('small', 'The service did not report any quota windows.'));
 }
 
-const apiFields = {requests:'Запити',tokens:'Токени','input-tokens':'Вхід','output-tokens':'Вихід'};
+const apiFields = {requests:'Requests',tokens:'Tokens','input-tokens':'input','output-tokens':'output'};
 function accountDetails(a, records, limits) {
   const section = node('details', null, 'usage-account');
-  const heading = node('summary', join([alias(a), a.enabled === false && 'вимкнено']));
-  heading.append(node('small', records.length ? breakdown(totals(records)) : 'Без запитів · ' + a.model));
+  const heading = node('summary', join([alias(a), a.enabled === false && 'disabled']));
+  heading.append(node('small', records.length ? breakdown(totals(records)) : 'No requests · ' + a.model));
   section.append(heading);
   if (a.provider === 'codex') {
-    section.append(node('small', 'Профіль CLI · '+(a.cliProfile||'типовий вхід')));
+    section.append(node('small', 'CLI profile · '+(a.cliProfile||'default login')));
   } else if (limits?.api.length) {
-    section.append(node('strong', 'Залишок за лімітами API · ' + full.format(limits.at)));
+    section.append(node('strong', 'API limits remaining · ' + full.format(limits.at)));
     for (const l of limits.api) section.append(node('small', join([
-      apiFields[l.field], number.format(l.remaining) + ' з ' + number.format(l.limit), l.reset && 'Оновлення ' + l.reset,
+      l.field.endsWith('-tokens') ? labelFor(apiFields[l.field]) : apiFields[l.field], number.format(l.remaining) + ' of ' + number.format(l.limit), l.reset && 'Resets ' + l.reset,
     ])));
   } else {
     const local = ['local-hf','browser','ollama'].includes(a.provider);
-    section.append(node('small', local ? 'Локально без підписки' : 'Немає даних про ліміти API.'));
+    section.append(node('small', local ? 'Local · no subscription' : 'No API limit data.'));
   }
   const byModel = new Map();
   for (const r of records) {
@@ -149,14 +152,110 @@ function accountDetails(a, records, limits) {
     byModel.get(r.model).push(r);
   }
   for (const [model, calls] of byModel) {
-    section.append(node('strong', model + ' · Запитів ' + calls.length), table(calls));
+    section.append(node('strong', model + ' · Requests ' + calls.length), table(calls));
   }
   return section;
+}
+
+// Local calendar boundaries keep a late-night reply on the right day through DST changes.
+function periodStart(time, weekly) {
+  const d = new Date(time);
+  d.setHours(0, 0, 0, 0);
+  if (weekly) d.setDate(d.getDate() - (d.getDay() + 6) % 7);
+  return d;
+}
+
+function series(chats, weekly, now) {
+  const last = periodStart(now, weekly);
+  const count = weekly ? 8 : 7;
+  const buckets = new Map();
+  for (let i = count - 1; i >= 0; i--) {
+    const start = new Date(last);
+    start.setDate(start.getDate() - i * (weekly ? 7 : 1));
+    buckets.set(+start, []);
+  }
+  for (const chat of chats) for (const m of chat.messages) {
+    if (!m.usage?.length || !Number.isFinite(m.time) || m.time > now) continue;
+    buckets.get(+periodStart(m.time, weekly))?.push(...m.usage);
+  }
+  return Array.from(buckets, ([start, calls]) => {
+    const stats = totals(calls);
+    const input = stats.input + stats.estimated.input;
+    const output = stats.output + stats.estimated.output;
+    return {start, stats, requests:calls.length, input, output, total:input + output};
+  });
+}
+
+const dates = new Intl.DateTimeFormat('en-US', {month:'short', day:'numeric'});
+const dayName = new Intl.DateTimeFormat('en-US', {weekday:'short'});
+const weekDate = new Intl.DateTimeFormat('en-US', {month:'numeric', day:'numeric'});
+function chart(chats, state) {
+  const box = node('section', null, 'usage-chart');
+  const head = node('div', null, 'row');
+  const title = node('strong');
+  const plot = node('div', null, 'usage-plot');
+  const legend = node('div', null, 'usage-legend');
+  const detail = node('output');
+  detail.setAttribute('aria-live', 'polite');
+  const daily = node('button', 'Daily', 'push');
+  const weekly = node('button', 'Weekly');
+  head.append(title, daily, weekly);
+  for (const key of ['input','cached','output']) legend.append(node('span', labelFor(key), 'series-' + key));
+  box.append(head, legend, plot, detail);
+
+  function render() {
+    title.textContent = state.weekly ? 'Last 8 weeks' : 'Last 7 days';
+    daily.setAttribute('aria-pressed', String(!state.weekly));
+    weekly.setAttribute('aria-pressed', String(state.weekly));
+    plot.replaceChildren();
+    const now = Date.now();
+    const data = series(chats, state.weekly, now);
+    const peak = Math.max(1, ...data.map(d => d.total));
+    const selected = data.find(d => d.start === state.selected) ?? data.findLast(d => d.requests) ?? data.at(-1);
+
+    for (const d of data) {
+      const end = new Date(d.start);
+      end.setDate(end.getDate() + 6);
+      const period = state.weekly ? dates.formatRange(d.start, Math.min(+end, now)) : dates.format(d.start);
+      const column = node('button', null, 'usage-column');
+      const stack = node('span', null, 'usage-stack');
+      // Shade only the reported cache subset. Missing cache counts stay unclassified.
+      const cached = Math.min(d.input, d.stats.cached);
+      for (const [key, count] of [['output',d.output], ['input',d.input-cached], ['cached',cached]]) {
+        const part = node('span', null, 'series-' + key);
+        part.style.height = (100 * count / peak) + '%';
+        stack.append(part);
+      }
+      const estimate = d.stats.estimated.input || d.stats.estimated.output ? '≈' : '';
+      const total = estimate + number.format(d.total);
+      const summary = join([period, total + ' tokens', breakdown(d.stats), 'Requests ' + d.requests]);
+      column.setAttribute('aria-label', summary);
+      column.setAttribute('aria-pressed', String(d === selected));
+      column.title = summary;
+      column.append(node('span', estimate + compact.format(d.total)), stack,
+        node('span', (state.weekly ? weekDate : dayName).format(d.start)));
+      column.onclick = () => {
+        state.selected = d.start;
+        for (const other of plot.children) other.setAttribute('aria-pressed', String(other === column));
+        detail.textContent = summary;
+      };
+      plot.append(column);
+      if (d === selected) detail.textContent = summary;
+    }
+  }
+  daily.onclick = weekly.onclick = e => {
+    state.weekly = e.currentTarget === weekly;
+    state.selected = null;
+    render();
+  };
+  render();
+  return box;
 }
 
 export function initUsage(chats, current, route) {
   const open = $('usageOpen'), dialog = $('usageDialog'), body = $('usageBody');
   const sessions = new Map(), rates = new Map();
+  const chartState = {weekly:false, selected:null};
   const connected = () => {
     const list = new Map();
     for (const a of route.accounts()) {
@@ -176,22 +275,23 @@ export function initUsage(chats, current, route) {
     }
     const t = totals(records);
     const subscriptions = connected();
-    const summary = subscriptions.map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + used(w)).join(' · ')||'ліміти')).join(' | ');
+    const summary = subscriptions.map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + used(w)).join(' · ')||'limits')).join(' | ');
     open.replaceChildren(node('span', breakdown(t, true), 'usage-wide'),
-      node('span', '↓' + value(t,'input',compact) + ' ↑' + value(t,'output',compact) + ' К ' + value(t,'cached',compact), 'usage-narrow'));
+      node('span', '↓' + value(t,'input',compact) + ' ↑' + value(t,'output',compact) + ' C ' + value(t,'cached',compact), 'usage-narrow'));
     if (summary) open.append(node('small', 'Codex · ' + summary));
-    open.title = join(['Використання токенів у збережених чатах', breakdown(t), summary && 'Використано ' + summary]);
+    open.title = join(['Token usage across saved chats', breakdown(t), summary && 'Used ' + summary]);
     open.setAttribute('aria-label', open.title);
     if (!dialog.open) return;
     const expanded = new Set(Array.from(body.querySelectorAll('details[open]'), el => el.dataset.id));
-    body.replaceChildren(node('strong','Усі збережені чати · Запитів ' + records.length), table(records));
-    if (active.length) body.append(node('small', 'Цей чат · ' + breakdown(totals(active))));
-    body.append(node('p', 'Кеш уже входить у вхід. ≈ позначає оцінку за довжиною тексту, ≥ — відому частину кешу, риска — відсутність даних. Команди, імпортовані повідомлення та повідомлення без статистики не враховано.'));
+    body.replaceChildren(node('strong','All saved chats · Requests ' + records.length), table(records));
+    if (active.length) body.append(node('small', 'This chat · ' + breakdown(totals(active))));
+    body.append(chart(chats, chartState));
+    body.append(node('p', 'Input includes cached tokens. ≈ marks estimates, ≥ marks partial cache counts and a dash marks missing data. Commands, imports and messages without statistics are excluded.'));
     for(const entry of subscriptions)subscription(body,entry.state,()=>refresh(entry),entry.label);
-    body.append(node('h3', 'Акаунти й моделі'));
+    body.append(node('h3', 'Accounts and models'));
     const groups = new Map(route.accounts().map(a => [a.id,{a, records:[]}]));
     for (const r of records) {
-      if (!groups.has(r.accountId)) groups.set(r.accountId, {a:{provider:r.provider, label:'Колишній профіль'}, records:[]});
+      if (!groups.has(r.accountId)) groups.set(r.accountId, {a:{provider:r.provider, label:'Former profile'}, records:[]});
       groups.get(r.accountId).records.push(r);
     }
     for (const [id, group] of groups) {
@@ -204,7 +304,7 @@ export function initUsage(chats, current, route) {
   async function refresh({key, state:codex}) {
     if (codex.checking) return;
     if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') {
-      codex.error = 'Для перевірки підписки запустіть mygent codex на комп’ютері.';
+      codex.error = 'Start mygent codex on your computer to check the subscription.';
       return draw();
     }
     codex.error = '';
@@ -217,7 +317,7 @@ export function initUsage(chats, current, route) {
         body:'{}', redirect:'error', credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(15000),
       });
       if (response.status === 409) {
-        codex.error = 'Codex зайнятий. Оновіть дані після відповіді.';
+        codex.error = 'Codex is busy. Refresh after the response.';
         return;
       }
       const status = response.ok && (await response.json()).result;
@@ -225,7 +325,7 @@ export function initUsage(chats, current, route) {
       codex.status = status;
       codex.at = Date.now();
     } catch {
-      codex.error = 'Не вдалося оновити ліміти. Перевірте запуск mygent codex і вхід у CLI.';
+      codex.error = 'Could not refresh limits. Check that mygent codex is running and you are signed in to the CLI.';
     } finally {
       codex.checking = false;
       draw();
