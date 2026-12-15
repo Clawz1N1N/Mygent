@@ -3,11 +3,11 @@ import {hybrid} from './pq.js'
 import {b64,un64,payload} from './backup.js'
 const enc=new TextEncoder(), protocol='mygent-webrtc-v1', chunk=12288
 function parse(text,type){
-  if(text.length>65536)throw Error('Завелике запрошення')
+  if(text.length>65536)throw Error('Invitation too large')
   const d=JSON.parse(text)
   if(d.protocol!==protocol||d.type!==type||typeof d.sdp!=='string'||typeof d.key!=='string'
      ||!Number.isSafeInteger(d.expires)||Date.now()>d.expires||d.expires>Date.now()+610000
-     ||un64(d.key).length!==(type==='offer'?1216:1120))throw Error('Перевірте тип і строк дії коду')
+     ||un64(d.key).length!==(type==='offer'?1216:1120))throw Error('Check code type and expiry')
   return d
 }
 export async function channelKeys(secret,a,b){
@@ -26,15 +26,15 @@ function nonce(n){
   return iv
 }
 export class Peer {
-  constructor({status,compare,receive,receiveFile}){
-    if(!globalThis.RTCPeerConnection)throw Error('WebRTC недоступний')
-    Object.assign(this,{status,compare,receive,receiveFile,out:0,inc:0,parts:[]})
+  constructor({status,compare,receive,receiveFile,receiveLive}){
+    if(!globalThis.RTCPeerConnection)throw Error('WebRTC unavailable')
+    Object.assign(this,{status,compare,receive,receiveFile,receiveLive,out:0,inc:0,parts:[]})
     this.pc=new RTCPeerConnection({iceServers:[]})
     this.dc=this.pc.createDataChannel('mygent',{negotiated:true,id:0,ordered:true})
     this.pc.onconnectionstatechange=()=>{
       if(['failed','disconnected'].includes(this.pc.connectionState)){
         this.close()
-        status('Немає зв’язку. Перевірте прямий маршрут і створіть нове запрошення.')
+        status('Connection lost. Check the direct route and create a new invitation.')
       }
     }
     this.dc.binaryType='arraybuffer'
@@ -48,7 +48,7 @@ export class Peer {
     await this.pc.setLocalDescription(description)
     const deadline=Date.now()+15000
     while(this.pc.iceGatheringState!=='complete'){
-      if(Date.now()>deadline||this.closed)throw Error('Час пошуку маршруту вичерпано')
+      if(Date.now()>deadline||this.closed)throw Error('Route discovery timed out')
       await new Promise(r=>setTimeout(r,50))
     }
     const {type,sdp}=this.pc.localDescription
@@ -69,7 +69,7 @@ export class Peer {
   }
   async finish(text){
     const b=parse(text,'answer')
-    if(!this.invite||this.invite.expires<Date.now()||this.tx)throw Error('Створіть нове запрошення')
+    if(!this.invite||this.invite.expires<Date.now()||this.tx)throw Error('Create a new invitation')
     const secret=hybrid.decapsulate(un64(b.key),this.pair.secretKey)
     this.pair.secretKey.fill(0)
     await this.pc.setRemoteDescription({type:'answer',sdp:b.sdp})
@@ -83,13 +83,13 @@ export class Peer {
   }
   update(){
     if(this.closed)return
-    if(!this.tx||this.dc.readyState!=='open'){this.status('Очікую пряме з’єднання…');return}
+    if(!this.tx||this.dc.readyState!=='open'){this.status('Waiting for a direct connection…');return}
     this.ready=this.local&&this.remote
-    this.status(this.ready?'З’єднано напряму · ML-KEM-768 + X25519':
-      this.local?'Очікую підтвердження іншого пристрою':'Звірте коди обох екранів')
+    this.status(this.ready?'Connected · ML-KEM-768 + X25519':
+      this.local?'Waiting for peer confirmation':'Compare both screen codes')
   }
   async confirm(){
-    if(!this.tx||this.dc.readyState!=='open')throw Error('Канал ще не відкритий')
+    if(!this.tx||this.dc.readyState!=='open')throw Error('Channel not open yet')
     if(this.local)return
     this.local=true
     await this.write(new Uint8Array([0]))
@@ -102,22 +102,35 @@ export class Peer {
     return this.sendBytes(payload(snapshot),1)
   }
   async sendFile(file){
-    if(!file||file.size>5*1024**2)throw Error('Виберіть файл до 5 МіБ')
+    if(!file||file.size>5*1024**2)throw Error('Choose a file up to 5 MiB')
     const name=enc.encode(file.name)
-    if(name.length>255||!name.length)throw Error('Скоротіть назву файлу')
+    if(name.length>255||!name.length)throw Error('Shorten the file name')
     const bytes=new Uint8Array(1+name.length+file.size)
     bytes[0]=name.length
     bytes.set(name,1)
     bytes.set(new Uint8Array(await file.arrayBuffer()),name.length+1)
     return this.sendBytes(bytes,3)
   }
+  async sendLive(packet){
+    const data=enc.encode(JSON.stringify(packet))
+    if(!data.length||data.length>32768)throw Error('Live packet too large')
+    return this.sendBytes(data,5)
+  }
   async sendBytes(data,type){
-    if(!this.ready||this.busy)throw Error('Обидва пристрої мають підтвердити коди')
+    if(!this.ready||this.closed)throw Error('Disconnected')
+    if((this.queued||0)>=12)throw Error('Transfer queue full')
+    this.queued=(this.queued||0)+1
+    const next=(this.outgoing||Promise.resolve()).then(()=>this.transfer(data,type))
+    this.outgoing=next.catch(()=>{})
+    try{await next}finally{this.queued--}
+  }
+  async transfer(data,type){
+    if(!this.ready||this.busy)throw Error('Confirm codes on both devices')
     this.busy=true
     try{
       for(let start=0;start<data.length;start+=chunk){
         while(this.dc.bufferedAmount>262144){
-          if(this.closed)throw Error('Канал закрито')
+          if(this.closed)throw Error('Channel closed')
           await new Promise(r=>setTimeout(r,20))
         }
         const bytes=data.subarray(start,start+chunk)
@@ -133,8 +146,8 @@ export class Peer {
     if(!this.rx||!(bytes instanceof ArrayBuffer)||bytes.byteLength>chunk+17)throw Error()
     const data=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:nonce(this.inc++)},this.rx,bytes))
     if(data.length===1&&data[0]===0&&!this.remote){this.remote=true;this.update();return}
-    if(!this.ready||data.length<2||![1,2,3,4].includes(data[0]))throw Error()
-    const file=data[0]>2,last=data[0]%2===0
+    if(!this.ready||data.length<2||![1,2,3,4,5,6].includes(data[0]))throw Error()
+    const file=Math.floor((data[0]-1)/2),last=data[0]%2===0
     if(this.parts.length&&this.file!==file)throw Error()
     this.file=file
     if(this.parts.length>=512||(!last&&data.length!==chunk+1))throw Error()
@@ -142,6 +155,11 @@ export class Peer {
     if(last){
       const blob=new Blob(this.parts)
       this.parts=[]
+      if(file===2){
+        if(blob.size>32768)throw Error()
+        this.receiveLive?.(JSON.parse(await blob.text()))
+        return
+      }
       if(!file)return this.receive(JSON.parse(await blob.text()))
       const n=new Uint8Array(await blob.slice(0,1).arrayBuffer())[0]
       if(!n||n+1>blob.size||blob.size-n-1>5*1024**2)throw Error()
@@ -157,6 +175,6 @@ export class Peer {
     this.parts=[]
     clearTimeout(this.timeout)
     this.dc.close();this.pc.close()
-    this.status('Канал закритий')
+    this.status('Channel closed')
   }
 }

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {existsSync} from 'node:fs'
 import {chromium} from 'playwright-core'
 
-test('User sees the exact role recipients before sending and can cancel without a request',
+test('User sees the exact role recipients before sending and can cancel without a generation request',
   {skip:!process.env.CHROMIUM_PATH,timeout:30000},async t=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
@@ -13,6 +13,8 @@ test('User sees the exact role recipients before sending and can cancel without 
   // Fulfill only static resources from the workspace. No real endpoint is contacted.
   await page.route('**/*',route=>{
     const url=new URL(route.request().url())
+    if(url.href==='http://127.0.0.1/bridge/status'&&route.request().method()==='POST'&&route.request().postData()==='{}')
+      return route.fulfill({json:{result:{login:'chatgpt',ordinaryUsageAllowed:true}}})
     if(url.origin!=='http://127.0.0.1'||route.request().method()!=='GET'||
       !/^\/[\w.-]+\.(js|css|html|wasm|svg|json|webmanifest)$/.test(url.pathname)){
       unexpected.push(url.pathname)

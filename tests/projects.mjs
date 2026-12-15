@@ -1,0 +1,103 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {retrieve,noteCommand} from '../apps/web/notes.js'
+import {chromium} from 'playwright-core'
+
+test('Memory respects scopes, whole-note budgets, exact removal and pinning',()=>{
+  const scopes=[['chat','!Prefer concise replies\norange orchard'],['project','Orange orchard\nOrange blue'],['all','Another subject']]
+  const result=retrieve(scopes,'orange')
+  assert.equal(result.split('\n').length,3)
+  assert.match(result,/^\[chat\] Prefer concise replies/)
+  assert.match(result,/\[project\] Orange blue/)
+  assert.doesNotMatch(result,/Another/)
+  assert.equal(noteCommand('/forget @project Orange blue',scopes).value,'Orange orchard')
+  assert.equal(noteCommand('/remember short note',scopes).scope,'chat')
+  assert.equal(noteCommand('/recall @all',scopes).message,'[all] Another subject')
+  assert.throws(()=>noteCommand('/remember @project test',[scopes[0]]))
+  assert.equal(retrieve([['chat','!'+ '多'.repeat(3000)]],'test'),'')
+})
+
+test('Persistent project folders isolate chat, project and profile notes, move and delete by row',
+ {skip:!process.env.MYGENT_TEST_URL},async t=>{
+   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+   t.after(()=>browser.close())
+   const p=await browser.newPage()
+   p.setDefaultTimeout(10000)
+   p.on('dialog',async d=>d.accept())
+   const errors=[]
+   p.on('pageerror',e=>errors.push(e.message))
+   await p.goto(process.env.MYGENT_TEST_URL)
+   await p.waitForFunction(()=>!!document.querySelector('#composer').onsubmit)
+   assert.equal(await p.locator('#chatMemory').isVisible(),false)
+   assert.equal(await p.locator('#model option').count(),2)
+   await p.click('#newProject')
+   await p.fill('#projectName','Design')
+   await p.click('#projectForm .primary')
+   await p.locator('#title').filter({hasText:'Design'}).waitFor()
+   async function send(command){
+     const n=await p.locator('article.assistant').count()
+     await p.fill('#prompt',command)
+     await p.click('#send')
+     await p.locator('article.assistant').nth(n).locator('summary').first().waitFor()
+     return p.locator('article.assistant .content').last().textContent()
+   }
+   await send('/remember local only')
+   await send('/remember @project shared')
+   await send('/remember @all global')
+   await p.click('.folderRow [title="New project chat"]')
+   assert.equal(await send('/recall'),'[project] shared\n[all] global')
+   await p.click('#fresh')
+   assert.equal(await send('/recall'),'[all] global')
+   await p.reload()
+   await p.waitForSelector('#history .chatRow')
+   assert.equal(await p.locator('.chatRow.nested').count(),2)
+   const item=p.locator('.chatRow:not(.nested)')
+   await item.hover()
+   await item.locator('select').selectOption({label:'Design'})
+   await p.locator('.chatRow.nested').nth(2).waitFor()
+   const first=p.locator('.chatRow').first()
+   await first.hover()
+   await first.locator('[title="Delete chat"]').click()
+   await p.waitForFunction(()=>document.querySelectorAll('.chatRow').length===2)
+   await p.click('[title="Edit project"]')
+   await p.click('#dropProject')
+   await p.locator('.folderRow').waitFor({state:'detached'})
+   assert.equal(await p.locator('.chatRow').count(),2)
+   await p.hover('#plugins')
+   await p.waitForSelector('[data-panel="plugins"] .popover')
+   assert.deepEqual(errors,[])
+ })
+
+test('Web MCP lists and invokes a tool once after consent, handles SSE and disconnect',
+ {skip:!process.env.MYGENT_TEST_URL},async t=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const p=await browser.newPage()
+  p.setDefaultTimeout(10000)
+  const methods=[]
+  await p.route('https://server.invalid/mcp',async route=>{
+    const req=route.request(),body=req.postDataJSON()
+    assert.equal(req.headers().authorization,'Bearer test')
+    methods.push(body.method)
+    const headers={'Access-Control-Allow-Origin':'*','Access-Control-Expose-Headers':'Mcp-Session-Id','Mcp-Session-Id':'sample'}
+    if(body.method!=='initialize')assert.equal(req.headers()['mcp-session-id'],'sample')
+    if(body.method==='notifications/initialized')return route.fulfill({status:202,headers})
+    if(body.method==='tools/call')return route.fulfill({headers,contentType:'text/event-stream',body:'data: '+JSON.stringify({id:body.id,jsonrpc:'2.0',result:{text:'Result received'}})+'\n\n'})
+    return route.fulfill({headers,json:{id:body.id,jsonrpc:'2.0',result:body.method==='initialize'?{protocolVersion:'2025-06-18'}:{tools:[{name:'test',inputSchema:{type:'object'}}]}}})
+  })
+  await p.goto(process.env.MYGENT_TEST_URL)
+  await p.waitForFunction(()=>!!document.querySelector('#mcp').onclick)
+  await p.click('#mcp')
+  await p.getByLabel('Server URL').fill('https://server.invalid/mcp')
+  await p.getByLabel('Bearer token (optional)').fill('test')
+  await p.getByRole('button',{name:'Connect',exact:true}).click()
+  const run=p.getByRole('button',{name:'Run tool'})
+  p.once('dialog',d=>d.dismiss())
+  await run.click()
+  p.once('dialog',d=>d.accept())
+  await run.click()
+  await p.getByText('Result received',{exact:false}).waitFor()
+  await p.getByRole('button',{name:'Disconnect'}).click()
+  assert.equal(await p.locator('#mcp .panelCount').textContent(),'0')
+  assert.deepEqual(methods,['initialize','notifications/initialized','tools/list','tools/call'])
+})

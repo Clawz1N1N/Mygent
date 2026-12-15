@@ -1,12 +1,12 @@
 <!doctype html>
-<html lang="uk">
+<html lang="en">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self' https: blob: http://localhost:* http://127.0.0.1:*; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Mygent — агент у вашому браузері. Завантажуйте локальні моделі Hugging Face, працюйте з файлами та зберігайте історію на власному пристрої.">
-<title>Mygent · Локальний ШІ-агент</title>
+<meta name="description" content="Your personal agent. Run local models, organize projects and connect your devices.">
+<title>Mygent · Personal AI agent</title>
 <link rel="icon" href="mark.svg">
 <link rel="manifest" href="app.webmanifest">
 <link rel="stylesheet" href="style.css">
@@ -14,121 +14,225 @@
 <link rel="stylesheet" href="usage.css">
 <link rel="stylesheet" href="catalog.css">
 <link rel="stylesheet" href="mobile.css">
+<link rel="stylesheet" href="dispatcher.css">
+<link rel="stylesheet" href="budgets.css">
+<link rel="stylesheet" href="control.css">
+<link rel="stylesheet" href="speech.css">
+<link rel="stylesheet" href="api-discovery.css">
+<link rel="stylesheet" href="registry.css">
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="provider-strip.css">
 <script type="module" src="app.js"></script>
 <script type="module" src="workspace.js"></script>
 </head>
 <body>
-<button id="shade" aria-label="Закрити меню" tabindex="-1"></button>
+<button id="shade" aria-label="Close menu" tabindex="-1"></button>
 <aside id="rail">
   <div class="row brand"><img src="mark.svg" width="30" height="30" alt="">Mygent
-    <button class="icon push" data-icon="panel" id="collapse" title="Згорнути меню"></button>
+    <button class="icon push" data-icon="panel" id="collapse" title="Hide sidebar"></button>
   </div>
   <nav>
-    <button id="fresh" class="primary" data-icon="plus">Новий чат</button>
-    <button id="openCatalog" data-icon="download">Каталог Hugging Face</button>
-    <button id="models" data-icon="box">Моделі й акаунти</button>
-    <button id="profile" data-icon="brain">Пам’ять і навички</button>
-    <button id="devices" data-icon="devices">Пристрої та плагіни<small id="directBadge" hidden></small></button>
+    <button id="fresh" data-icon="compose"><span data-t="new">New chat</span></button>
+    <button id="search" data-icon="search"><span data-t="search">Search chats</span><kbd>Ctrl K</kbd></button>
+    <input id="query" hidden placeholder="Search chats" aria-label="Search chats" type="search">
   </nav>
-  <div class="row history-title">Історія <button class="icon push" data-icon="search" id="search" title="Шукати в історії"></button></div>
-  <input id="query" hidden placeholder="Пошук у чатах" aria-label="Пошук у чатах" type="search">
+  <div class="row history-title"><span data-t="projects">Projects</span><button id="newProject" class="icon push" data-icon="folderPlus" title="New project"></button></div>
   <div id="history"></div>
-  <div class="row foot"><span class="avatar" data-icon="user"></span>
-    <div><strong>Мій профіль</strong><small id="storage">На цьому пристрої</small><small id="offlineState" role="status"></small></div>
-    <button id="theme" class="icon push" data-icon="moon" title="Змінити тему"></button>
+  <section id="connections">
+    <div class="row history-title" data-t="workspace">Workspace</div>
+    <div data-panel="devices"><button id="devices" data-icon="devices"><span data-t="devices">Devices</span><small id="directBadge" hidden></small></button></div>
+    <div data-panel="mcp"><button id="mcp" data-icon="mcp">MCP</button></div>
+    <div data-panel="plugins"><button id="plugins" data-icon="box"><span data-t="plugins">Plugins</span></button></div>
+    <div data-panel="backups"><button id="backups" data-icon="cloud"><span data-t="backup">Backups</span></button></div>
+    <div data-panel="skills"><button id="profile" data-icon="spark"><span data-t="skills">Skills</span></button></div>
+  </section>
+  <div class="row foot">
+    <button id="models" data-icon="settings"><span data-t="settings">Settings</span></button>
+    <button id="theme" class="icon push" data-icon="moon" title="Theme"></button>
   </div>
+  <small id="storage" hidden></small><small id="offlineState" role="status"></small>
 </aside>
 <main>
   <header class="row">
-    <button class="icon" id="expand" data-icon="panel" title="Відкрити меню"></button>
-    <button class="icon" id="back" data-icon="back" title="До чату" hidden></button>
+    <button class="icon" id="expand" data-icon="panel" title="Show sidebar"></button>
+    <button class="icon" id="back" data-icon="back" title="Back to chat" hidden></button>
     <img src="mark.svg" width="24" height="24" alt="Mygent" id="compactLogo">
-    <strong id="title">Новий чат</strong>
-    <button id="usageOpen" class="push">Використання</button>
-    <button id="mode" data-icon="shield" title="Про режим Б">Режим Б</button>
-    <button id="erase" class="icon" data-icon="trash" title="Видалити чат" hidden></button>
+    <strong id="title">New chat</strong>
+    <button id="chatMemory" data-icon="brain" hidden><span data-t="memory">Memory</span></button>
+    <button id="usageOpen" class="push">Usage</button>
   </header>
   <section id="chat" class="start">
-    <div id="feed" role="log" aria-label="Повідомлення" aria-live="polite" hidden></div>
+    <div id="feed" role="log" aria-label="Messages" aria-live="polite" hidden></div>
     <div id="intro">
       <canvas width="1100" height="290" aria-hidden="true"></canvas>
-      <h1>З чого почнемо?</h1>
+      <h1 data-t="heading">What can I help with?</h1>
     </div>
     <div id="dock">
+      <section id="livePanel" hidden>
+        <div class="row"><label for="coordinator">Run from</label><select id="coordinator"></select><button id="showLive">Activity</button></div>
+        <output id="liveStatus"></output>
+        <div id="liveFeed" hidden></div>
+      </section>
+      <small id="execution" aria-live="polite" hidden></small>
       <div id="notice" role="status" hidden></div>
       <form id="composer">
         <div class="row" id="files"></div>
-        <textarea id="prompt" rows="1" placeholder="Напишіть завдання або /help" aria-label="Повідомлення" required maxlength="64000"></textarea>
+        <textarea id="prompt" rows="1" placeholder="Ask Mygent anything…" aria-label="Message" required maxlength="64000"></textarea>
         <div class="row controls">
           <input type="file" hidden multiple id="file">
-          <button type="button" class="icon" id="attach" data-icon="clip" title="Додати текстові файли"></button>
+          <button type="button" class="icon" id="attach" data-icon="plus" title="Add files"></button>
+          <button type="button" id="openFiles" class="icon" data-icon="terminal" title="Files and terminal"></button>
+          <label id="runMode" class="row" data-icon="route">
+            <select id="mode" aria-label="Mode">
+              <option value="auto" data-t="auto">Auto</option>
+              <option value="chat" data-t="chat">Chat</option>
+              <option value="agent" data-t="agent">Agent</option>
+              <option value="team" data-t="team">Team</option>
+              <option value="parallel">Parallel</option>
+              <option value="screen" data-t="screen">Screen</option>
+              <option value="local" data-t="commands">Commands</option>
+            </select>
+          </label>
+          <button type="button" class="icon" id="openControl" data-icon="control" title="Computer use"></button>
           <label id="picker" class="row" data-icon="box">
             <span id="choice"></span><span data-icon="down"></span>
-            <select id="model" aria-label="Вибрати модель"></select>
+            <select id="model" aria-label="Choose a model"></select>
           </label>
-          <button class="icon push" id="send" type="submit" data-icon="up" title="Надіслати"></button>
+          <select id="effort" hidden aria-label="Reasoning"></select>
+          <button type="button" class="icon" id="mic" data-icon="mic" title="Voice input"></button>
+          <button class="icon" id="send" type="submit" data-icon="up" title="Send"></button>
         </div>
       </form>
       <div id="starters" class="row">
-        <button data-icon="terminal" id="commands">Команди</button>
-        <button data-icon="file" id="read">Аналіз файлу</button>
-        <button data-icon="spark" id="skillLink">Додати навичку</button>
+        <button data-icon="terminal" id="commands"><span data-t="commands">Commands</span></button>
+        <button data-icon="file" id="read"><span data-t="analyze">Analyze a file</span></button>
+        <button data-icon="spark" id="skillLink"><span data-t="skills">Skills</span></button>
       </div>
       <small id="destination"></small>
     </div>
   </section>
   <div id="hubWrap" hidden><div id="hub"></div></div>
+  <div id="providerStrip"></div>
 </main>
+<dialog id="fileDialog" class="filePanel">
+  <div class="row"><h2>Files &amp; terminal</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
+  <div class="row fileBar"><button id="diskPrivate">Project files</button><button id="diskMount">Open folder</button>
+    <label class="row push"><input type="checkbox" id="agentFiles">Agent access with review</label>
+  </div>
+  <small id="diskLabel"></small>
+  <div class="fileGrid">
+    <div id="fileTree"></div>
+    <div>
+      <input id="filePath" placeholder="notes.txt" aria-label="File path" spellcheck="false">
+      <textarea id="fileText" aria-label="Editor" spellcheck="false" placeholder="Write or import a text file…" dir="auto"></textarea>
+      <div class="row fileBar">
+        <button id="newText">New</button><label class="importLabel">Import<input id="importText" type="file" hidden></label>
+        <button id="exportText">Download</button><button id="attachText">Attach</button><button id="saveText" class="primary push">Save</button>
+      </div>
+    </div>
+  </div>
+  <div class="row"><strong>Terminal</strong><small>Browser commands · no OS processes</small></div>
+  <pre id="terminalLog" role="log"></pre>
+  <form class="row" id="terminalForm"><input id="terminalCommand" aria-label="Terminal command" placeholder="ls | sort" autocomplete="off" spellcheck="false"><button>Run</button></form>
+</dialog>
+<dialog id="editReview" class="filePanel">
+  <h2>Review edit</h2><p id="changeFile"></p>
+  <h3>Before</h3><pre id="beforeText"></pre><h3>After</h3><pre id="afterText"></pre>
+  <div class="row"><button data-close>Cancel</button><button id="applyEdit" class="primary push">Apply and verify</button></div>
+</dialog>
 <dialog id="catalogDialog" aria-labelledby="catalogHeading">
-  <div class="row"><h2 id="catalogHeading">Каталог Hugging Face</h2><button class="icon push" data-close data-icon="x" title="Закрити"></button></div>
+  <div class="row"><h2 id="catalogHeading">Hugging Face</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
   <div id="catalogRoot"></div>
 </dialog>
 <dialog id="usageDialog" aria-labelledby="usageHeading">
-  <div class="row"><h2 id="usageHeading">Використання</h2><button class="icon push" data-close data-icon="x" title="Закрити"></button></div>
+  <div class="row"><h2 id="usageHeading">Usage</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
   <div id="usageBody"></div>
 </dialog>
-<dialog id="settings">
-  <div class="row"><h2>Моделі й акаунти</h2><button class="icon push" data-icon="x" data-close title="Закрити"></button></div>
-  <div id="accounts"></div>
-  <button data-icon="plus" id="add">Додати акаунт</button>
-  <p>Автоматичний перехід діє лише для позначених резервних акаунтів у наведеній черзі. Ключі API зникають після перезавантаження вкладки.</p>
+<dialog id="settings" aria-labelledby="settingsTitle">
+  <div class="row"><h2 id="settingsTitle" data-t="settings">Settings</h2><button class="icon push" data-icon="x" data-close title="Close"></button></div>
+  <div class="settingsLayout">
+    <div class="settingsNav">
+      <button data-page="models" data-icon="box" class="active"><span data-t="models">Models</span></button>
+      <button data-page="voice" data-icon="mic"><span data-t="voice">Voice input</span></button>
+      <button data-page="general" data-icon="settings"><span data-t="general">General</span></button>
+      <button id="openDispatcher" data-icon="route"><span data-t="dispatcher">Dispatcher</span></button>
+      <button id="limitsLink" data-icon="graph"><span data-t="limits">Limits</span></button>
+    </div>
+    <div class="settingsContent">
+      <section data-screen="models">
+        <div class="modelTabs" role="tablist">
+          <button role="tab" data-tab="local" data-t="local">Local</button>
+          <button role="tab" data-tab="api" aria-selected="true">API</button>
+          <button role="tab" data-tab="oauth">OAuth</button>
+        </div>
+        <div id="localOptions" hidden>
+          <div id="installedModels"></div>
+          <div class="row"><button class="primary" id="openCatalog" data-icon="download">Hugging Face</button><button id="addRuntime">Ollama</button><button id="addBrowser">Browser AI</button></div>
+        </div>
+        <div id="oauthOptions" hidden></div>
+        <div id="accounts"></div>
+        <button data-icon="plus" id="add" data-t="add">Add model</button>
+        <p id="routeHelp">Only accounts marked as backups can receive a rerouted request. API keys stay in this tab until reload.</p>
+      </section>
+      <section data-screen="voice" id="voiceSettings" hidden></section>
+      <section data-screen="general" hidden>
+        <label><span data-t="language">Language</span><select id="language"></select></label>
+        <label class="row"><input type="checkbox" id="motion"><span data-t="motion">Animate the start screen</span></label>
+        <details><summary>Prompt extensions</summary><p>Enable instructions or tools from trusted installed plugins. Each version requires separate approval.</p><div id="promptAddons"></div></details>
+        <button id="policyLink" data-icon="shield">Privacy and controls</button>
+        <small>Mygent 0.3.0</small>
+      </section>
+    </div>
+  </div>
+</dialog>
+<dialog id="memoryDialog">
+  <div class="row"><h2 data-t="memory">Memory</h2><button class="icon push" data-icon="x" data-close title="Close"></button></div>
+  <p id="memoryCaption">Only relevant notes from these scopes will accompany your next request. Leave out sensitive data.</p>
+  <div id="memoryScopes"></div>
+  <button class="primary push" id="saveMemory" data-t="save">Save</button>
+</dialog>
+<dialog id="projectDialog">
+  <form id="projectForm">
+    <div class="row"><h2 id="projectHeading">New project</h2><button type="button" class="icon push" data-icon="x" data-close title="Close"></button></div>
+    <label><span data-t="name">Name</span><input id="projectName" required maxlength="80" autocomplete="off"></label>
+    <div class="row"><button type="button" id="dropProject">Remove project</button><button class="primary push" data-t="save">Save</button></div>
+  </form>
 </dialog>
 <dialog id="edit">
   <form id="account">
-    <div class="row"><h2>Акаунт</h2><button class="icon push" type="button" data-icon="x" data-close title="Закрити"></button></div>
-    <label>Провайдер<select id="provider"></select></label>
-    <label>Назва<input id="nickname" required maxlength="60"></label>
-    <label id="cliLabel" hidden>Профіль Codex у локальному хості<input id="cliProfile" maxlength="40" placeholder="Типовий вхід CLI"></label>
-    <label>Модель<input id="modelName" required maxlength="180"></label>
-    <label id="localModelLabel" hidden>Встановлена модель<select id="localModel"></select></label>
-    <label id="baseLabel">Базова адреса API (Base URL)<input id="base" type="url" maxlength="512"></label>
-    <label id="keyLabel">Ключ API · до перезавантаження<input id="secret" type="password" autocomplete="off" spellcheck="false" maxlength="4096"></label>
-    <label class="row"><input id="enabled" type="checkbox">Увімкнено</label>
-    <label class="row"><input id="fallback" type="checkbox">Резервний акаунт</label>
-    <p>Якщо основна модель недоступна, резервна отримає той самий контекст і використає власну квоту. Увімкніть це лише за згоди з умовами сервісу.</p>
-    <div class="row"><button type="button" id="remove">Видалити</button><button class="primary push">Зберегти</button></div>
+    <div class="row"><h2>Account</h2><button class="icon push" type="button" data-icon="x" data-close title="Close"></button></div>
+    <label>Provider<select id="provider"></select></label>
+    <label>Name<input id="nickname" required maxlength="60"></label>
+    <label id="cliLabel" hidden>Local Codex profile<input id="cliProfile" maxlength="40" placeholder="Default CLI login"></label>
+    <label>Model<input id="modelName" required maxlength="180"></label>
+    <label id="localModelLabel" hidden>Installed model<select id="localModel"></select></label>
+    <label id="baseLabel">Base URL<input id="base" type="url" maxlength="512"></label>
+    <label id="keyLabel">API key · until reload<input id="secret" type="password" autocomplete="off" spellcheck="false" maxlength="4096"></label>
+    <label class="row"><input id="enabled" type="checkbox">Enabled</label>
+    <label class="row"><input id="fallback" type="checkbox">Use as backup</label>
+    <p>If routing switches to this account, it gets the same context and uses its own quota.</p>
+    <div class="row"><button type="button" id="remove">Remove</button><button class="primary push">Save</button></div>
   </form>
 </dialog>
 <dialog id="context">
-  <div class="row"><h2>Пам’ять і навички</h2><button class="icon push" data-close data-icon="x" title="Закрити"></button></div>
-  <p>Ці дані зберігаються на пристрої та входять до кожного запиту до моделі. Доречні нотатки /remember теж передаються моделі в усіх чатах. Не додавайте секретів.</p>
-  <label>Інструкції<textarea id="instructions" maxlength="8000" rows="3" placeholder="Як мені відповідати?"></textarea></label>
-  <label>Постійна пам’ять<textarea id="memory" maxlength="16000" rows="4" placeholder="Що варто знати про ваші проєкти?"></textarea></label>
-  <label>Навичка<select id="skill"></select></label>
+  <div class="row"><h2>Skills</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
+  <p>Manage shared skills and instructions. Open Memory in a chat to edit private and project notes.</p>
+  <label>Instructions<textarea id="instructions" maxlength="8000" rows="3" placeholder="How should Mygent respond?"></textarea></label>
+  <textarea id="memory" hidden maxlength="16000"></textarea>
+  <label>Skill<select id="skill"></select></label>
   <input hidden type="file" id="skillFile" accept=".md,.txt">
-  <button id="superpowers">Додати 15 навичок Superpowers</button>
-  <small id="skillsInfo">Superpowers 7.1.0 · інструкції без скриптів і hooks</small>
-  <div class="row"><button data-icon="plus" id="import">Імпорт SKILL.md</button><button id="drop" class="icon" data-icon="trash" title="Видалити навичку"></button></div>
-  <details id="preview"><summary>Перевірити текст навички</summary><pre id="skillBody"></pre></details>
-  <p>Активуйте лише перевірені інструкції. Код з файлу не виконується.</p>
-  <button id="saveContext" class="primary push">Зберегти</button>
+  <button id="superpowers">Add 15 Superpowers skills</button>
+  <small id="skillsInfo">Superpowers 7.1.0 · instructions only</small>
+  <div class="row"><button data-icon="plus" id="import">Import SKILL.md</button><button id="drop" class="icon" data-icon="trash" title="Remove skill"></button></div>
+  <details id="preview"><summary>Review skill</summary><pre id="skillBody"></pre></details>
+  <p>Only activate trusted instructions. Imported code is never executed.</p>
+  <button id="saveContext" class="primary push">Save</button>
 </dialog>
 <dialog id="policy">
-  <div class="row"><h2>Режим Б</h2><button class="icon push" data-close data-icon="x" title="Закрити"></button></div>
-  <p>Команди /help, /stats і /find працюють локально. Для аналізу доступні лише вибрані вами файли. Модель не може змінювати їх або виконувати системні дії.</p>
-  <p>Звичайне повідомлення надсилає історію чату, вкладення й активний контекст обраній моделі та дозволеним резервним акаунтам.</p>
-  <p>Історія зберігається без шифрування в цьому браузері. Очищення даних сайту видалить її. Резервні копії доступні в меню пристроїв.</p>
+  <div class="row"><h2>Privacy and controls</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
+  <p>Auto can plan with the local dispatcher. Chat uses the selected model. Agent can inspect attached text and request edits to a workspace you enable. Parallel starts independent replies and permits one direct question per participant. Team shares results between confirmed models. Screen requires consent before sending a frame or executing actions.</p>
+  <p>Chat history and notes are stored unencrypted in this profile. Clear site data to erase them. Export encrypted backups before switching devices.</p>
 </dialog>
-<noscript>Для Mygent потрібен JavaScript.</noscript>
+<noscript>Mygent requires JavaScript.</noscript>
 </body>
 </html>

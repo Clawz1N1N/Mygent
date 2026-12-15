@@ -8,24 +8,24 @@ $('openCatalog').onclick=async()=>{
   if(!dialog.open)dialog.showModal()
   if(catalog)return
   const root=$('catalogRoot')
-  root.textContent='Відкриваємо локальний каталог…'
+  root.textContent='Opening catalog…'
   try{
     const {mountCatalog}=await import('./catalog.js')
     root.replaceChildren()
     await mountCatalog(root)
     catalog=true
-  }catch(error){root.textContent='Каталог недоступний. '+error.message}
+  }catch(error){root.textContent='Catalog unavailable. '+error.message}
 }
-window.addEventListener('mygent:model-installed',()=>dialog.close())
+for(const evt of ['mygent:model-installed','mygent:dispatcher-model'])addEventListener(evt,()=>{dialog.close();$('settings').close()})
 const offline=$('offlineState')
 function offlineReady(){
   offline.dataset.ready='true'
-  offline.textContent=navigator.onLine?'Застосунок доступний офлайн':'Автономний режим'
+  offline.textContent=navigator.onLine?'Ready offline':'Offline'
 }
 if(/Mygent(Android|IOS)/.test(navigator.userAgent)){
   offlineReady()
 }else if('serviceWorker' in navigator){
-  offline.textContent='Підготовка офлайн…'
+  offline.textContent='Preparing offline access…'
   navigator.serviceWorker.ready.then(offlineReady)
 }
 for(const event of ['online','offline'])addEventListener(event,()=>{

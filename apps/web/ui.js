@@ -7,6 +7,18 @@ export function node(tag, text, className) {
 }
 
 const paths = {
+  settings:'M9 4l1-2h4l1 2 3 1 2 0 2 4-2 2v2l2 2-2 4h-3l-2 1-1 2h-4l-1-2-3-1H4l-2-4 2-2v-2L2 9l2-4h3zM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  mic:'M9 5a3 3 0 1 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1m-7 8v4m-4 0h8',
+  compose:'M13 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-8M17 4l3 3M9 15l1-4 9-9 3 3-9 9z',
+  folderPlus:'M3 19V5h6l3 3h9v11zM12 11v6M9 14h6',
+  folder:'M2 18V5h7l3 3h10v11H2zM3 10h18',
+  mcp:'M4 13l9-9a3 3 0 0 1 4 4L8 17l4 4M7 10l4-4a3 3 0 0 1 4 4l-5 5M14 11l2-2a3 3 0 0 1 4 4l-7 7',
+  graph:'M4 3v17h17M8 16v-5m5 5V6m5 10V9',
+  cloud:'M6 18a4 4 0 1 1 0-8 6 6 0 0 1 12 0 4 4 0 1 1 0 8z',
+  more:'M5 12a1 1 0 1 0 0 .01M12 12a1 1 0 1 0 0 .01M19 12a1 1 0 1 0 0 .01',
+
+  control:"M8 18H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6M12 11l9 5-4 1-2 4-3-10Z",
+  route:"M5 8v6a3 3 0 0 0 3 3h2m-5-6h10a3 3 0 0 0 3-3M3 4h4v4H3zM16 4h4v4h-4zm-6 11h4v4h-4z",
   download:"M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4",
   panel:"M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16",
   plus:"M5 12h14M12 5v14", x:"M5 5l14 14M19 5 5 19",
@@ -49,21 +61,39 @@ export function button(name,title,fn) {
 document.querySelectorAll("[data-icon]").forEach(el=>icon(el,el.dataset.icon));
 document.querySelectorAll("[data-close]").forEach(el=>el.onclick=()=>el.closest("dialog").close());
 
-// A field of fine curves, each a blend of two ribbons.
-const c = document.querySelector("canvas").getContext("2d");
-if (c) {
-  const ink=c.createLinearGradient(0,0,1100,0);
-  ["#ffb05000","#ffb05099","#fa692acc","#ec401dbb","#ff8638a0","#ffa96100"]
-    .forEach((color,i)=>ink.addColorStop(i/5,color));
-  c.strokeStyle=ink;
-  c.lineWidth=1.75;
-  for (let i=0;i<62;i++) {
-    const t=i/61;
-    c.beginPath();
-    c.moveTo(0,167+t*55);
-    c.bezierCurveTo(285,168-t*165,305,390-t*390,467,165-t*31);
-    c.bezierCurveTo(636,-65+t*420,661,76+t*144,808,154-t*21);
-    c.bezierCurveTo(930,230-t*160,967,100+t*155,1100,116+t*72);
-    c.stroke();
+// Draw the ribbon only on the start screen. Respect system and user motion preferences.
+const art=document.querySelector("#intro canvas")
+if(art) {
+  const c=art.getContext("2d"),reduced=matchMedia("(prefers-reduced-motion: reduce)")
+  let raf=0,last=-100
+  function draw(now=0){
+    if(!c)return
+    const live=!reduced.matches&&localStorage.getItem('mygent.motion')!=='off'&&!document.hidden
+    if(live&&art.getClientRects().length)raf=requestAnimationFrame(draw)
+    if(live&&now-last<40&&now)return
+    last=now
+    const t=live?now/1700:0
+    c.clearRect(0,0,1100,290)
+    const ink=c.createLinearGradient(0,0,1100,0)
+    ;["#ffb05000","#ffb05099","#fa692acc","#ec401dbb","#ff8638a0","#ffa96100"].forEach((color,i)=>ink.addColorStop(i/5,color))
+    c.strokeStyle=ink
+    c.lineWidth=1.7
+    for(let i=0;i<62;i++){
+      const r=i/61,s=Math.sin(t+r*1.7)*24,h=Math.cos(t*1.3+r)*20
+      c.beginPath()
+      c.moveTo(0,167+r*55+s)
+      c.bezierCurveTo(285+h,168-r*165+s,305,390-r*390-h,467,165-r*31+s)
+      c.bezierCurveTo(636+s,-65+r*420+h,661,76+r*144+s,808,154-r*21-h)
+      c.bezierCurveTo(930,230-r*160+s,967+h,90+r*155,1100,116+r*72+h)
+      c.stroke()
+    }
   }
+  function restart(){cancelAnimationFrame(raf);draw()}
+  new IntersectionObserver(restart).observe(art)
+  document.addEventListener('visibilitychange',restart)
+  reduced.addEventListener('change',restart)
+  const motion=$('motion')
+  motion.checked=localStorage.getItem('mygent.motion')!=='off'
+  motion.onchange=()=>{localStorage.setItem('mygent.motion',motion.checked?'on':'off');restart()}
+  draw()
 }

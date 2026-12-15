@@ -3,7 +3,7 @@ import {localGenerate} from './engine.js'
 // ChatGPT means the subscription profile. Never silently substitute an API account.
 const providers={
   deepseek:'deepseek', 'deep seek':'deepseek', 'діпсік':'deepseek',
-  chatgpt:'codex', 'chat gpt':'codex', codex:'codex', 'чатгпт':'codex',
+  antigravity:'antigravity', chatgpt:'codex', 'chat gpt':'codex', codex:'codex', 'чатгпт':'codex',
   openai:'openai', gemini:'google', claude:'anthropic', anthropic:'anthropic',
   grok:'xai', kimi:'kimi', mistral:'mistral', groq:'groq', openrouter:'openrouter', ollama:'ollama'
 }

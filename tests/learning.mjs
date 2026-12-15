@@ -27,6 +27,7 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     await p.route('**/*',route=>{
       const req=route.request(),target=new URL(req.url());
       if(target.hostname==='model.invalid') {
+        if(target.pathname==='/v1/models'&&req.method()==='GET')return route.fulfill({json:{data:[{id:'fixture'}]}});
         sent.push(req.postData());
         return route.fulfill({json:{choices:[{message:{content:reply.content}}]}});
       }

@@ -7,15 +7,21 @@
   "build:pq": "esbuild tools/crypto-entry.js --bundle --minify --format=esm --legal-comments=linked --outfile=apps/web/pq.js",
   "build:catalog": "node tools/build-catalog.mjs",
   "build:shell": "node tools/build-shell.mjs",
-  "build": "npm run build:kernel && npm run build:pq && npm run build:catalog && npm run build:shell && cargo build -p mygent --release",
-  "test": "node --test tests/*.mjs"
+  "build": "npm run build:kernel && npm run build:pq && npm run build:catalog && npm run build:speech && npm run build:shell && cargo build -p mygent --release",
+  "test": "node --test tests/*.mjs",
+  "build:speech": "node tools/build-speech.mjs"
  },
  "dependencies": {
+  "@huggingface/transformers": "3.8.1",
   "@noble/hashes": "2.5.0",
   "@noble/post-quantum": "0.8.0",
   "@wllama/wllama": "4.0.0",
   "@wllama/wllama-compat": "4.0.0",
   "esbuild": "0.28.2",
   "playwright-core": "1.66.0"
+ },
+ "overrides": {
+  "sharp": "0.35.6",
+  "tar": "8.1.8"
  }
 }

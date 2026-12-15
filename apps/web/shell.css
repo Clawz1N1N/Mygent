@@ -1,0 +1,142 @@
+/* Workspace */
+:root{--subtle:color-mix(in srgb,var(--text) 6%,transparent);--tint:color-mix(in srgb,var(--accent) 10%,transparent)}
+button{text-align:start}
+.push{margin-left:0;margin-inline-start:auto}
+.brand{height:66px;font-size:20px}
+.brand img{width:28px;height:28px}
+#rail{padding-inline:12px;z-index:3;position:relative}
+#rail svg{width:17px;height:17px}
+#rail button{font-weight:450;padding-block:7px}
+#rail .icon{height:32px;width:32px}
+#fresh{height:auto;margin:0}
+#fresh svg{color:var(--accent)}
+#search kbd{margin-inline-start:auto;color:var(--muted);font:12px inherit;font-size:11px}
+#rail button>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.history-title{margin:14px 0 4px;padding-top:7px;font-size:12px;letter-spacing:.02em}
+#history{scrollbar-width:thin;min-height:75px}
+#history .row{gap:0;border-radius:9px;position:relative}
+#history .row:hover{background:var(--hover)}
+#history .row>button:first-child{flex:1;min-width:0;font-size:13px}
+#history .folderRow>button:first-child{font-weight:600}
+#history .icon,.move{width:27px;height:28px;display:grid;place-items:center;margin:0;position:relative}
+#history .icon:hover,.move:hover{background:var(--subtle)}
+#history .icon svg,.move svg{width:15px;height:15px}
+#history .nested>button{padding-inline-start:38px}
+.chatMenu{display:none}
+.chatRow:is(:hover,:focus-within,.active) .chatMenu{display:flex}
+.move select{position:absolute;inset:0;opacity:0;cursor:pointer}
+.move:focus-within{outline:1px solid var(--accent)}
+#history .loose{font-weight:600;margin-top:10px}
+#connections{flex:none}
+#connections>.history-title{padding-top:13px}
+#connections>[data-panel]{position:relative}
+#connections button{width:100%;font-size:13px;min-height:34px}
+#connections svg{color:var(--muted)}
+.panelCount{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.popover{z-index:4;display:none;position:absolute;inset-inline-start:calc(100% - 3px);bottom:0;width:260px;max-height:min(32dvh,260px);overflow:auto;padding:12px;border-radius:13px;border:1px solid var(--border);background:var(--card);box-shadow:0 14px 38px #15100a22;font-size:13px;overflow-wrap:anywhere}
+.popover strong{display:block;padding-bottom:7px}
+.popover div{padding:6px 0;border-top:1px solid var(--border)}
+@media(hover:hover) and (min-width:781px){[data-panel]:is(:hover,:focus-within) .popover{display:block}}
+.foot{margin-top:10px;padding:8px 0 2px}
+#models{flex:1}
+#offlineState{margin:0 0 12px;padding-inline-start:11px}
+#offlineState::before{display:inline-block;content:"";width:6px;height:6px;margin-inline-end:8px;background:currentColor;border-radius:100%;vertical-align:middle}
+#offlineState:empty{display:none}
+#chatMemory{font-size:13px;color:var(--muted);gap:5px;flex:none}
+#chatMemory svg{width:16px}
+#chat:not(.start) #dock{padding-bottom:16px}
+#dock{flex:none}
+#picker{margin-inline-start:auto;min-width:60px}
+#runMode{margin:0;gap:3px;border-radius:10px;padding-inline-start:8px;background:var(--subtle);color:var(--muted);max-width:32%}
+#runMode svg{width:16px}
+#mode,#effort{cursor:pointer;background:transparent;padding:7px 2px;border:none;border-radius:8px;min-width:0;width:auto;font-size:13px;color:inherit;flex:0 1 auto}
+#effort{max-width:98px;color:var(--muted)}
+.controls option{color:var(--text);background:var(--card)}
+#intro canvas{width:min(83%,425px)}
+#intro h1{font-size:clamp(27px,3.3vw,40px);letter-spacing:-.038em}
+#settings{width:min(94%,840px)}
+.settingsLayout{display:grid;grid-template-columns:175px minmax(0,1fr);margin-top:18px;min-height:min(394px,55dvh);gap:22px}
+.settingsNav{padding-inline-end:14px;border-inline-end:1px solid var(--border)}
+.settingsNav button{width:100%}
+.settingsNav button.active{color:var(--accent);background:var(--tint)}
+.settingsNav svg{width:17px}
+.settingsContent{min-width:0;overflow-wrap:anywhere}
+.settingsContent .row{flex-wrap:wrap}
+#accounts>.row{flex-wrap:nowrap}
+#accounts:empty{display:none}
+#accounts button:first-child{min-width:0}
+#localOptions .row,#oauthOptions,#installedModels:not(:empty){margin-bottom:14px}
+.modelTabs{display:flex;gap:6px;border-bottom:1px solid var(--border);margin-bottom:18px}
+.modelTabs button{border-radius:0;border-bottom:2px solid transparent;padding:9px 16px;color:var(--muted)}
+.modelTabs [aria-selected=true]{color:var(--text);border-color:var(--accent);font-weight:600}
+#settings #add{border:1px solid var(--border);margin-block:12px}
+#settings .budget-open{display:none}
+#settings #routeHelp{font-size:13px;line-height:1.65}
+#memoryDialog{width:min(94%,600px)}
+#memoryScopes textarea{resize:vertical}
+#dropProject{color:var(--accent)}
+@media(max-width:780px){
+ #rail{position:fixed;inset-inline:0 auto}
+ #chatMemory span,#runMode svg,#picker>svg{display:none}
+ #chatMemory{padding:5px}
+ #chatMemory svg{width:19px}
+ .controls{gap:2px}
+ #runMode{padding-inline-start:3px}
+ #picker{font-size:13px;padding-inline:5px;gap:3px}
+ #rail{overflow:auto}
+ #history{min-height:105px}
+ .settingsLayout{display:block}
+ .settingsNav{display:flex;flex-wrap:wrap;gap:3px;padding:0 0 12px;border:none}
+ .settingsNav button{width:auto;padding:6px 9px;font-size:13px}
+ .settingsNav svg{display:none}
+ #chat:not(.start) #dock{padding-bottom:8px}
+}
+@media(hover:none){.chatMenu{display:flex}}
+@media(max-width:510px){
+ #composer .icon:not(#send){width:30px}
+ #composer .controls:has(#effort:not([hidden])){flex-wrap:wrap}
+ #effort{max-width:68px}
+ #picker{min-width:0;flex-shrink:1}
+ #choice{min-width:30px}
+ #dock #send{width:34px;height:34px}
+ #dock #send svg{width:19px}
+ #runMode{max-width:24%}
+ #picker:has(+ #effort:not([hidden])){max-width:calc(76% - 203px)}
+}
+@media(max-height:640px){#rail{overflow:auto}#history{flex:none;max-height:185px}}
+
+#livePanel{border:1px solid var(--border);border-radius:16px;margin:0 0 9px;background:var(--panel);padding:6px 12px}
+#livePanel label{flex:none;color:var(--muted);margin:0;font-size:12px}
+#livePanel select{min-width:0;padding:4px 6px;background:transparent;font-size:13px}
+#livePanel option{background:var(--card)}
+#livePanel button{flex:none;font-size:13px}
+#liveStatus{display:block;font-size:12px;padding:3px;color:var(--muted);overflow-wrap:anywhere}
+#liveFeed{max-height:22vh;overflow:auto}
+#liveFeed div{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.5;padding:6px;border-top:1px solid var(--border)}
+#execution{color:var(--accent);padding-inline:10px;font-weight:600}
+
+.filePanel{width:min(94vw,950px)}
+.fileGrid{display:grid;grid-template-columns:minmax(150px,24%) minmax(0,1fr);gap:12px;margin:10px 0}
+.fileBar{flex-wrap:wrap;gap:5px;font-size:13px}
+.fileBar label{margin-block:0}
+.fileBar button,.importLabel{cursor:pointer;padding:7px 10px;font-size:13px}
+.importLabel:hover{background:var(--hover);border-radius:10px}
+#fileTree{max-height:40vh;overflow:auto;border-inline-end:1px solid var(--border)}
+#fileTree button{width:100%;overflow-wrap:anywhere;line-height:1.35;font-size:13px}
+#fileText,#terminalLog,#terminalCommand{font:13px/1.55 Consolas,monospace}
+#fileText{height:29vh;resize:vertical;margin:8px 0;tab-size:2}
+#terminalLog{min-height:65px;max-height:15vh;padding:12px;margin:8px 0;background:#161817;color:#d4eddf;border-radius:10px}
+#editReview pre{padding:10px;background:var(--panel)}
+#editReview #afterText{background:color-mix(in srgb,#25aa68 11%,var(--bg))}
+#promptAddons label{overflow-wrap:anywhere}
+.turnByline{font-size:12px;overflow-wrap:anywhere;color:var(--muted);margin:2px 0 7px}
+.parallelTurn{margin:12px 0 22px}
+.parallelTurn strong{display:block;font-size:13px;color:var(--accent);margin-bottom:6px}
+@media(max-width:640px){
+  .fileGrid{display:flex;flex-direction:column}
+  #fileTree{max-height:13vh;border:none}
+  #fileText{height:23vh}
+  .controls{flex-wrap:wrap}
+  #picker{min-width:70px;max-width:38%}
+}
+@media(max-width:420px){.controls{column-gap:1px}#runMode{max-width:23%}#picker{max-width:calc(77% - 166px)}#picker:has(+ #effort:not([hidden])){max-width:calc(77% - 160px)}}

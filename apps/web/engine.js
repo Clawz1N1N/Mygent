@@ -10,17 +10,17 @@ export function fileURL({id,sha},{path,bytes,sha256}) {
      !Number.isSafeInteger(bytes) || bytes<24 || typeof path!=="string" || path.length>512 ||
      !path.split("/").every(p=>part.test(p)) || !/\.gguf$/i.test(path) ||
      /(?:mmproj|\.split\.|-\d{5}-of-\d{5}\.|imatrix|adapter)/i.test(path)) {
-    throw Error("Потрібен один повний файл GGUF із версією, розміром і SHA-256.");
+    throw Error("Select a single GGUF file with revision, size and SHA-256.");
   }
   return "https://huggingface.co/"+id+"/resolve/"+sha+"/"+path.split("/").map(encodeURIComponent).join("/");
 }
 
 export function limitation(repo,file) {
-  if(file.bytes>maxBytes) return "Понад 3 ГіБ. Для цієї моделі потрібен зовнішній рушій.";
+  if(file.bytes>maxBytes) return "Over 3 GiB. Use an external runtime for this model.";
   if(!["llama","lfm2","lfm3","qwen2","qwen3","gemma","gemma2","gemma3","phi3","smollm3","mistral3","qwen35"].includes(repo.architecture))
-    return "Ця архітектура не входить до списку локального чату.";
+    return "Unsupported architecture for local inference.";
   if(/(?:embedding|rerank|whisper|audio|omni|[-_]vl[-_]|vision)/i.test(repo.id))
-    return "Локальний рушій призначено для текстових чатів.";
+    return "Local inference supports text chats only.";
   return "";
 }
 
@@ -42,7 +42,7 @@ function store(mode,operation,signal) {
         tx.onabort=tx.oncomplete=event=>{
           signal?.removeEventListener("abort",abort);
           if(event.type==="complete") resolve(request.result);
-          else reject(signal?.reason || tx.error || Error("Не вдалося зберегти модель."));
+          else reject(signal?.reason || tx.error || Error("Could not save the model."));
         };
       } catch(e) { reject(e); }
       finally { db.close(); }
@@ -71,7 +71,7 @@ export async function verifiedBlob(stream,file,signal,onProgress) {
     transform(chunk,ctl) {
       signal?.throwIfAborted();
       total+=chunk.byteLength;
-      if(total>file.bytes) throw Error("Розмір перевищує заявлений.");
+      if(total>file.bytes) throw Error("File exceeds the declared size.");
       hash.update(chunk);
       if(performance.now()-last>150 || total===file.bytes) {
         last=performance.now();
@@ -82,11 +82,11 @@ export async function verifiedBlob(stream,file,signal,onProgress) {
     flush() {
       signal?.throwIfAborted();
       const actual=Array.from(hash.digest(),b=>b.toString(16).padStart(2,"0")).join("");
-      if(total!==file.bytes || actual!==file.sha256) throw Error("Розмір або SHA-256 файлу не збігається.");
+      if(total!==file.bytes || actual!==file.sha256) throw Error("File size or SHA-256 mismatch.");
     }
   });
   const blob=await new Response(stream.pipeThrough(verify,{signal})).blob();
-  if(await blob.slice(0,4).text()!=="GGUF") throw Error("Файл не у форматі GGUF.");
+  if(await blob.slice(0,4).text()!=="GGUF") throw Error("Invalid GGUF.");
   return blob;
 }
 
@@ -96,9 +96,9 @@ export async function downloadModel(repo,file,{signal,onProgress}={}) {
   const reason=limitation(repo,file);
   if(reason) throw Error(reason);
   if(!globalThis.indexedDB || !globalThis.Worker || !globalThis.WebAssembly || !globalThis.TransformStream)
-    throw Error("Потрібен сучасний браузер із WebAssembly, Streams та IndexedDB.");
+    throw Error("This requires WebAssembly, Streams and IndexedDB.");
   const space=await navigator.storage?.estimate?.().catch(()=>null);
-  if(space && space.quota-space.usage<file.bytes) throw Error("Бракує вільного місця.");
+  if(space && space.quota-space.usage<file.bytes) throw Error("Not enough space.");
   signal?.throwIfAborted();
   const res=await fetch(url,{...publicRequest,signal});
   if(!res.ok || !res.body) throw Error("Hugging Face · HTTP "+res.status);
@@ -111,17 +111,19 @@ export async function downloadModel(repo,file,{signal,onProgress}={}) {
 }
 
 let busy=false;
-export async function localGenerate({model,messages,signal,onToken,onStatus,onUsage,maxTokens=768}) {
+export async function localGenerate({model,messages,signal,onToken,onStatus,onUsage,maxTokens=768,choices}) {
+  if(choices!==undefined&&(!Array.isArray(choices)||!choices.length||choices.length>64||
+      choices.some(token=>typeof token!=="string"||!/^[a-z0-9_-]{1,24}$/i.test(token))))throw Error("Invalid decision choices");
   signal?.throwIfAborted();
-  if(busy) throw Error("Локальний рушій зайнятий.");
+  if(busy) throw Error("Local engine is busy.");
   busy=true;
   let engine;
   const stop=()=>engine?.exit().catch(()=>{});
   try {
     const item=await store("readonly",s=>s.get(model),signal);
     if(!item || item.blob.size!==item.file.bytes || modelId(item.file)!==model)
-      throw Error("Встановіть модель із каталогу.");
-    onStatus?.("Завантажую в пам’ять · "+item.label);
+      throw Error("Install a model from the catalog.");
+    onStatus?.("Loading model · "+item.label);
     const {Wllama}=await import("./engine-runtime.js");
     signal?.throwIfAborted();
     const noop=()=>{};
@@ -135,12 +137,13 @@ export async function localGenerate({model,messages,signal,onToken,onStatus,onUs
       rpc_workers:0,warmup:false,reasoning:false
     });
     signal?.throwIfAborted();
-    onStatus?.("На пристрої · "+item.label);
+    onStatus?.("On device · "+item.label);
     let text="";
     await engine.createChatCompletion({
       messages:messages.map(({role,content})=>({role,content})),
       max_tokens:Number.isInteger(maxTokens)?Math.max(1,Math.min(768,maxTokens)):768,
-      temperature:0.35,stream:true,stream_options:{include_usage:true},abortSignal:signal,
+      ...(choices?{grammar:"root ::= "+choices.map(token=>JSON.stringify(token)).join(" | ")+"\n"}:{}),
+      temperature:choices?0:0.35,stream:true,stream_options:{include_usage:true},abortSignal:signal,
       chat_template_kwargs:{enable_thinking:false},
       onData(chunk) {
         if(chunk.usage) onUsage?.(chunk.usage);
@@ -156,7 +159,8 @@ export async function localGenerate({model,messages,signal,onToken,onStatus,onUs
       }
     });
     signal?.throwIfAborted();
-    if(!text.trim()) throw Error("Модель не повернула текст.");
+    if(!text.trim()) throw Error("No text returned by model.");
+    if(choices&&!choices.includes(text.trim()))throw Error("Invalid decision");
     return text;
   } catch(error) {
     signal?.throwIfAborted();

@@ -8,6 +8,8 @@ import {installed as hasSpeechModel,repo,revision} from './speech-model.js'
 
 // A capability groups related source files. Listing a module never starts it.
 const names={
+  'mygent.completion':'Task execution',
+  'mygent.quality':'Verification and quality',
   'mygent.agent':'Agent instructions',
   'mygent.permissions':'Permission policy',
   'mygent.files':'Attachment tools',
@@ -37,6 +39,11 @@ function features(kernelReady){
     rows.push({id:'web.'+id,kind:'feature',group:'Bundled features',label,status,source:files,
       access,removable:false,...extra})
   }
+  add('files','Workspace files and terminal','file-tools.js','Private project files or a folder opened by the user. Model edits require review.')
+  add('prompts','Prompt composition and context','prompt-context.js','Trusted plugin instructions, selected notes and recent turns.')
+  add('parallel','Parallel conversations','parallel.js','Messages between approved participants.')
+  add('ios-lab','iOS test tools','ios-lab.js','Approved tests with an available companion.')
+  add('strip','Provider status','provider-strip.js','Availability and subscription quota checks.')
   add('kernel','WebAssembly kernel','kernel.js, kernel.wasm, standard.json','Resolves dependencies and checks module permissions.',kernelReady?'Loaded':'Not ready')
   add('workspace','Workspace and navigation','app.js, workspace.js, ui.js, panels.js, lang.js','Workspace preferences and local language settings.')
   add('store','Chat history','store.js','Stores conversations in this browser.',ready(globalThis.indexedDB))
@@ -71,6 +78,7 @@ function features(kernelReady){
   add('live','Live workspace','live.js','Shared turns and approved read-only operations on paired devices.',
     has('#coordinator')?.value?'Remote coordinator selected':'Local coordinator')
   add('sync','Workspace sync','workspace-sync.js, profile-sync.js','Approved profile and plugin imports on live links.')
+  add('key-share','API key transfer','key-share.js','One manually entered API key on a confirmed live link. Matching disabled HTTPS profile required.')
   add('direct','Local device bridge','direct.js','Paired devices on the local host.',
     peers?count(peers,'online peer'):local&&flag('data-direct')?'No online peers':'Host not detected')
   add('mobile','Native mobile bridge','mobile.js','Device information, downloads, sharing and approved screenshots.',
@@ -195,7 +203,7 @@ export function mountRegistry(root,{webPeers}={}){
   }
   filter.oninput=()=>{list.scrollTop=0;refresh()}
   for(const name of ['mygent:status','mygent:accounts-changed','mygent-models','mygent:dispatcher-model',
-    'mygent-tab-connected','storage','online','offline','focus']){
+    'mygent-tab-connected','mygent:links','storage','online','offline','focus']){
     window.addEventListener(name,update,{signal:listeners.signal})
   }
   for(const id of ['dispatcherDialog','settings']){

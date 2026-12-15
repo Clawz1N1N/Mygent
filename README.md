@@ -1,107 +1,102 @@
-<p align="center"><img src="apps/web/mark.svg" width="72" alt="Mygent"></p>
-
+<p align="center"><img src="apps/web/mark.svg" width="68" alt=""></p>
 <h1 align="center">Mygent</h1>
-
-<p align="center"><b>Український ШІ-агент, який працює на вашому пристрої</b><br>Rust · WebAssembly · локальні моделі GGUF · зашифрований обмін між пристроями</p>
-
+<p align="center"><strong>A personal AI agent that runs on your devices</strong><br>Rust · WebAssembly · Offline models · Direct device links</p>
 <p align="center">
-<a href="https://clawz1n1n.github.io/Mygent/"><img alt="Запустити Mygent" src="https://img.shields.io/badge/Відкрити_Mygent-e54a20?style=for-the-badge"></a>
-<a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml"><img alt="Перевірки" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml/badge.svg"></a>
-<a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/pages.yml"><img alt="Pages" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/pages.yml/badge.svg"></a>
+<a href="https://clawz1n1n.github.io/Mygent/"><img alt="Open Mygent" src="https://img.shields.io/badge/Open_Mygent-e65329?style=for-the-badge"></a>
+<a href="https://github.com/Clawz1N1N/Mygent/releases/tag/v0.3.0"><img alt="Downloads" src="https://img.shields.io/badge/Downloads-0.3.0-252524?style=for-the-badge"></a>
 </p>
+<p align="center">
+<a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml"><img alt="Cross-platform tests" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml/badge.svg"></a>
+<a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/pages.yml"><img alt="Pages deployment" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/pages.yml/badge.svg"></a>
+<img alt="Downloads across releases" src="https://img.shields.io/github/downloads/Clawz1N1N/Mygent/total">
+<img alt="Last commit" src="https://img.shields.io/github/last-commit/Clawz1N1N/Mygent">
+</p>
+<p align="center">English · <a href="README.uk.md">Українська</a> · <a href="#get-started">Get started</a> · <a href="#devices">Devices</a> · <a href="#build-and-verify">Development</a></p>
 
-**[Відкрити у браузері](https://clawz1n1n.github.io/Mygent/)** · [Каталог](docs/catalog.md) · [Використання](docs/usage.md) · [Підключення пристроїв](docs/direct.md) · [План](PLAN.md) · [Збірки](https://github.com/Clawz1N1N/Mygent/releases)
+![Mygent with example projects and the provider status bar](media/home.png)
 
-![Головний екран Mygent у світлій темі](media/home.png)
+Mygent keeps the chat interface, project data and orchestration on your device. Run a downloaded model offline, connect your own API, or ask multiple models to work together. A second device can follow a task, send a follow-up to its coordinator or perform an approved step.
 
-## Перший запуск без реєстрації
+**0.3.0 preview** · 29 languages for the main controls · 7 composer modes · 6 cloud backup targets · [Verification and limits](docs/verification-0.3.md)
 
-1. Відкрийте [Mygent](https://clawz1n1n.github.io/Mygent/) у сучасному браузері. Зачекайте на «Застосунок доступний офлайн». Перше завантаження кешує близько 28 МіБ ресурсів, включно з рушієм для моделей.
-2. Натисніть **Каталог Hugging Face**. Для швидкої перевірки знайдіть `SmolLM2-135M-Instruct`, натисніть **Встановити** для Q4_K_M (105 МБ) і після перевірки SHA-256 виберіть **Використати**. Для LFM3-1.7B Q4_K_M тільки файл потребує близько 1,1 ГБ.
-3. Вимкніть мережу й знову відкрийте цю саму адресу в тому самому профілі. Запитайте модель про щось просте. Почніть із `/help`, якщо хочете перевірити локальні команди без завантаження моделі.
-4. Натисніть лічильник угорі для статистики. Розгорніть рядок під відповіддю для часу, тривалості й окремих викликів. **≈** означає оцінку, **—** означає відсутність даних. Кеш входить у вхід.
+## Get started
 
-GitHub Pages роздає статичні файли. Обробка локальних запитів відбувається на вашому пристрої. Для онлайн-пошуку, першого завантаження ваг, зовнішніх провайдерів, Telegram та хмар потрібна мережа. Вибравши зовнішню модель, ви передаєте їй контекст. Видалення даних сайту може стерти історію і моделі. Створюйте резервні копії.
+1. [Open the web app](https://clawz1n1n.github.io/Mygent/) in a modern browser. Wait for **Ready offline** before disconnecting. Try `/help` without any account. GitHub Pages serves static files. The browser runs the application.
+2. Choose **Settings → Models**, or **Add model** in the composer. New profiles start empty. Pick a connection below.
+3. Create a project with **+**. Start a chat in that folder. Open **Memory** in the conversation to inspect private, project and shared notes. Start a note with `!` to pin it.
+4. Choose **Chat**, **Auto**, **Agent**, **Team**, **Parallel**, **Screen** or **Commands**. Review destinations before sharing data. Click the token counter for seven daily or eight weekly buckets, model totals and available quota windows.
 
-## Версія 0.2.0
-
-**[Завантаження й результати перевірок для кожної платформи](docs/verification-0.2.md)** · [SHA-256](https://github.com/Clawz1N1N/Mygent/releases/download/v0.2.0/SHA256SUMS.txt)
-
-| 9 стартових репозиторіїв GGUF | 15 навичок Superpowers | 6 типів сховищ | 5 настільних цілей |
-|---|---|---|---|
-| Початковий фільтр до 9 млрд параметрів | Імпорт SKILL.md і локальні чернетки | Google Drive, OneDrive, Dropbox, WebDAV, S3, власний NAS | Windows x64, Linux x64 та ARM64, macOS Intel та Apple Silicon |
-
-<table>
-<tr><td width="50%"><a href="media/catalog.png"><img src="media/catalog.png" alt="Добірка моделей Hugging Face"></a></td><td><a href="media/usage.png"><img src="media/usage.png" alt="Деталі використання токенів"></a></td></tr>
-<tr><td>Фільтр, сортування й варіанти GGUF</td><td>Вхід, вихід, кеш, моделі та акаунти</td></tr>
-</table>
-
-[Реальна відповідь SmolLM2 без мережі](media/chat.png) · [Мобільна ширина, темна тема](media/mobile.png). Знімки зроблено в чистому профілі Chromium. Тест перевіряє виконання моделі, якість відповідей залежить від ваг.
-
-## Платформи
-
-| Середовище | Запуск і доступ |
+| Connection | How to use it |
 |---|---|
-| Браузер | [Статичний PWA](https://clawz1n1n.github.io/Mygent/) з IndexedDB та Service Worker. Окремий профіль для кожної адреси. Для власної копії потрібен HTTPS або localhost. |
-| Windows | Запустіть `Mygent-windows-x64.exe`. Програма відкриє локальний інтерфейс на 127.0.0.1. Ctrl+C зупиняє процес. |
-| Linux, macOS 13+ | Розпакуйте архів своєї архітектури, виконайте `./mygent`. Пакети без комерційного підпису й нотаризації. |
-| Android 14+ | Тестовий APK з локальним debug-підписом. Завантаження у Downloads, окремий кадр з дозволом, системний обмін, перевірка Shizuku та Sui. |
-| iOS 18+ | Swift-проєкт для власного підпису через Xcode. Є пакування власного підписаного .app для лабораторних rootless та rootful середовищ. Готового універсального IPA немає. |
+| Local | Search [Hugging Face](docs/catalog.md) for public GGUF repositories. Start at 9B parameters, change the slider or numeric field, and scan additional pages. Pick an eligible single-file model. Install it, then choose **Set as dispatcher** or **Use in chat**. Ollama and Browser AI are optional. |
+| API | Choose a provider or an OpenAI-compatible base URL. Enter a key, fetch models, select the ones you want, then review reasoning, input formats and token limits. Some endpoints omit metadata or block browser requests. See [media inputs](docs/media-input.md). |
+| OAuth | OpenRouter redirects to its own sign-in page using PKCE. It authorizes a billable API key. ChatGPT uses the official Codex CLI. Google Antigravity uses the official `agy` CLI. For both desktop subscriptions start `node tools/subscriptions.mjs` and open [the local client](http://127.0.0.1:17349/). Claude is available through Anthropic API billing. Consumer Claude sign-in stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
+| Voice | In **Settings → Voice input** download the [Whisper Tiny pack](docs/speech.md). The microphone transcribes into an editable draft on this device. |
 
-[Збірка настільних пакетів](docs/build-targets.md) · [Мобільні функції й обмеження](docs/runtime-mobile.md). На фізичних телефонах цю версію ще потрібно перевірити.
+![Connected subscriptions with fictional account labels and quota data](media/providers.png)
 
-## Акаунти, пам’ять та інструменти
+The bottom strip groups enabled accounts by provider. Hover or tap a capsule for details. The startup check requests metadata or official CLI usage. A successful API check means the service answered that check. It cannot guarantee model availability. Subscription percentages show **usage**, only when reported. [Local budgets](docs/budgets.md) support provider, model, account and global limits, cancelable waits up to five minutes and explicitly selected backup accounts.
 
-Через «Моделі й акаунти» підключіть Ollama, Prompt API браузера, API OpenAI, Gemini, Claude, DeepSeek, Grok, Kimi, Mistral, Groq, GitHub Models, OpenRouter або власний OpenAI-сумісний HTTPS Base URL. Для браузерних запитів потрібна підтримка CORS. Доступність моделей та тарифів визначає провайдер. Додайте дозволені резервні профілі й увімкніть перемикання. [Правила повторних спроб](docs/runtime-providers.md).
+<details><summary>Model settings, catalog and usage charts</summary>
 
-Для підписки ChatGPT підготуйте Node.js і авторизований Codex CLI. Перевірте `node tools/codex.mjs --status`. Запустіть настільний файл з аргументом `codex` та виберіть «ChatGPT · Codex CLI». У вікні використання натисніть «Оновити». Показано псевдонім та використану частку доступних вікон квоти. У звичайному режимі всі профілі Codex мають одну поточну сесію CLI. Для окремих входів і квот використовуйте [локальний хост підписок](docs/usage.md) через `node tools/subscriptions.mjs`. У вебверсії на Pages доступу до локального CLI немає. Інші підписки через OAuth ще не інтегровані.
+![Provider sign-in and connection options](media/oauth.png)
+![Live Hugging Face search](media/catalog.png)
+![Daily input, output and cached tokens](media/usage.png)
+</details>
 
-Увімкніть [навчання на успішних відповідях](docs/learning.md), позначте вдалу відповідь і відредагуйте запропоновану навичку. Застосування потребує вашого підтвердження. Ваги моделі не змінюються. Локальний помічник при збої може використати завантажену модель. Увімкнення сповіщень ОС та Telegram окреме.
+## Work on a project
 
-
-### Як працювати
-
-| Ввід | Поведінка |
+| Task | Controls |
 |---|---|
-| `/models` | Показує нумерований список активних акаунтів |
-| `/team 1,2,3 Перевір цей проєкт` | Три послідовні запити з передачею результатів між вибраними моделями. Для двох ролей вкажіть два номери. Стосується лише поточного запиту. |
-| `/agent Знайди дублікати у файлі` | До п’яти звернень до моделі. Вона може читати текст наданих вкладень і викликати локальні пошук, статистику й SHA-256. Результат залежить від підтримки структурованих відповідей моделлю. |
-| `/remember Проєкт Atlas використовує Rust` | Запис у пам’ять профілю. Релевантні факти передаються моделі в різних чатах. `/recall Atlas` знаходить факт, `/forget` з точним текстом його видаляє. Історія діалогу залишається. |
-| `/plugins` та `/run upper hello` | Список модулів і запуск текстового Wasm після встановлення `examples/upper.wasm` через «Пристрої та плагіни». |
-| `/resume Підсумуй незавершене` | Лише в імпортованому чаті, з підтвердженням. Одноразово додає текст архіву до запиту, включно зі старими командами. |
+| Give two models independent work | Select Parallel or enter `/parallel 1,2 task`. Check numbers with `/models`. Participants can ask each other a bounded question. Messages show the sender and recipient. |
+| Hand off between stages | Use `/team 1,2,3 task` for research, solution and review. Auto can use a local dispatcher to propose roles and recover from supported errors. |
+| Work with files | Open the terminal icon. Create, edit and export text files, or use pipelines like `cat notes.txt \| grep release \| sort`. Enable reviewed access for Agent mode. [Browser file boundaries](docs/browser-workspace.md) |
+| Extend behavior | Open **Plugins** to inspect kernel modules, bundled features and installed packages. Review trusted instructions and Wasm transforms under **Settings → General → Prompt extensions**. Use **Skills** for SKILL.md, 15 Superpowers skills and reviewed drafts. [Module inventory](docs/registry.md) · [Prompt assembly](docs/prompt-design.md) |
+| Connect tools | Open **MCP** for a Streamable HTTP server. Inspect the tool schema, enter JSON and confirm a call. `node tools/mcp.mjs --help` covers the separate desktop client. |
+| Inspect a screen | Choose Screen to review a shared frame or screenshot. [Desktop control](docs/control-desktop.md) requires the optional local companion, an interactive desktop and explicit approval. [Design sources](docs/computer-use.md) |
 
-Увімкніть резервний профіль лише якщо маєте незалежну дозволену квоту та погоджуєтеся на надсилання туди всієї історії й витрати за його тарифом. Резерв діє за явного сигналу квоти або тимчасового перевантаження до початку видачі тексту. Перехід при забороні доступу або невідомому результаті не виконується.
+<p align="center"><img src="media/chat.png" width="72%" alt="Local command reference"><img src="media/mobile.png" width="24%" alt="Mobile dark theme"></p>
 
-«Пам’ять і навички» дає ручний вибір інструкцій, власного SKILL.md або однієї з 15 вбудованих навичок Superpowers 7.1.0. Це тексти із YAML, без автоматичного виконання hooks, зовнішніх scripts і підвантаження пов’язаних матеріалів. Окремий [клієнт MCP](docs/runtime-mcp.md) підтримує перевірку описів і один дозволений виклик за запитом через stdio або HTTP. Повної взаємозамінності плагінів сторонніх агентів поки немає.
+<details><summary>Inspect the plugin inventory</summary>
 
+![Plugin origins and current status](media/plugins.png)
+</details>
 
-## Перенесення роботи й приватність
+## Devices
 
-- [Прямий зв’язок](docs/direct.md) через WebRTC дає змогу передати чати чи файл до 5 МіБ. Окремий процес `node tools/mesh-host.mjs start` на власних ПК після початкового налаштування перевіряє відомі контакти, пропонує зміни й публікує вибраний чат після відповідей. Для TLS 1.3 із X25519MLKEM768 потрібен прямий маршрут. Централізованого ретранслятора немає.
-- [Архіви](docs/runtime-cloud.md) шифруються паролем через PBKDF2-SHA256 і AES-GCM перед відправкою у сховище. Локальна історія, нотатки й опублікований для контакту знімок зберігаються відкритим текстом. Ключі профілів залишаються в пам’яті вкладки. Не вставляйте секрети в чат.
-- Для чутливих даних використовуйте власну перевірену збірку на окремому origin. Інші Pages-проєкти цього ж власника можуть мати той самий origin. Перевіряйте код плагінів і права доступу. Додатковий протокол WebRTC не проходив незалежного аудиту.
+Pair trusted devices in **Devices**, compare verification codes and enable live access at both ends. The sending device coordinates by default. Select another coordinator in **Run from** to use the current device as a client. The location indicator follows the active step. Remote work currently covers device capabilities and a limited set of reviewed text-file operations.
 
-## Збірка і відтворення перевірок
+[Live workspace](docs/live-workspace.md) · [Profile sync](docs/profile-sync.md) · [Android background connection](docs/android-presence.md) · [iOS test lab](docs/ios-lab.md)
 
-Потрібні стабільний Rust з Cargo, Node.js 26, npm та OpenSSL 3 для тесту двох пристроїв. Для простої збірки готові Wasm уже є в репозиторії.
+- Direct links require a reachable route. There is no central relay or automatic NAT traversal service. Model binaries and speech weights stay on each device.
+- Sync compares portable state and offers imports. Review changes before applying them. Eligible manually entered API keys transfer separately between matching profiles after both devices approve. OAuth sessions and native permissions stay local.
+- Chat data and private workspace files are stored in the local browser profile. Site data can be cleared or evicted. Save encrypted chat backups with a strong passphrase. Export files separately. Optional remote backups support Google Drive, OneDrive, Dropbox, WebDAV, signed S3 URLs and custom endpoints.
+- Network features contact the services you select. API keys in memory expire on reload. Recipients of an approved fallback can see the same request context. Keep private information out of prompts, screenshots and files you do not intend to share.
+
+## Downloads
+
+Get [all artifacts and SHA-256 checksums](https://github.com/Clawz1N1N/Mygent/releases/tag/v0.3.0). The preview includes unsigned desktop binaries, an Android debug APK, a buildable iOS project, the static web bundle, local companions and source. Browser storage is isolated per origin. A different host or port has its own data.
+
+| Platform | Entry point |
+|---|---|
+| Windows x64 | Launch `Mygent-windows-x64.exe`. |
+| macOS Intel or Apple Silicon, Linux x64 or ARM64 | Extract the corresponding tarball and run `./mygent`. Desktop automation on Linux requires X11. |
+| Android 14+ | Install the debug APK for testing. Background connection is optional. Android can still suspend the process. |
+| iPhone or iPad | Open the PWA or build and sign the iOS project with Xcode. Device testing uses a separately signed WebDriverAgent runner. Launching a LiveContainer guest requires LiveContainer. |
+| Browser | Use Pages or serve the extracted web bundle on localhost. For example, run `python -m http.server 8080 --bind 127.0.0.1` in the extracted folder. |
+
+## Build and verify
+
+Use Rust stable, the Wasm target, Node.js 26 and npm. The repository contains the offline assets. Rebuild them when changing their sources.
 
 ```sh
+rustup target add wasm32-unknown-unknown
 npm ci --ignore-scripts
-node tools/build-shell.mjs
-cargo build --locked --release -p mygent
-cargo test --locked --workspace
+npm run build
 node node_modules/playwright-core/cli.js install chromium --only-shell
 node tools/verify.mjs
 node tools/smoke.mjs
+cargo test --workspace --locked
 ```
 
-- Для повної перебудови додайте `rustup target add wasm32-unknown-unknown` і виконайте `npm run build`. Перед публікацією задійте Rust `--remap-path-prefix` для локальних шляхів. `node tools/build-shell.mjs --pages` формує окремий статичний каталог з дозволених файлів.
-- `node tools/smoke.mjs --model` запускає перевірку з реальним завантаженням SmolLM2, у режимі `--screens` також записує знімки в media. Змінна `MYGENT_SITE` задає адресу розгорнутої копії з кінцевим слешем.
-- Для локального прогону з вагою встановіть `MYGENT_GGUF` у `hub` або шлях до потрібного GGUF. У контрольному прогоні на Windows пройшли 63 тести Node/Chromium з увімкненою моделлю та 5 тестів Rust. CI виконує тести без великого завантаження. Хмарні відповіді й квоти у повторюваних тестах імітовано.
-- [Збирання та перевірки](https://github.com/Clawz1N1N/Mygent/actions) · [Цільова архітектура](docs/01-kernel.md) · [План](PLAN.md) · [Дослідження](docs/research) · [Інструкції агентів](docs/05-prompts.md).
-
-## Що залишається у плані
-
-Довільні нативні плагіни сторонніх агентів, повне керування ОС через Computer Use, збірка довільного коду на кожному пристрої, прозоре перенесення запущеного процесу, синхронізація всіх секретів і налаштувань, фонова робота на закритому iOS та наскрізні перевірки реальних підписок на кожній платформі. Матриця у плані описує також майбутні можливості.
-
-Вбудовані матеріали включають [Superpowers](https://github.com/obra/superpowers), [wllama](https://github.com/ngxson/wllama), [llama.cpp](https://github.com/ggml-org/llama.cpp), [Noble](https://github.com/paulmillr/noble-post-quantum) і [Shizuku API](https://github.com/RikkaApps/Shizuku-API). Повідомлення авторів збережені у відповідних ресурсах. Моделі завантажуються окремо й мають власні ліцензії.
+Screenshots use a disposable Chromium profile with fictional projects, subscription responses and usage figures. The model catalog uses live Hub results. Recreate them locally with `node tools/smoke.mjs --screens`. The synthetic records are only inserted in screenshot mode. The public app ships with no user accounts or demonstration history.

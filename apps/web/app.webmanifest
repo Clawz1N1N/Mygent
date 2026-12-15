@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Mygent",
   "short_name": "Mygent",
-  "lang": "uk",
+  "lang": "en",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

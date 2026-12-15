@@ -16,7 +16,7 @@ try{
     url=line.toString().match(/http:\/\/127\.0\.0\.1:\d+\//)[0]
   }
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
-  const context=await browser.newContext({viewport:{width:1440,height:940},locale:'uk-UA',colorScheme:'light'})
+  const context=await browser.newContext({viewport:{width:1440,height:940},locale:'en-US',colorScheme:'light'})
   const errors=[],external=[]
   const page=await context.newPage()
   const origin=new URL(url).origin
@@ -39,19 +39,68 @@ try{
   console.log(url,cached)
   assert(cached.some(([k,n])=>k.endsWith(version)&&n>30),'Published shell differs from checkout')
   assert.deepEqual(external,[])
+  if(photos){
+    if(!url.startsWith('http://127.0.0.1:'))throw Error('Use a local test origin for sample screenshots')
+    await page.route('**/bridge/**',r=>{
+      const n=r.request().url().includes('agy-')?2:r.request().url().includes('studio')?1:0
+      return r.fulfill({json:{result:{login:n===2?'antigravity':'chatgpt',ordinaryUsageAllowed:true,
+        primary:{usedPercent:[34,63,27][n],windowDurationMins:300},secondary:{usedPercent:[52,16,44][n],windowDurationMins:10080}}}})
+    })
+    await page.evaluate(async()=>{
+      const {storage,transact,uid}=await import('./store.js')
+      const db=await storage()
+      const projects=['Atlas','Reading notes','Studio'].map(name=>({id:uid(),name,kind:'project'}))
+      // Fictional demo data for documentation only, confined to the disposable context.
+      const sample=['Prepare the release checklist','Review interface translations','Plan the field study','Collect reading references','Outline the workshop','Draft a style guide','Test offline mode']
+      const messages=sample.map((title,i)=>{
+        const time=Date.now()-((6-i)*86400000+7200000)
+        const input=[6100,8500,3900,14300,9100,17200,11200][i]
+        const usage=[{accountId:'sample',model:'Example model',provider:'custom',input,output:Math.floor(input*.38),cached:Math.floor(input*.3),estimated:[],complete:true,elapsed:1560}]
+        return {id:uid(),title,projectId:projects[Math.floor(i/2)]?.id||'',updated:time,messages:[{role:'user',content:title,time:time-1560},{role:'assistant',content:'Sample data for the documentation.',time,usage,elapsed:1560}]}
+      })
+      const accounts=['Personal','Studio','Research'].map((label,i)=>({
+        label,provider:i===2?'antigravity':'codex',enabled:true,fallback:false,id:uid(),cliProfile:i===1?'studio':'',
+        model:i===2?'Antigravity':'ChatGPT subscription',baseUrl:''
+      }))
+      await transact(db,s=>{for(const row of [...projects,...messages,{id:'accounts',accounts,selected:accounts[0].id}])s.put(row,row.id)})
+      db.close()
+    })
+    await page.reload()
+    await page.waitForSelector('.folderRow')
+    await page.waitForFunction(()=>document.querySelector('#plugins .panelCount')?.textContent!=='?')
+    await page.locator('.providerChip').first().waitFor()
+    await page.waitForFunction(()=>document.querySelector('#providerStrip').textContent.includes('34%'))
+    await page.locator('.providerChip').first().hover()
+    await photo('providers')
+    await page.mouse.move(450,80)
+  }
   await photo('home')
+  await page.click('#models')
+  await page.click('[data-tab=oauth]')
+  await photo('oauth')
+  await page.click('[data-tab=local]')
+  if(!photos&&!model)await context.setOffline(true)
   await page.click('#openCatalog')
-  await page.getByLabel('Пошук моделі').waitFor()
-  assert.equal(await page.getByLabel('Межа параметрів').inputValue(),'9')
+  await page.getByLabel('Search models').waitFor()
+  assert.equal(await page.getByLabel('Maximum parameters').inputValue(),'9')
+  if(photos){
+    await page.locator('.cat-card').first().waitFor()
+    await page.getByRole('button',{name:/Scan next/}).waitFor({timeout:35000})
+  }
   await photo('catalog')
+  if(model||photos)assert(external.every(host=>host==='huggingface.co'))
+  external.length=0
   if(model){
-    await page.getByLabel('Пошук моделі').fill(starters[1].id)
-    await page.getByRole('button',{name:/Встановити/}).click()
-    await page.getByRole('button',{name:'Використати'}).click({timeout:180000})
+    await page.getByRole('button',{name:'Offline examples'}).click()
+    await page.getByLabel('Search models').fill(starters[1].id)
+    await page.getByRole('button',{name:/Install ·/}).click()
+    await page.getByRole('button',{name:'Use in chat'}).click({timeout:180000})
     await page.waitForFunction(()=>document.querySelector('#model').selectedOptions[0]?.textContent.includes('Smol'))
     console.log('Hugging Face', [...new Set(external)])
     external.length=0
   }
+  await page.keyboard.press('Escape')
+  if(photos&&!model){assert(external.every(host=>host==='huggingface.co'));external.length=0}
   await context.setOffline(true)
   await page.goto('about:blank')
   await page.goto(url)
@@ -67,6 +116,7 @@ try{
   console.log('Offline answer:',answer.slice(0,120))
   assert.ok(answer.length>5)
   if(model)assert.ok((await page.locator('article.assistant .turn-info').innerText()).includes('Smol'))
+  if(photos)await page.evaluate(()=>document.getElementById('feed').scrollTop=0)
   await photo('chat')
   await page.click('#usageOpen')
   await page.waitForSelector('#usageDialog[open]')
@@ -76,12 +126,18 @@ try{
   await page.setViewportSize({width:390,height:844})
   await page.waitForTimeout(350)
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+  if(photos)await page.evaluate(()=>document.getElementById('feed').scrollTop=0)
   await photo('mobile')
   await page.reload()
   await page.waitForSelector('#offlineState[data-ready=true]',{state:'attached'})
   await page.setViewportSize({width:1440,height:940})
   await page.click('#devices')
   await page.waitForSelector('.hub-section')
+  if(photos){
+    await page.click('#plugins')
+    await page.waitForSelector('.module-registry')
+    await photo('plugins')
+  }
   assert.deepEqual(external,[])
   assert.deepEqual(errors,[])
   console.log('Offline load, chat, counters, narrow viewport, restart and hub passed')

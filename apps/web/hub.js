@@ -1,3 +1,5 @@
+import {mountRegistry} from './registry.js'
+import {attachLink,mountLive,peerLabel} from './live.js'
 import {cloudTargets,transfer} from './cloud.js'
 import {installed,install,uninstall,github,inspect,digest} from './plugins.js'
 import {encrypt,decrypt,download,payload} from './backup.js'
@@ -36,106 +38,134 @@ function section(root,title,intro){
   }
   return {box,field,button,report,finish:()=>box.append(output)}
 }
+const sessions=new Set()
+export const webPeers=()=>[...sessions].filter(p=>p.peer?.ready).map(p=>peerLabel(p.label)+' · verified')
+function changed(){queueMicrotask(()=>dispatchEvent(new Event('mygent:status')))}
+function backupLog(label){
+  try{
+    const logs=JSON.parse(localStorage.getItem('mygent.backupLog')||'[]')
+    localStorage.setItem('mygent.backupLog',JSON.stringify([{time:Date.now(),label},...logs].slice(0,30)))
+  }catch{}
+  changed()
+}
 function packages(root){
-  const {box,field,button,report,finish}=section(root,'Плагіни','Локальні SKILL.md та Wasm ABI 1. Для GitHub потрібна адреса raw.githubusercontent.com із точним commit SHA. Перевірте джерело та SHA-256.')
-  const file=field('Файл пакета','file')
+  const {box,field,button,report,finish}=section(root,'Plugins','Local SKILL.md and Wasm ABI 1. GitHub imports require a raw.githubusercontent.com URL pinned to a commit. Verify source and SHA-256.')
+  box.dataset.hub='plugins'
+  const file=field('Package file','file')
   file.accept='.md,.wasm'
-  const url=field('Або адреса на GitHub','url')
+  const url=field('Or GitHub URL','url')
   async function add(source){
     const pkg=await inspect(source)
-    if(!confirm('Встановити або замінити '+pkg.id+' ('+pkg.kind+')?\nSHA-256\n'+pkg.hash+'\n'+(pkg.description||'Ізольований текстовий модуль')))return
+    if(!confirm('Install or replace '+pkg.id+' ('+pkg.kind+')?\nSHA-256\n'+pkg.hash+'\n'+(pkg.description||'Isolated text module')))return
     install(pkg)
     draw()
-    report('У чаті введіть /run '+pkg.id+' текст')
+    report('Enter in chat /run '+pkg.id+' text')
   }
-  button('З файлу',()=>add(file.files[0]))
-  button('З GitHub',async()=>add(await github(url.value)))
+  button('From file',()=>add(file.files[0]))
+  button('From GitHub',async()=>add(await github(url.value)))
   const list=node(box,'div')
   function draw(){
+    changed()
     list.replaceChildren()
-    for(const p of installed())button('Видалити '+p.id,()=>{
-      if(confirm('Видалити '+p.id+'?')){uninstall(p.id);draw()}
+    for(const p of installed())button('Remove '+p.id,()=>{
+      if(confirm('Remove '+p.id+'?')){uninstall(p.id);draw()}
     },list)
   }
   draw()
-  node(box,'p','/run показує текст навички. Щоб передавати її моделі, додайте SKILL.md у налаштуваннях контексту.')
+  node(box,'p','Use /run to inspect instructions. To share them with the model, add SKILL.md under Skills.')
   finish()
 }
 function sync(root,api,receive){
-  const {box,field,button,report,finish}=section(root,'Пряме з’єднання','Експериментальний WebRTC без сторонніх серверів. Потрібен прямий маршрут. Коди містять мережеві адреси. Передавайте їх приватно, термін дії 10 хв.')
-  const input=field('Отриманий код','textarea')
-  let peer
+  const {box,field,button,report,finish}=section(root,'Direct connection','WebRTC requires a direct route. Codes include network addresses. Share them privately within ten minutes.')
+  const input=field('Received code','textarea')
+  const slot={label:'WebRTC '+(sessions.size+1)}
+  if(sessions.size>=8)throw Error('At most eight active WebRTC pairings')
+  sessions.add(slot)
+  let peer,link
+  const live=field('Enable live workspace on this verified link','checkbox')
+  const update=()=>{
+    if(!peer?.ready||!live.checked){
+      link?.close()
+      link=null
+    }else link??=attachLink({name:slot.label,send:packet=>peer.sendLive(packet)})
+    changed()
+  }
+  live.onchange=update
   const create=()=>{
     peer?.close()
-    report('Пошук мережевих адрес…')
+    report('Gathering addresses…')
     code.textContent=''
     output.value=''
-    peer=new Peer({status:report,compare:v=>{code.textContent=v},receive,receiveFile(name,blob){
-      if(!confirm('Прийняти «'+name+'» ('+blob.size+' Б) як файл .bin? Відкривайте лише перевірені файли.'))return
+    slot.peer=peer=new Peer({receiveLive:packet=>link?.receive(packet),status:text=>{report(text);update()},compare:v=>{code.textContent=v},receive,receiveFile(name,blob){
+      if(!confirm('Accept “'+name+'” ('+blob.size+' bytes) as .bin? Only open trusted files.'))return
       const a=document.createElement('a')
       a.download='mygent-'+name+'.bin'
       a.href=URL.createObjectURL(blob)
       a.click()
       setTimeout(()=>URL.revokeObjectURL(a.href),60000)
-      report('Перевірте завантаження у браузері.')
+      report('Check browser downloads.')
     }})
     return peer
   }
-  button('1 · Створити запрошення',async()=>{output.value=await create().offer();report('Передайте запрошення другому пристрою')})
-  button('2 · Відповісти на запрошення',async()=>{output.value=await create().answer(input.value)})
-  button('3 · Застосувати відповідь',async()=>{
-    if(!peer)throw Error('Спочатку створіть запрошення')
+  button('1 · Create invitation',async()=>{output.value=await create().offer();report('Share the invitation with your other device')})
+  button('2 · Answer invitation',async()=>{output.value=await create().answer(input.value)})
+  button('3 · Apply response',async()=>{
+    if(!peer)throw Error('Create an invitation first')
     await peer.finish(input.value)
   })
-  const output=field('Ваш код для іншого пристрою','textarea')
+  const output=field('Code for your other device','textarea')
   output.readOnly=true
-  button('Копіювати код',async()=>{
+  button('Copy code',async()=>{
     output.select()
     if(output.value)await navigator.clipboard.writeText(output.value)
   })
   const code=node(box,'strong')
-  button('Обидва коди звірки збігаються',()=>{
-    if(!code.textContent)throw Error('Спочатку обміняйтеся кодами')
+  button('Both verification codes match',()=>{
+    if(!code.textContent)throw Error('Exchange codes first')
     return peer.confirm()
   })
-  button('Передати чати',async()=>{
-    if(!peer?.ready)throw Error('Підтвердьте коди на обох пристроях')
+  button('Send chats',async()=>{
+    if(!peer?.ready)throw Error('Confirm codes on both devices')
     const data=await api.getSnapshot()
-    if(confirm('Передати всі чати ('+data.chats.length+') включно із текстом вкладень цьому пристрою?')){
-      await peer.send(data);report('Історію передано в канал. Перевірте отримання на другому пристрої.')
+    if(confirm('Send all chats ('+data.chats.length+') including attachment text to this device?')){
+      await peer.send(data);report('History sent. Verify receipt on the other device.')
     }
   })
-  const file=field('Файл до 5 МіБ для іншого пристрою','file')
-  button('Передати файл',async()=>{
-    if(!peer?.ready)throw Error('Підтвердьте коди на обох пристроях')
+  const file=field('File up to 5 MiB','file')
+  button('Send file',async()=>{
+    if(!peer?.ready)throw Error('Confirm codes on both devices')
     await peer.sendFile(file.files[0])
     file.value=''
-    report('Файл передано в канал. Підтвердьте збереження на іншому пристрої.')
+    report('File sent. Confirm receipt on your other device.')
   })
-  button('Від’єднатися',()=>{peer?.close();input.value=output.value=code.textContent=''})
+  button('Disconnect',()=>{live.checked=false;peer?.close();update();input.value=output.value=code.textContent=''})
+  button('Pair another device',()=>{if(sessions.size<8){sync(root,api,receive);root.lastElementChild.scrollIntoView()}})
+  button('Remove connection',()=>{live.checked=false;peer?.close();update();sessions.delete(slot);box.remove();if(!sessions.size)sync(root,api,receive)})
   addEventListener('pagehide',()=>peer?.close())
   finish()
 }
 function backup(root,api,receive){
-  const {box,field,button,report,finish}=section(root,'Зашифрована копія','Включає тексти всіх чатів. Ключі профілів і налаштування не експортуються. Пароль від 12 символів, без нього історію не відновити.')
-  const pass=field('Пароль архіву','password')
-  button('Зберегти на пристрій',async()=>{
+  const {box,field,button,report,finish}=section(root,'Encrypted backup','Exports all chat texts. Keys, project folders, notes and settings stay here. Keep the password of at least 12 characters to restore your history.')
+  box.dataset.hub='backups'
+  const pass=field('Archive password','password')
+  button('Save to device',async()=>{
     const archive=await encrypt(await api.getSnapshot(),pass.value)
     download('mygent.json',archive)
-    report('Архів сформовано')
+    backupLog('Export requested')
+    report('Archive generated')
   })
-  const file=field('Відновлення з файлу','file')
-  button('Відкрити архів',async()=>{
+  const file=field('Restore from file','file')
+  button('Open archive',async()=>{
     const f=file.files[0]
-    if(!f||f.size>8388608)throw Error('Виберіть архів до 8 MiB')
+    if(!f||f.size>8388608)throw Error('Choose an archive up to 8 MiB')
     report(await receive(await decrypt(await f.text(),pass.value)))
   })
-  node(box,'h3','Хмарне сховище')
-  const target=field('Сервіс','select')
+  node(box,'h3','Cloud storage')
+  const target=field('Service','select')
   for(const it of cloudTargets)node(target,'option',it.label).value=it.id
   const hint=node(box,'p')
-  const url=field('Адреса файлу або ID')
-  const token=field('Токен доступу · лише для цієї операції','password')
+  const url=field('File URL or ID')
+  const token=field('Access token · this transfer only','password')
   url.oninput=()=>{token.value=''}
   root.addEventListener('hide-hub',()=>{pass.value=token.value=url.value=''})
   target.onchange=()=>{url.value=token.value='';hint.textContent=cloudTargets[target.selectedIndex].hint}
@@ -145,19 +175,20 @@ function backup(root,api,receive){
     token.value=''
     if(opts.target==='s3')url.value=''
     if(action==='put'){
-      if(!confirm('Записати копію у '+cloudTargets[target.selectedIndex].label+'? Попередній файл за цією адресою може бути замінено.'))return
+      if(!confirm('Back up to '+cloudTargets[target.selectedIndex].label+'? This may replace the previous file at this address.'))return
       opts.body=await encrypt(await api.getSnapshot(),pass.value)
     }
     const result=await transfer(opts)
+    if(action==='put')backupLog(cloudTargets[target.selectedIndex].label)
     report(action==='get'?await receive(await decrypt(result,pass.value)):result)
   }
-  button('Завантажити копію',()=>cloud('put'))
-  button('Відновити зі сховища',()=>cloud('get'))
+  button('Upload backup',()=>cloud('put'))
+  button('Restore backup',()=>cloud('get'))
   finish()
 }
 export async function mountHub(root,api){
   root.replaceChildren()
-  const status=node(root,'p','Чати зберігаються на цьому пристрої.')
+  const status=node(root,'p','Your chats are stored on this device.')
   const receive=async data=>{
     payload(data)
     const local=await api.getSnapshot()
@@ -168,24 +199,28 @@ export async function mountHub(root,api){
       const id=await hash(chat)
       if(!known.has(id)){known.add(id);chats.push(chat)}
     }
-    let text='Нових чатів немає'
+    let text='No new chats'
     if(chats.length){
-      if(confirm('Є нові або змінені чати ('+chats.length+'). Додати як окремі діалоги?')){
+      if(confirm('New or changed chats ('+chats.length+'). Import as separate chats?')){
         await api.importSnapshot({version:1,chats})
-        text='Додано чатів: '+chats.length
-      }else text='Імпорт скасовано'
+        text='Imported chats · '+chats.length
+      }else text='Import cancelled'
     }
     status.textContent=text
     return text
   }
+  mountLive(root)
   if(location.hostname==='127.0.0.1'){
     const {mountDirect}=await import('./direct.js')
     mountDirect(node(root,'div'),section,api,receive)
   }
   sync(root,api,receive)
   const devicePanel=node(root,'div')
-  import('./mobile.js').then(m=>m.mountMobile(devicePanel)).catch(()=>{devicePanel.textContent='Мобільні функції недоступні на цьому пристрої.'})
+  import('./mobile.js').then(m=>m.mountMobile(devicePanel)).catch(()=>{devicePanel.textContent='Mobile features unavailable on this device.'})
+  const iosPanel=node(root,'div')
+  import('./ios-lab.js').then(m=>m.mountIosLab(iosPanel)).catch(()=>{iosPanel.textContent='Test companion unavailable.'})
+  mountRegistry(root,{webPeers})
   packages(root)
   backup(root,api,receive)
-  alertsPanel(section(root,'Сповіщення і відновлення','До закриття вкладки. Локальний помічник підказує наступний крок. Telegram отримує лише повідомлення про зупинку. Потрібен інтернет.'))
+  alertsPanel(section(root,'Notifications and recovery','While this tab is open the local assistant suggests a next step. Telegram can receive a stop notification with internet access.'))
 }

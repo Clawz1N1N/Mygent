@@ -38,6 +38,7 @@ export function recall(goal){
   return facts().map(text=>({text,score:words.filter(w=>text.toLowerCase().includes(w)).length}))
     .filter(m=>m.score).sort((a,b)=>b.score-a.score).slice(0,5).map(m=>m.text)
 }
-export function compose({instructions='',memory='',skill='',goal=''}){
-  return call({op:'compose',modules:standard,instructions,memory:[memory,...recall(goal)].filter(Boolean).join('\n'),skill})
+export function compose({instructions='',memory='',skill='',extensions=''}){
+  const modules=extensions?[...standard,{id:'mygent.extensions',api:1,kind:'prompt',requires:['mygent.permissions'],text:extensions}]:standard
+  return call({op:'compose',modules,instructions,memory,skill})
 }

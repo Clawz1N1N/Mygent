@@ -9,7 +9,7 @@ async function call(action,id,data){
   if(!response.ok)throw Error(action.startsWith('live-')?'Live link unavailable. Check the peer, close other live sessions and try again.':'Check the connection and payload size (up to 6 MiB).')
   return response.json()
 }
-export const peersOnline=()=>[...peers.values()].filter(p=>p.online).map(p=>p.id+' · '+p.status)
+export const peersOnline=()=>[...peers.values()].filter(p=>p.online).map(p=>(p.connection?.link?.remoteName?.()||p.id)+' · '+p.status)
 function badge(){
   dispatchEvent(new Event('mygent:status'))
   const n=[...peers.values()].filter(p=>p.revision&&p.revision!==p.seen).length

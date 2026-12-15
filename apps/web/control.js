@@ -94,7 +94,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   const label=add(side,'label','Planner')
   const models=add(label,'select')
   models.add(new Option(localOnly,''))
-  const accounts=route.profiles().filter(a=>!['browser','local-hf','codex'].includes(a.provider))
+  const accounts=route.profiles().filter(a=>!['browser','local-hf','codex','antigravity'].includes(a.provider))
   for(const a of accounts)models.add(new Option(a.label+' · '+a.model,a.id))
   const privacy=add(side,'small')
   function destination(){

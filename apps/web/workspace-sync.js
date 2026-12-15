@@ -1,0 +1,131 @@
+import {node} from './ui.js'
+import {uid} from './store.js'
+import {installed,digest,inspect,install} from './plugins.js'
+import {b64,un64} from './backup.js'
+
+const limit=4*1024*1024,frameSize=16384
+const encode=value=>new TextEncoder().encode(JSON.stringify(value))
+const validHash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
+const receive=new Map(),outgoing=new Set(),revisions=new Map()
+let listLinks,refresh,output
+function status(message){if(output)output.textContent=message}
+async function bundle(){
+  const {snapshotProfile}=await import('./profile-sync.js')
+  const profile=await snapshotProfile()
+  // Explicitly select the portable data. No database enumeration, model stores,
+  // browser credentials, device identities or provider secrets.
+  const packages=installed().map(({id,kind,binary,hash,description,body})=>
+    kind==='wasm'?{id,kind,binary,hash}:{id,kind,body,description})
+  const bytes=encode({profile,packages})
+  if(bytes.length>limit)throw Error('Workspace exceeds 4 MiB. Use a separate chat backup.')
+  return {bytes,hash:await digest(bytes)}
+}
+// Only the digest is exchanged until the owner approves sending data.
+export async function announce(link){
+  try{await link.send({kind:'revision',hash:(await bundle()).hash})}
+  catch{/* Unavailable stores must not block live sessions. */}
+}
+async function sendBundle(link){
+  if(outgoing.has(link.id))return
+  outgoing.add(link.id)
+  try{
+    const {bytes,hash}=await bundle()
+    if(!confirm('Share chat history, notes, project data, instructions, plugins, skills, API metadata and MCP URLs with '+link.label+'? These may contain private text. Model weights and access credentials are excluded.'))return
+    const id=uid()
+    for(let offset=0;offset<bytes.length;offset+=frameSize){
+      if(!listLinks().some(l=>l.id===link.id))throw Error('Device disconnected.')
+      const block=bytes.subarray(offset,offset+frameSize)
+      await link.send({kind:'profile',id,hash,length:bytes.length,offset,block:b64(block)})
+      status('Sending · '+Math.ceil((offset+block.length)/bytes.length*100)+'%')
+      await new Promise(r=>setTimeout(r,32))
+    }
+    status('Sent to '+link.label+' · awaiting review')
+  }finally{outgoing.delete(link.id)}
+}
+
+async function reviewPackages(items){
+  const current=new Set(installed().map(p=>p.id))
+  for(const p of items){
+    if(!p||typeof p.id!=='string'||!/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(p.id)||current.has(p.id))continue
+    let file
+    if(p.kind==='wasm'&&validHash(p.hash)&&typeof p.binary==='string'&&p.binary.length<=350000){
+      const bytes=un64(p.binary)
+      if(await digest(bytes)!==p.hash)continue
+      file=new File([bytes],p.id+'.wasm')
+    }else if(p.kind==='skill'&&typeof p.description==='string'&&typeof p.body==='string'){
+      file=new File(['---\nname: '+JSON.stringify(p.id)+'\ndescription: '+JSON.stringify(p.description)+'\n---\n'+p.body],'SKILL.md')
+    }else continue
+    const hash=await digest(await file.arrayBuffer())
+    if(!confirm('Install '+p.id+' ('+p.kind+') from this device?\nSHA-256 '+hash+'\nOnly install code from a trusted source.'))continue
+    const pkg=await inspect(file)
+    if(pkg.id!==p.id||pkg.hash!==hash)continue
+    install(pkg)
+    current.add(pkg.id)
+    dispatchEvent(new Event('mygent:status'))
+  }
+}
+export async function receiveSync(link,p){
+  if(p.kind==='revision'&&validHash(p.hash)){
+    const local=await bundle()
+    revisions.set(link.id,local.hash===p.hash?'Up to date':'Workspace differs · review before importing')
+    refresh?.()
+    return
+  }
+  if(p.kind==='byok'){
+    const {receiveKeyShare}=await import('./key-share.js')
+    return receiveKeyShare(link.label,p.body)
+  }
+  if(p.kind==='done'&&validHash(p.hash)){status(link.label+' accepted the workspace.');return}
+  if(p.kind!=='profile'||!validHash(p.hash)||typeof p.id!=='string'||!/^[a-f0-9]{32}$/.test(p.id)||
+    !Number.isSafeInteger(p.length)||p.length<1||p.length>limit||typeof p.block!=='string'||p.block.length>21848)return
+  if(p.offset===0){
+    const state={id:p.id,hash:p.hash,data:new Uint8Array(p.length),offset:0}
+    receive.set(link.id,state)
+    setTimeout(()=>{if(receive.get(link.id)===state)receive.delete(link.id)},60000)
+  }
+  const state=receive.get(link.id)
+  if(!state||state.id!==p.id||state.offset!==p.offset||state.hash!==p.hash||state.data.length!==p.length)return
+  const bytes=un64(p.block)
+  if(bytes.length!==Math.min(frameSize,p.length-p.offset))return
+  state.data.set(bytes,p.offset)
+  state.offset+=bytes.length
+  if(state.offset!==p.length)return
+  receive.delete(link.id)
+  if(await digest(state.data)!==p.hash)throw Error('Incomplete workspace')
+  const {profile,packages}=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(state.data))
+  if(!Array.isArray(packages)||packages.length>100)throw Error('Invalid package list')
+  const {previewProfile}=await import('./profile-sync.js')
+  const {summary,apply}=await previewProfile(profile)
+  if(!confirm('Review changes from '+link.label+'\n'+summary+'\nPlugins to review · '+packages.length+'\nMerge as copies? Review imported notes before use.'))return
+  await apply()
+  await reviewPackages(packages)
+  await link.send({kind:'done',hash:p.hash})
+  status('Saved. Reload to use imported chats and review new settings. Save your draft first.')
+  if(confirm('Workspace saved. Reload now? Live connections and unsaved drafts will close.'))location.reload()
+}
+export function mountSync(root,getLinks){
+  listLinks=getLinks
+  const box=node('section',null,'hub-section')
+  box.append(node('h3','Workspace sync'),node('p','Send a reviewable snapshot to a paired device. Includes chat text and notes. Local models, microphone data and sign-in sessions stay here.'))
+  output=node('output')
+  const list=node('div')
+  refresh=()=>{
+    list.replaceChildren()
+    const links=listLinks()
+    if(!links.length)list.append(node('small','Enable a live link on both devices first.'))
+    for(const link of links){
+      const action=node('button','Sync with '+link.label)
+      action.onclick=()=>sendBundle(link).catch(e=>status(e.message))
+      list.append(action,node('small',revisions.get(link.id)||'Comparing portable data…'))
+    }
+  }
+  box.append(list,output)
+  root.append(box)
+  addEventListener('mygent:links',refresh)
+  addEventListener('mygent:turn-complete',()=>{for(const l of getLinks())announce(l)})
+  refresh()
+  import('./profile-sync.js').then(m=>m.mountReview(root)).catch(()=>status('Profile review is unavailable.'))
+  import('./key-share.js').then(m=>m.mountKeyShare(root,()=>getLinks().map(l=>({
+    id:l.id,label:l.label,send:body=>l.send({kind:'byok',body})
+  })))).catch(()=>status('Key sharing is unavailable.'))
+}
