@@ -58,8 +58,8 @@ final class ModelDownloads {
 
     synchronized String enqueue(String url, String hash, long bytes) {
         String name = ModelFile.validate(url, hash, bytes);
-        if (active()) throw new IllegalStateException("Дочекайтеся поточного завантаження");
-        if (manager == null) throw new IllegalStateException("DownloadManager недоступний");
+        if (active()) throw new IllegalStateException("Wait for the current download to finish");
+        if (manager == null) throw new IllegalStateException("DownloadManager unavailable");
         Request request = new Request(Uri.parse(url))
                 .setTitle(name).setDescription("Mygent · Hugging Face")
                 .setAllowedOverRoaming(false)
@@ -67,18 +67,18 @@ final class ModelDownloads {
                 .setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS,
                         UUID.randomUUID() + ".part");
         long job = manager.enqueue(request);
-        if (job < 0) throw new IllegalStateException("Не вдалося почати завантаження");
-        progress = "Завантажується " + name;
+        if (job < 0) throw new IllegalStateException("Could not start download");
+        progress = "Downloading " + name;
         state.edit().clear().putLong("id", job).putString("name", name)
                 .putLong("bytes", bytes).putString("hash", hash).apply();
         worker.execute(() -> poll(job));
-        return "DownloadManager завантажує " + name + ". Після перевірки відкрийте Downloads/Mygent.";
+        return "DownloadManager is downloading " + name + ". After verification, open Downloads/Mygent.";
     }
 
     synchronized String cancel() {
         if (!active()) return status();
-        if (checking) return "Уже триває перевірка файлу";
-        finish("Завантаження скасовано");
+        if (checking) return "File verification in progress";
+        finish("Download canceled");
         return status();
     }
 
@@ -88,30 +88,30 @@ final class ModelDownloads {
                 if (job != id()) return;
                 try (Cursor rows = manager.query(new Query().setFilterById(id()))) {
                     if (rows == null || !rows.moveToFirst()) {
-                        finish("Завантаження недоступне");
+                        finish("Download unavailable");
                         return;
                     }
                     int status = rows.getInt(rows.getColumnIndexOrThrow(COLUMN_STATUS));
                     if (status == STATUS_FAILED) {
-                        finish("Помилка DownloadManager " + rows.getInt(rows.getColumnIndexOrThrow(COLUMN_REASON)));
+                        finish("DownloadManager error " + rows.getInt(rows.getColumnIndexOrThrow(COLUMN_REASON)));
                         return;
                     }
                     if (status != STATUS_SUCCESSFUL) {
                         long done = rows.getLong(rows.getColumnIndexOrThrow(COLUMN_BYTES_DOWNLOADED_SO_FAR));
-                        progress = (status == STATUS_PAUSED ? "Пауза" : "Завантаження")
-                                + " · " + done / 1048576 + " МіБ · " + state.getString("name", "");
+                        progress = (status == STATUS_PAUSED ? "Paused" : "Downloading")
+                                + " · " + done / 1048576 + " MiB · " + state.getString("name", "");
                         worker.schedule(() -> poll(job), 3, TimeUnit.SECONDS);
                         return;
                     }
                     checking = true;
-                    progress = "Перевірка GGUF та копіювання…";
+                    progress = "Verifying and copying GGUF…";
                 }
             }
             publish();
-            finish("Збережено в Downloads/Mygent · " + state.getString("name", ""));
+            finish("Saved in Downloads/Mygent · " + state.getString("name", ""));
         } catch (IOException | RuntimeException error) {
             synchronized (this) {
-                if (job == id()) finish("Перевірте вільне місце, розмір GGUF та SHA-256. Файл не збережено.");
+                if (job == id()) finish("File not saved. Check free space, GGUF size and SHA-256.");
             }
         }
     }

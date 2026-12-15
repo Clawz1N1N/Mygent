@@ -42,24 +42,24 @@ export function explicitPlan(goal,profiles){
   if(!delegation.test(text)&&!(named.length>=2&&named.every(m=>hasTask(m.task))))return null
   const negated=named.some(m=>/(?:^|\s)(?:не|без|except|without|not)\s+(?:\S+\s+){0,3}$/u.test(text.slice(0,m.start)))
   if(named.length>3||negated)
-    throw Error('Уточніть послідовність до трьох етапів через /team. Номери профілів є в /models.')
+    throw Error('Specify up to three stages with /team. Find profile numbers in /models.')
   const accounts=[],roles=[]
   for(const [i,{name,profiles,task}] of named.entries()){
     const active=profiles.filter(a=>a.enabled)
-    if(!active.length)throw Error('Увімкніть або додайте профіль «'+name+'» у моделях та акаунтах.')
-    if(active.length>1)throw Error('Для «'+name+'» є кілька профілів. Вкажіть унікальну назву або номер у /team через /models.')
+    if(!active.length)throw Error('Enable or add a profile for “'+name+'” in Settings.')
+    if(active.length>1)throw Error('For “'+name+'” multiple profiles are active. Use a unique name or select a number from /models in /team.')
     const last=i===named.length-1
-    const role=files.test(task)&&!improve.test(task)&&!test.test(task)?'Розбір файлів':
-      improve.test(task)?'Аналіз і доопрацювання':test.test(task)?'Тестування':
-      analysis.test(task)||i===0&&!last?'Дослідження':i===2?'Перевірка':'Рішення'
+    const role=files.test(task)&&!improve.test(task)&&!test.test(task)?'File review':
+      improve.test(task)?'Analysis and refinement':test.test(task)?'Testing':
+      analysis.test(task)||i===0&&!last?'Research':i===2?'Review':'Solution'
     accounts.push(active[0])
     roles.push(role)
     if(last&&improve.test(task)&&test.test(task)&&accounts.length<3){
       accounts.push(active[0])
-      roles.push('Тестування')
+      roles.push('Testing')
     }
   }
-  return {accounts,roles,goal,source:'За вашим запитом'}
+  return {accounts,roles,goal,source:'Requested assignments'}
 }
 
 // Only a digit can select a fixed proposal. No model output becomes a command,
@@ -99,10 +99,10 @@ export async function planRequest(goal,route,{model,planning},signal,generate=lo
   // Keep an explicit request for implementation AND tests in every candidate.
   const needsTests=improve.test(brief)&&test.test(brief)
   const options=[
-    [['Рішення','Тестування'],'implement then test'],
-    [['Дослідження','Рішення',needsTests?'Тестування':'Перевірка'],'research, implement, verify']
+    [['Solution','Testing'],'implement then test'],
+    [['Research','Solution',needsTests?'Testing':'Review'],'research, implement, verify']
   ]
-  if(!needsTests)options.unshift([null,'simple question, direct reply'],[['Дослідження','Рішення'],'research then solve'])
+  if(!needsTests)options.unshift([null,'simple question, direct reply'],[['Research','Solution'],'research then solve'])
   const roles=await choose(model,'Choose a workflow for this request: '+JSON.stringify(brief),options,signal,generate)
   if(!roles)return null
   // Re-read the route after inference. Only the selected profile and its
@@ -111,7 +111,7 @@ export async function planRequest(goal,route,{model,planning},signal,generate=lo
   if(!primary?.enabled)return null
   const candidates=[primary,...others.filter(a=>a.enabled&&a.fallback)]
   const accounts=roles.map((_,i)=>candidates[i%candidates.length])
-  return {accounts,roles,goal,source:'Локальна модель GGUF'}
+  return {accounts,roles,goal,source:'Local GGUF model'}
 }
 
 export async function recoveryChoice({category,waitMs,canSwitch,canWait,signal},model,generate=localGenerate){

@@ -12,11 +12,11 @@ function platform() {
 async function request(op, args = {}) {
   const body = {...args, op}
   const host = platform()
-  if (!host) throw new Error('Потрібен мобільний застосунок Mygent')
+  if (!host) throw new Error('Requires the Mygent mobile app')
   const result = host === 'Android'
     ? JSON.parse(window.MygentAndroid.device(JSON.stringify(body)))
     : await window.webkit.messageHandlers.mygentDevice.postMessage(body)
-  if (!result || result.error) throw new Error(result?.error || 'Пристрій не відповідає')
+  if (!result || result.error) throw new Error(result?.error || 'Device not responding')
   return result
 }
 
@@ -26,7 +26,7 @@ export async function downloadNativeModel(url, {sha256, bytes} = {}) {
   if (typeof url !== 'string' || url.length > 1024 ||
       !/^https:\/\/huggingface\.co\/[\w-][\w.+-]*\/[\w-][\w.+-]*\/resolve\/[a-f0-9]{40}\/([\w-](?:[\w.-]|%2B)*\/)*[\w-](?:[\w.-]|%2B)*\.[gG][gG][uU][fF]$/.test(url) ||
       typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
-      !Number.isSafeInteger(bytes) || bytes < 24) throw new Error('Некоректні дані GGUF')
+      !Number.isSafeInteger(bytes) || bytes < 24) throw new Error('Invalid GGUF metadata')
   const reply = await request('download', {url, sha256, bytes})
   window.dispatchEvent(new Event('mygent-transfer'))
   return reply.message
@@ -69,12 +69,12 @@ export function mountMobile(root) {
     clearTimeout(timer)
     const info = await request('probe')
     title.textContent = info.system + ' · Mygent'
-    const gib = n => n > 0 ? (n / 2 ** 30).toFixed(1) + ' ГіБ' : '—'
+    const gib = n => n > 0 ? (n / 2 ** 30).toFixed(1) + ' GiB' : '—'
     stats.replaceChildren()
     for (const [name, value] of [
-      ['ОЗП', gib(info.ram)], ['Вільно', gib(info.free)],
-      ['Заряд', info.battery >= 0 && info.battery <= 100 ? info.battery + '%' : '—'],
-      ['UID програми', info.uid]
+      ['RAM', gib(info.ram)], ['Free space', gib(info.free)],
+      ['Battery', info.battery >= 0 && info.battery <= 100 ? info.battery + '%' : '—'],
+      ['App UID', info.uid]
     ]) {
       const row = append(stats, 'div')
       append(row, 'dt', name)
@@ -83,7 +83,7 @@ export function mountMobile(root) {
     details.textContent = [info.environment, info.service && ('Shizuku · ' + info.service)].filter(Boolean).join('. ')
     transfer.textContent = info.status || ''
     cancel.hidden = !info.active
-    if (service) service.disabled = info.service !== 'потрібна згода'
+    if (service) service.disabled = info.service !== 'permission required'
     if (info.active && section.isConnected && !document.hidden) timer = setTimeout(update, 3000)
   }
   function update() {
@@ -93,14 +93,14 @@ export function mountMobile(root) {
       document.removeEventListener('visibilitychange', update)
     } else if (!document.hidden) refresh().catch(error => { status.textContent = String(error.message || error) })
   }
-  button('Оновити', refresh)
-  button('Налаштування програми', () => request('settings'))
-  const service = host === 'Android' ? button('Запитати Shizuku', () => request('service')) : null
+  button('Refresh', refresh)
+  button('App settings', () => request('settings'))
+  const service = host === 'Android' ? button('Request Shizuku access', () => request('service')) : null
   if (service) {
     service.disabled = true
-    button('Завантаження', () => request('downloads'))
+    button('Downloads', () => request('downloads'))
   }
-  const cancel = button('Скасувати завантаження', async () => {
+  const cancel = button('Cancel download', async () => {
     const result = await request('cancel')
     await refresh()
     return result
@@ -108,16 +108,16 @@ export function mountMobile(root) {
   cancel.hidden = true
   append(section, 'h4', 'Computer Use')
   append(section, 'p', (host === 'Android'
-    ? 'Виберіть вікно або екран у системному діалозі.'
-    : 'Знімок охоплює лише видиму частину Mygent.') +
-    ' Сховайте приватні дані. Ви переглянете один кадр перед збереженням. Модель його не отримує.')
-  button('Зробити знімок', () => request('capture'), section)
-  const label = append(section, 'label', 'Текст для системного меню обміну')
+    ? 'Choose an app or screen in the system dialog.'
+    : 'The screenshot includes only the visible part of Mygent.') +
+    ' Hide private information first. Preview the screenshot, then save it or open it in Mygent. Sending it to a model requires separate confirmation.')
+  button('Take screenshot', () => request('capture'), section)
+  const label = append(section, 'label', 'Text to share via the system menu')
   const input = append(label, 'textarea')
   input.maxLength = 4000
   input.autocomplete = 'off'
-  button('Поділитися…', () => {
-    if (!input.value.trim()) throw new Error('Введіть текст для обміну')
+  button('Share…', () => {
+    if (!input.value.trim()) throw new Error('Enter text to share')
     return request('share', {text: input.value})
   }, section)
   section.append(status)

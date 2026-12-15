@@ -67,7 +67,7 @@ test('Installed GGUF chooses allowed stages and recovery with the browser offlin
   assert.equal(result.selected,id)
   assert.match(result.prediction??'',/^\s*[12]\s*$/,result.error)
   assert.equal(result.roles?.length,Number(result.prediction)+1)
-  assert.equal(result.roles.at(-1),'Тестування')
+  assert.equal(result.roles.at(-1),'Testing')
   assert.ok(['wait','switch','stop'].includes(result.action))
   assert.deepEqual(external,[])
 })

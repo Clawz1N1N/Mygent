@@ -3,23 +3,23 @@ import {runLocal} from './local.js'
 
 export function plan(text,profiles){
   const match=text.match(/^\/team\s+(\d+,\d+(?:,\d+)?)\s+([\s\S]+)$/u)
-  if(!match)throw Error('Формат /team 1,2,3 завдання. Номери акаунтів дивіться в /models')
+  if(!match)throw Error('Use /team 1,2,3 task. Find profile numbers in /models.')
   const accounts=match[1].split(',').map(n=>profiles[Number(n)-1])
-  if(accounts.some(a=>!a?.enabled))throw Error('Перевірте номери ввімкнених акаунтів у /models')
+  if(accounts.some(a=>!a?.enabled))throw Error('Check active profile numbers in /models.')
   return {accounts,goal:match[2]}
 }
 const tasks=new Map([
-  ['Дослідження','Визнач вимоги й ризики. Дай план і практичні критерії приймання.'],
-  ['Рішення','Створи конкретний результат для користувача. Використай попередній аналіз критично.'],
-  ['Перевірка','Незалежно звір результат із початковим завданням. Надай виправлений повний результат і межі перевірки. Не вигадуй проведені тести.'],
-  ['Розбір файлів','Розбери вміст наданих файлів. Наведи конкретні знахідки, назви файлів і залежності. Вкажи, яких даних бракує.'],
-  ['Аналіз і доопрацювання','Перевір отримані дані, знайди недоліки та надай повне доопрацьоване рішення.'],
-  ['Тестування','Перевір рішення на конкретних прикладах і граничних випадках. Надай тести, очікувані результати й виправлене рішення. Чітко відрізняй запропоновані тести від виконаних.']
+  ['Research','Визнач вимоги й ризики. Дай план і практичні критерії приймання.'],
+  ['Solution','Створи конкретний результат для користувача. Використай попередній аналіз критично.'],
+  ['Review','Незалежно звір результат із початковим завданням. Надай виправлений повний результат і межі перевірки. Не вигадуй проведені тести.'],
+  ['File review','Розбери вміст наданих файлів. Наведи конкретні знахідки, назви файлів і залежності. Вкажи, яких даних бракує.'],
+  ['Analysis and refinement','Перевір отримані дані, знайди недоліки та надай повне доопрацьоване рішення.'],
+  ['Testing','Перевір рішення на конкретних прикладах і граничних випадках. Надай тести, очікувані результати й виправлене рішення. Чітко відрізняй запропоновані тести від виконаних.']
 ])
 export async function team({accounts,messages,roles,teamFallback=false,signal,onStatus,onStage,onUsage,onLimits,onRecovery,invoke=generate}){
-  roles??=['Дослідження','Рішення','Перевірка'].slice(0,accounts.length)
+  roles??=['Research','Solution','Review'].slice(0,accounts.length)
   if(!accounts.length||accounts.length>3||roles.length!==accounts.length||roles.some(role=>!tasks.has(role))||
-    accounts.some(a=>!a?.enabled))throw Error('Перевірте ролі й активні профілі команди.')
+    accounts.some(a=>!a?.enabled))throw Error('Check roles and enabled team profiles.')
   const shared=[]
   let accountId
   for(const [i,account] of accounts.entries()){
@@ -40,7 +40,7 @@ export async function team({accounts,messages,roles,teamFallback=false,signal,on
     accountId=result.accountId??account.id
     shared.push({stage,content:result.text})
     onStage(stage+'\n'+result.text+'\n\n')
-    if(result.text.length>64000&&i<accounts.length-1)throw Error('Результат завеликий для наступної ролі.')
+    if(result.text.length>64000&&i<accounts.length-1)throw Error('Result too large for the next stage.')
   }
   return {text:shared.map(x=>x.stage+'\n'+x.content).join('\n\n'),accountId}
 }
@@ -54,19 +54,19 @@ export async function agent({accounts,messages,files,signal,onStatus,onUsage,onL
   for(let i=0;i<5;i++){
     signal?.throwIfAborted()
     const result=await invoke({accounts:active,messages:history,signal,onUsage,onLimits,onRecovery,
-      onStatus:status=>onStatus?.(['Крок агента '+(i+1)+' / 5',status].filter(Boolean).join(' · '))})
+      onStatus:status=>onStatus?.(['Agent step '+(i+1)+' / 5',status].filter(Boolean).join(' · '))})
     active=active.filter(a=>a.id===result.accountId)
     let obj
     try{obj=JSON.parse(result.text.replace(/^```(?:json)?\s*|\s*```$/g,''))}
-    catch{throw Error('Модель не повернула JSON дії. Спробуйте звичайний чат.')}
+    catch{throw Error('The model did not return a JSON action. Try chat mode.')}
     if(typeof obj?.answer==='string'&&obj.answer.trim()){
       return {accountId:result.accountId,text:[...evidence,obj.answer].join('\n\n')}
     }
-    if(i===4||!['stats','files','find','read','sha256'].includes(obj?.tool))throw Error('Недоступна дія або вичерпано ліміт кроків.')
+    if(i===4||!['stats','files','find','read','sha256'].includes(obj?.tool))throw Error('Action unavailable or step limit reached.')
     const query=String(obj.query??'').slice(0,300)
-    const output=obj.tool==='read'?files.find(f=>f.name===query)?.text??'Файл відсутній':
+    const output=obj.tool==='read'?files.find(f=>f.name===query)?.text??'File missing':
       await runLocal({text:'/'+obj.tool+' '+query,files,signal})
-    const detail='Крок '+(i+1)+' · '+obj.tool+' · '+output.length+' символів'
+    const detail='Step '+(i+1)+' · '+obj.tool+' · '+output.length+' characters'
     evidence.push(detail)
     onStatus(detail)
     history.push({role:'assistant',content:result.text},{role:'user',content:JSON.stringify({

@@ -51,9 +51,9 @@ test('User sees the exact role recipients before sending and can cancel without 
   const plan=dialog.message()
   await dialog.dismiss()
   await submit
-  assert.match(plan,/Розбір файлів → DeepSeek.*api\.deepseek\.com/)
-  assert.match(plan,/Аналіз і доопрацювання → ChatGPT/)
-  assert.match(plan,/Тестування → ChatGPT/)
+  assert.match(plan,/File review → DeepSeek.*api\.deepseek\.com/)
+  assert.match(plan,/Analysis and refinement → ChatGPT/)
+  assert.match(plan,/Testing → ChatGPT/)
   assert.equal(await page.inputValue('#prompt'),goal)
   assert.equal(await page.locator('#feed article').count(),0)
   await page.setViewportSize({width:360,height:760})

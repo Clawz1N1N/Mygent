@@ -21,7 +21,7 @@ try {
        const {op}=JSON.parse(raw)
        window.recordCommand(op)
        return JSON.stringify(op==="probe" ? {system:"Android 15",uid:10321,ram:8*2**30,free:6*2**30,
-           battery:70,service:"потрібна згода",environment:"Root не підтверджено",active:false} : {})
+           battery:70,service:"permission required",environment:"Root unverified",active:false} : {})
      }
    }
  })
@@ -39,16 +39,16 @@ try {
  await page.locator('#files button').first().waitFor()
  await page.locator('#prompt').fill("/stats")
  await page.locator('#send').click()
- await page.locator('#feed').getByText(/слів 3/).waitFor()
+ await page.locator('#feed').getByText(/words 3/).waitFor()
  await page.locator('#expand').click()
  await page.locator('#devices').click()
- await page.locator('#hub').getByText(/Пряме з’єднання/).first().waitFor()
+ await page.locator('#hub').getByText(/Direct connection/).first().waitFor()
  const panel=page.locator('.mobile-device')
  await panel.getByText('Android 15 · Mygent').waitFor()
- await panel.getByRole('button',{name:'Запитати Shizuku'}).click()
- await panel.getByRole('button',{name:'Зробити знімок'}).click()
+ await panel.getByRole('button',{name:'Request Shizuku access'}).click()
+ await panel.getByRole('button',{name:'Take screenshot'}).click()
  await panel.locator('textarea').fill('Привіт')
- await panel.getByRole('button',{name:'Поділитися…'}).click()
+ await panel.getByRole('button',{name:'Share…'}).click()
  assert.deepEqual(commands.filter(x=>x!=='probe'),['service','capture','share'])
  assert.equal(await panel.evaluate(box=>box.scrollWidth>box.clientWidth),false)
  // Simulate the one-frame handoff after native consent. It must stay local.

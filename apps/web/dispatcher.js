@@ -16,22 +16,22 @@ export function initDispatcher(route){
   let settings=preferences(),revision=0
   const dialog=node('dialog')
   dialog.id='dispatcherDialog'
-  const title=node('h2','Локальний диспетчер')
+  const title=node('h2','Local dispatcher')
   title.id='dispatcherTitle'
   dialog.setAttribute('aria-labelledby',title.id)
   const head=node('div',null,'row')
-  head.append(title,node('span',null,'push'),button('x','Закрити',()=>dialog.close()))
-  const modelLabel=node('label','Модель GGUF на пристрої')
+  head.append(title,node('span',null,'push'),button('x','Close',()=>dialog.close()))
+  const modelLabel=node('label','On-device GGUF model')
   const picker=node('select')
   modelLabel.append(picker)
   const status=node('small')
   status.setAttribute('role','status')
-  const choose=node('button','Відкрити каталог моделей')
+  const choose=node('button','Open model catalog')
   choose.onclick=()=>{
     dialog.close()
     $('openCatalog').click()
   }
-  dialog.append(head,node('p','Диспетчер планує роботу інших моделей. Вибір моделі для чату залишається без змін.'),
+  dialog.append(head,node('p','The dispatcher plans tasks for other models. Your chat model stays selected.'),
     modelLabel,status,choose)
   function toggle(key,label,detail){
     const field=node('label',null,'row')
@@ -42,14 +42,14 @@ export function initDispatcher(route){
     dialog.append(field,node('small',detail))
     return checkbox
   }
-  const planning=toggle('planning','Пропонувати етапи роботи',
-    'Для першого запиту нового чату модель бачить до 512 символів завдання без вкладень. Перед запуском ви перевірите етапи й одержувачів.')
-  const recovery=toggle('recovery','Допомагати при збоях',
-    'До початку відповіді модель може вибрати дозволений резерв, очікування в межах ліміту або зупинку. Вона бачить лише тип збою й доступні дії.')
+  const planning=toggle('planning','Suggest task stages',
+    'The model sees up to 512 characters of the first request in a new chat, excluding attachments. Review stages and recipients before running the plan.')
+  const recovery=toggle('recovery','Help with interruptions',
+    'Before a reply begins, the model can choose an approved backup, wait within the configured limit or stop. It sees only the error category and available options.')
   const sample=node('section')
-  sample.append(node('strong','Спробуйте в новому чаті'),
-    node('p','«Нехай API DeepSeek розбирає файли, а ChatGPT аналізує, доробляє й тестує».'),
-    node('small','Явні доручення працюють і без GGUF. Для ChatGPT потрібен активний профіль Codex CLI.'))
+  sample.append(node('strong','Try this in a new chat'),
+    node('p','“Let DeepSeek inspect the files, then ask ChatGPT to analyze, improve and test the solution.”'),
+    node('small','Named assignments work without GGUF. ChatGPT requires an active Codex CLI profile.'))
   dialog.append(sample)
   document.body.append(dialog)
 
@@ -58,15 +58,15 @@ export function initDispatcher(route){
     planning.checked=settings.planning
     recovery.checked=settings.recovery
     planning.disabled=recovery.disabled=!settings.model
-    status.textContent=settings.model?'Модель призначено диспетчером на цьому пристрої.':
-      picker.options.length>1?'Виберіть завантажену модель.':'Спочатку встановіть модель із каталогу.'
+    status.textContent=settings.model?'Selected as the dispatcher on this device.':
+      picker.options.length>1?'Select an installed model.':'Install a model from the catalog first.'
     $('openDispatcher').dataset.active=String(!!settings.model&&(settings.planning||settings.recovery))
   }
   function save(next){
     settings=next
     draw()
     try{localStorage.setItem(storageKey,JSON.stringify(settings))}
-    catch{status.textContent='Зміни діють до перезавантаження сторінки.'}
+    catch{status.textContent='Changes apply until reload.'}
   }
   async function refresh(assign){
     const current=++revision
@@ -74,14 +74,14 @@ export function initDispatcher(route){
     try{
       const models=await localModels()
       if(current!==revision)return
-      picker.replaceChildren(new Option('Без локальної моделі',''))
+      picker.replaceChildren(new Option('No local model',''))
       for(const item of models)picker.add(new Option(item.label,item.id))
       if(assign&&models.some(m=>m.id===assign))save({model:assign,planning:true,recovery:true})
       else if(settings.model&&!models.some(m=>m.id===settings.model))save({model:'',planning:true,recovery:true})
       else draw()
       picker.disabled=!models.length
     }catch{
-      if(current===revision)status.textContent='Не вдалося прочитати сховище моделей.'
+      if(current===revision)status.textContent='Could not read model storage.'
     }
   }
   picker.onchange=()=>save({...settings,model:picker.value})

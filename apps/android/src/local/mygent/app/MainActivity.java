@@ -164,7 +164,7 @@ public final class MainActivity extends Activity {
             } catch (ActivityNotFoundException e) {
                 picker = null;
                 callback.onReceiveValue(null);
-                notice("Системний вибір файлів недоступний");
+                notice("System file picker unavailable");
             }
             return true;
         }
@@ -190,18 +190,18 @@ public final class MainActivity extends Activity {
 
     private static String serviceState() {
         try {
-            if (!Shizuku.pingBinder()) return "служба недоступна";
-            if (Shizuku.isPreV11()) return "потрібна версія 11+";
+            if (!Shizuku.pingBinder()) return "service unavailable";
+            if (Shizuku.isPreV11()) return "version 11+ required";
             if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED)
-                return "потрібна згода";
+                return "permission required";
             int uid = Shizuku.getUid();
             boolean batteryStats = Shizuku.checkRemotePermission(android.Manifest.permission.BATTERY_STATS)
                     == android.content.pm.PackageManager.PERMISSION_GRANTED;
             return (rikka.sui.Sui.isSui() ? "Sui · " : "") + "API " + Shizuku.getVersion() + " · UID " + uid
                     + (uid == 0 ? " (root)" : uid == 2000 ? " (shell)" : "")
-                    + " · BATTERY_STATS служби " + (batteryStats ? "доступно" : "обмежено");
+                    + " · service BATTERY_STATS " + (batteryStats ? "available" : "restricted");
         } catch (RuntimeException error) {
-            return "зв’язок перервано";
+            return "connection lost";
         }
     }
 
@@ -215,7 +215,7 @@ public final class MainActivity extends Activity {
                 .put("free", getFilesDir().getUsableSpace())
                 .put("battery", getSystemService(BatteryManager.class)
                         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
-                .put("environment", hint ? "Є ознака su · доступ не перевірено" : "Root не підтверджено")
+                .put("environment", hint ? "su detected · access unverified" : "Root unverified")
                 .put("service", serviceState()).put("active", models.active()).put("status", models.status());
     }
 
@@ -228,7 +228,7 @@ public final class MainActivity extends Activity {
                         Uri.fromParts("package", getPackageName(), null)));
                 case "downloads" -> startActivity(new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS));
                 case "share" -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
-                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Поділитися"));
+                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Share"));
                 case "capture" -> {
                     if (pendingFrame != null || FrameService.recipient.get() != null) return;
                     capturing = true;
@@ -239,9 +239,9 @@ public final class MainActivity extends Activity {
                     if (Shizuku.pingBinder() && !Shizuku.isPreV11()
                             && Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
                         new AlertDialog.Builder(this).setTitle("Shizuku")
-                                .setMessage("Дозволити Mygent запитати доступ до служби для перевірки UID, версії API та дозволу BATTERY_STATS?")
-                                .setNegativeButton("Скасувати", null)
-                                .setPositiveButton("Продовжити", (dialog, which) -> {
+                                .setMessage("Allow Mygent to request access to check the service UID, API version and BATTERY_STATS permission?")
+                                .setNegativeButton("Cancel", null)
+                                .setPositiveButton("Continue", (dialog, which) -> {
                                     try { Shizuku.requestPermission(1); }
                                     catch (RuntimeException error) { notice(serviceState()); }
                                 }).show();
@@ -250,7 +250,7 @@ public final class MainActivity extends Activity {
             }
         } catch (RuntimeException error) {
             capturing = false;
-            notice("Системна дія недоступна");
+            notice("System action unavailable");
         }
     }
 
@@ -273,7 +273,7 @@ public final class MainActivity extends Activity {
                 }
                 return result.toString();
             } catch (RuntimeException | JSONException invalid) {
-                return "{\"error\":\"Дія недоступна. Перевірте параметри та поточне завантаження.\"}";
+                return "{\"error\":\"Action unavailable. Check the settings and current download.\"}";
             }
         }
 
@@ -281,7 +281,7 @@ public final class MainActivity extends Activity {
             byte[] bytes = text != null && text.length() <= MAX_EXPORT
                     ? text.getBytes(StandardCharsets.UTF_8) : null;
             if (bytes == null || bytes.length > MAX_EXPORT) {
-                notice("Експорт перевищує 16 МіБ");
+                notice("Export exceeds 16 MiB");
                 return;
             }
             runOnUiThread(() -> {
@@ -297,7 +297,7 @@ public final class MainActivity extends Activity {
                     startActivityForResult(save, SAVE);
                 } catch (ActivityNotFoundException e) {
                     pendingExport = null;
-                    notice("Системне збереження недоступне");
+                    notice("System save dialog unavailable");
                 }
             });
         }
@@ -333,9 +333,9 @@ public final class MainActivity extends Activity {
                 try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
                     if (out == null || !frame.compress(Bitmap.CompressFormat.PNG, 100, out))
                         throw new IOException();
-                    notice("Знімок збережено");
+                    notice("Screenshot saved");
                 } catch (IOException | RuntimeException error) {
-                    notice("Не вдалося записати знімок");
+                    notice("Could not save screenshot");
                 }
             }, "MygentFrame").start();
         } else if (code == OPEN && picker != null) {
@@ -358,7 +358,7 @@ public final class MainActivity extends Activity {
             if (choice == null) return;
             Uri uri = choice.getData();
             if (!granted(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
-                notice("Немає дозволу на запис");
+                notice("Write permission denied");
                 return;
             }
             new Thread(() -> {
@@ -366,32 +366,32 @@ public final class MainActivity extends Activity {
                     if (out == null) throw new IOException();
                     out.write(bytes);
                 } catch (IOException | SecurityException e) {
-                    notice("Не вдалося записати файл");
+                    notice("Could not write file");
                     return;
                 }
-                notice("Файл збережено");
+                notice("File saved");
             }, "MygentExport").start();
         }
     }
 
     void showFrame(Bitmap frame) {
         capturing = false;
-        if (frame == null) { notice("Знімок недоступний"); return; }
+        if (frame == null) { notice("Screenshot unavailable"); return; }
         if (!resumed || isFinishing()) {
             pendingFrame = frame;
             web.postDelayed(() -> {
                 if (!resumed && pendingFrame == frame) pendingFrame = null;
             }, 60000);
-            notice("Поверніться в Mygent для перегляду знімка");
+            notice("Return to Mygent to preview the screenshot");
             return;
         }
         ImageView preview = new ImageView(this);
         preview.setImageBitmap(frame);
         preview.setAdjustViewBounds(true);
-        new AlertDialog.Builder(this).setTitle("Знімок екрана").setView(preview)
-                .setNegativeButton("Закрити", null)
-                .setNeutralButton("Відкрити в Mygent", (dialog, which) -> openFrame(frame))
-                .setPositiveButton("Зберегти PNG", (dialog, which) -> {
+        new AlertDialog.Builder(this).setTitle("Screenshot").setView(preview)
+                .setNegativeButton("Close", null)
+                .setNeutralButton("Open in Mygent", (dialog, which) -> openFrame(frame))
+                .setPositiveButton("Save PNG", (dialog, which) -> {
                     pendingFrame = frame;
                     try {
                         startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
@@ -399,7 +399,7 @@ public final class MainActivity extends Activity {
                                 .putExtra(Intent.EXTRA_TITLE, "mygent.png"), FRAME);
                     } catch (ActivityNotFoundException unavailable) {
                         pendingFrame = null;
-                        notice("Збереження недоступне");
+                        notice("Saving unavailable");
                     }
                 }).show();
     }
@@ -409,7 +409,7 @@ public final class MainActivity extends Activity {
         new Thread(() -> {
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             if (!frame.compress(Bitmap.CompressFormat.JPEG, 85, output) || output.size() > 3_700_000) {
-                notice("Не вдалося підготувати знімок");
+                notice("Could not prepare screenshot");
                 return;
             }
             String url = "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);

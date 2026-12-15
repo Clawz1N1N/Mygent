@@ -38,7 +38,7 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
         guard let controller, message.name == "mygentDevice", message.frameInfo.isMainFrame,
               let url = message.frameInfo.request.url, LocalAssets.local(url),
               url.path == LocalAssets.start.path, let fields = message.body as? [String: Any]
-        else { replyHandler(nil, "Невідоме джерело"); return }
+        else { replyHandler(nil, "Unknown source"); return }
         replyHandler(controller.device(fields), nil)
     }
 }
@@ -105,7 +105,7 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
 
     fileprivate func device(_ fields: [String: Any]) -> [String: Any] {
         guard let op = fields["op"] as? String, UIApplication.shared.applicationState == .active
-        else { return ["error": "Поверніться до Mygent"] }
+        else { return ["error": "Return to Mygent"] }
         switch op {
         case "probe":
             let device = UIDevice.current
@@ -121,44 +121,44 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
                     "battery": battery, "active": models.active, "status": models.progress]
         case "download":
             if let error = models.start(fields) { return ["error": error] }
-            return ["message": "Завантажую у Файли → На пристрої → Mygent. Тримайте застосунок відкритим."]
+            return ["message": "Downloading to Files → On My Device → Mygent. Keep the app open."]
         case "cancel":
             models.cancel()
         case "settings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         case "share":
             guard presentedViewController == nil, let text = fields["text"] as? String,
-                  !text.isEmpty, text.utf8.count <= 16000 else { return ["error": "Перевірте текст"] }
+                  !text.isEmpty, text.utf8.count <= 16000 else { return ["error": "Check the text"] }
             let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
             sheet.popoverPresentationController?.sourceView = web
             sheet.popoverPresentationController?.sourceRect = CGRect(x: web.bounds.midX, y: web.bounds.midY,
                                                                      width: 1, height: 1)
             present(sheet, animated: true)
         case "capture":
-            guard presentedViewController == nil else { return ["error": "Закрийте діалог"] }
+            guard presentedViewController == nil else { return ["error": "Close the dialog first"] }
             web.takeSnapshot(with: nil) { [weak self] image, _ in
                 guard let self, let image, self.presentedViewController == nil,
                       UIApplication.shared.applicationState == .active else {
-                    self?.notice("Знімок недоступний")
+                    self?.notice("Screenshot unavailable")
                     return
                 }
                 self.preview(image)
             }
-        default: return ["error": "Невідома дія"]
+        default: return ["error": "Unknown action"]
         }
         return [:]
     }
 
     private static func environment() -> String {
         #if targetEnvironment(simulator)
-        return "Симулятор"
+        return "Simulator"
         #else
         let files = FileManager.default
         var markers = [String]()
         if files.isReadableFile(atPath: "/var/jb/usr/bin/dpkg") { markers.append("rootless") }
         if files.isReadableFile(atPath: "/usr/bin/dpkg") { markers.append("rootful") }
-        if markers.isEmpty { return "Стандартні API · ознак rootless/rootful не видно" }
-        return "Видимі ознаки " + markers.joined(separator: ", ") + " · права не підтверджено"
+        if markers.isEmpty { return "Standard APIs · no rootless/rootful markers visible" }
+        return "Detected markers " + markers.joined(separator: ", ") + " · privileges unverified"
         #endif
     }
 
@@ -168,17 +168,17 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
         picture.contentMode = .scaleAspectFit
         picture.backgroundColor = .systemBackground
         viewer.view = picture
-        viewer.title = "Знімок Mygent"
+        viewer.title = "Mygent screenshot"
         viewer.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel,
             primaryAction: UIAction { [weak viewer] _ in viewer?.dismiss(animated: true) })
         viewer.navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .save,
             primaryAction: UIAction { [weak self, weak viewer] _ in
                 viewer?.dismiss(animated: true) {
-                    guard let data = image.pngData() else { self?.notice("Знімок недоступний"); return }
+                    guard let data = image.pngData() else { self?.notice("Screenshot unavailable"); return }
                     self?.exportFile("mygent.png", data)
                 }
             })
-        let open = UIBarButtonItem(title: "Відкрити в Mygent",
+        let open = UIBarButtonItem(title: "Open in Mygent",
             primaryAction: UIAction { [weak self, weak viewer] _ in
                 viewer?.dismiss(animated: true) { self?.openFrame(image) }
             })
@@ -199,23 +199,23 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         guard let data = rendered.jpegData(compressionQuality: 0.85), data.count <= 3_700_000
-        else { notice("Не вдалося підготувати знімок"); return }
+        else { notice("Could not prepare screenshot"); return }
         let url = "data:image/jpeg;base64," + data.base64EncodedString()
         web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('mygent:screen', {detail: {url}}))",
                                 arguments: ["url": url], in: nil, in: .page) { [weak self] result in
-            if case .failure = result { self?.notice("Знімок недоступний") }
+            if case .failure = result { self?.notice("Screenshot unavailable") }
         }
     }
 
     func save(_ filename: String, _ text: String) {
         guard presentedViewController == nil, exportDirectory == nil else { return }
         guard text.utf8.count <= 16 * 1024 * 1024 else {
-            notice("Експорт перевищує 16 МіБ")
+            notice("Export exceeds 16 MiB")
             return
         }
         let name = String(filename.prefix(120))
         guard name.range(of: #"^[\p{L}\p{N}_][\p{L}\p{N}_ .-]*$"#, options: .regularExpression) != nil
-        else { notice("Некоректна назва файлу"); return }
+        else { notice("Invalid file name"); return }
         exportFile(name, Data(text.utf8))
     }
 
@@ -232,7 +232,7 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
             present(picker, animated: true)
         } catch {
             cleanExport()
-            notice("Не вдалося підготувати файл")
+            notice("Could not prepare file")
         }
     }
 
@@ -262,7 +262,7 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         guard presentedViewController == nil else { completionHandler(false); return }
         let alert = UIAlertController(title: "Mygent", message: message, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Скасувати", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(false) })
         alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in completionHandler(true) })
         present(alert, animated: true)
     }
@@ -273,7 +273,7 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
         guard presentedViewController == nil else { completionHandler(nil); return }
         let alert = UIAlertController(title: "Mygent", message: prompt, preferredStyle: .alert)
         alert.addTextField { $0.text = defaultText }
-        alert.addAction(UIAlertAction(title: "Скасувати", style: .cancel) { _ in completionHandler(nil) })
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completionHandler(nil) })
         alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak alert] _ in
             completionHandler(alert?.textFields?.first?.text)
         })

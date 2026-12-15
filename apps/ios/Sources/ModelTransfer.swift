@@ -11,12 +11,12 @@ final class ModelTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sendable
     var active: Bool { task != nil }
     var progress: String {
         guard let task else { return status }
-        if checking { return "Перевірка GGUF та SHA-256…" }
-        return "\(name) · \(task.countOfBytesReceived / 1048576) МіБ"
+        if checking { return "Checking GGUF and SHA-256…" }
+        return "\(name) · \(task.countOfBytesReceived / 1048576) MiB"
     }
 
     func start(_ fields: [String: Any]) -> String? {
-        guard !active else { return "Дочекайтеся поточного завантаження" }
+        guard !active else { return "Wait for the current download to finish" }
         let pattern = #"\Ahttps://huggingface\.co/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/[A-Za-z0-9_-][A-Za-z0-9_.+-]*/resolve/[a-f0-9]{40}/([A-Za-z0-9_-](?:[A-Za-z0-9_.-]|%2B)*/)*[A-Za-z0-9_-](?:[A-Za-z0-9_.-]|%2B)*\.(?i:gguf)\z"#
         guard let raw = fields["url"] as? String, raw.utf8.count <= 1024,
               raw.range(of: pattern, options: .regularExpression) != nil,
@@ -25,7 +25,7 @@ final class ModelTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sendable
               let sha = fields["sha256"] as? String,
               sha.range(of: #"\A[a-f0-9]{64}\z"#, options: .regularExpression) != nil,
               let size = fields["bytes"] as? NSNumber, size.int64Value >= 24
-        else { return "Некоректні дані GGUF" }
+        else { return "Invalid GGUF metadata" }
         let filename = url.lastPathComponent
         name = filename
         let config = URLSessionConfiguration.ephemeral
@@ -35,9 +35,9 @@ final class ModelTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sendable
         let session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
         let job = session.downloadTask(with: url) { [weak self] path, response, error in
             guard let self else { return }
-            var result = "Перевірте місце, з’єднання, розмір GGUF та SHA-256. Файл не збережено."
+            var result = "File not saved. Check storage, connection, GGUF size and SHA-256."
             if (error as? URLError)?.code == .cancelled {
-                result = "Завантаження скасовано"
+                result = "Download canceled"
             } else if error == nil, let path, (response as? HTTPURLResponse)?.statusCode == 200 {
                 DispatchQueue.main.async { self.checking = true }
                 do {
@@ -48,13 +48,13 @@ final class ModelTransfer: NSObject, URLSessionTaskDelegate, @unchecked Sendable
                     var target = folder.appendingPathComponent(filename)
                     // Never replace a user's existing document.
                     if manager.fileExists(atPath: target.path) {
-                        result = "У Файлах вже є \(filename)"
+                        result = "File already exists in Files: \(filename)"
                     } else {
                         try manager.moveItem(at: path, to: target)
                         var values = URLResourceValues()
                         values.isExcludedFromBackup = true
                         try? target.setResourceValues(values)
-                        result = "Файли → На пристрої → Mygent → \(filename)"
+                        result = "Files → On My Device → Mygent → \(filename)"
                     }
                 } catch { /* present a local failure without exposing the signed CDN URL */ }
             }

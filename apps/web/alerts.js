@@ -1,17 +1,17 @@
 // Local settings live in this page only. Neither the conversation nor error
 // details are included in external notifications.
 let os=false,telegram=null,helper=false,model='',pending
-const generic='Mygent · Завдання призупинено. Відкрийте застосунок.'
+const generic='Mygent · Task paused. Open the app.'
 export async function telegramAlert({token,recipient},send=fetch){
   if(!/^\d+:[\w-]{24,128}$/.test(token)||! /^-?\d{1,20}$/.test(recipient))
-    throw Error('Перевірте формат токена й числовий ID чату')
+    throw Error('Check the bot token and numeric chat ID')
   try{
     const r=await send('https://api.telegram.org/bot'+token+'/sendMessage',{
       method:'POST',body:new URLSearchParams({chat_id:recipient,text:generic}),
       credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',cache:'no-store',signal:AbortSignal.timeout(10000)
     })
     if(!r.ok||!(await r.json()).ok)throw Error()
-  }catch{throw Error('Немає підтвердження від Telegram. Повтор автоматично не виконується.')}
+  }catch{throw Error('Telegram did not confirm delivery. No automatic retry.')}
 }
 export async function alertFailure(){
   const notes=[]
@@ -20,19 +20,19 @@ export async function alertFailure(){
       const reg=await navigator.serviceWorker?.getRegistration()
       if(reg)await reg.showNotification('Mygent',{body:generic,tag:'mygent-pause'})
       else new Notification('Mygent',{body:generic,tag:'mygent-pause'})
-    }catch{notes.push('Системне сповіщення недоступне.')}
+    }catch{notes.push('System notification unavailable.')}
   }
   if(telegram){
     try{await telegramAlert(telegram)}catch(e){notes.push(e.message)}
   }
   return notes.join(' ')
 }
-const options={quota:'Перевірте доступний резерв і час оновлення квоти.',
-  authentication:'Перевірте авторизацію у профілі.',denied:'Перевірте дозволи сервісу.',
-  network:'Перевірте зв’язок і CORS сервісу.',unknown:'Перевірте останню дію перед повторним запуском.'}
+const options={quota:'Check your backup profiles and quota reset time.',
+  authentication:'Check your profile sign-in.',denied:'Check service permissions.',
+  network:'Check the connection and service CORS settings.',unknown:'Check the last action before restarting.'}
 function classify(reason){
-  return /429|квот/i.test(reason)?'quota':/401|ключ/i.test(reason)?'authentication':
-    /403|доступ/i.test(reason)?'denied':/мереж|CORS/i.test(reason)?'network':'unknown'
+  return /429|quota|квот/i.test(reason)?'quota':/401|api key|ключ/i.test(reason)?'authentication':
+    /403|denied|доступ/i.test(reason)?'denied':/network|мереж|CORS/i.test(reason)?'network':'unknown'
 }
 
 // Deliberately no action executor. Only an incident label reaches the selected local model.
@@ -41,10 +41,10 @@ export async function ggufAdvice(reason,id,generate,signal){
   const fallback=options[category]
   if(signal.aborted||!/^gguf:[a-f0-9]{64}$/.test(id))return fallback
   const advice={
-    wait:'Зачекайте на поновлення квоти.',
-    offline:'Можна вручну вибрати встановлену модель для роботи без мережі.',
-    profile:'Відкрийте налаштування профілю й перевірте доступ.',
-    review:'Перевірте, чи виконано запит, перш ніж повторювати його.'
+    wait:'Wait for the quota to reset.',
+    offline:'Choose an installed model to work offline.',
+    profile:'Open profile settings and check access.',
+    review:'Check whether the request succeeded before trying again.'
   }
   const allowed={quota:['wait','offline'],network:['offline','review'],
     authentication:['profile','offline'],denied:['profile','offline'],unknown:['review']}[category]
@@ -82,14 +82,14 @@ export async function localAdvice(reason){
     if(await api.availability()!=='available')return options[category]
     session=await api.create({signal})
     const action=await session.prompt('Classify the incident '+category+'. Return only wait for quota, or notify for all others. Do not take actions.',{signal})
-    if(action.trim()==='wait'&&category==='quota')return 'Зачекайте на поновлення квоти. '+options[category]
+    if(action.trim()==='wait'&&category==='quota')return 'Wait for the quota to reset. '+options[category]
   }catch{}finally{session?.destroy()}
   return options[category]
 }
 export function alertsPanel({box,button,field,report,finish}){
-  const help=field('Локальний помічник при збої','checkbox')
-  const chooser=field('Модель для поради · без автоматичних дій','select')
-  chooser.add(new Option('Модель браузера, якщо доступна',''))
+  const help=field('Local troubleshooting','checkbox')
+  const chooser=field('Advice model · suggestions only','select')
+  chooser.add(new Option('Browser model, if available',''))
   chooser.disabled=true
   async function refresh(){
     if(!helper)return
@@ -102,10 +102,10 @@ export function alertsPanel({box,button,field,report,finish}){
       if(model&&!list.some(item=>item.id===model)){
         help.checked=false
         help.onchange()
-        report('Модель видалено. Локального помічника вимкнено.')
+        report('Model removed. Local troubleshooting is off.')
       }
       chooser.value=model
-    }catch{report('Не вдалося прочитати список локальних моделей.')}
+    }catch{report('Could not list local models.')}
   }
   help.onchange=()=>{
     helper=help.checked
@@ -115,22 +115,22 @@ export function alertsPanel({box,button,field,report,finish}){
   }
   chooser.onchange=()=>{pending?.abort();model=chooser.value}
   window.addEventListener('mygent-models',refresh)
-  button('Системні повідомлення',async()=>{
-    if(!globalThis.Notification)throw Error('Цей пристрій не підтримує вебсповіщення')
+  button('System notifications',async()=>{
+    if(!globalThis.Notification)throw Error('Web notifications are unavailable on this device')
     os=!os&&await Notification.requestPermission()==='granted'
-    report(os?'Системні повідомлення активні':'Системні повідомлення вимкнені')
+    report(os?'System notifications enabled':'System notifications disabled')
   })
-  const id=field('Telegram · числовий ID одержувача')
-  const secret=field('Токен власного бота','password')
-  button('Увімкнути Telegram до перезапуску',()=>{
+  const id=field('Telegram · numeric recipient ID')
+  const secret=field('Your bot token','password')
+  button('Enable Telegram for this session',()=>{
     const token=secret.value.trim(),recipient=id.value.trim()
     secret.value=''
-    if(!/^\d+:[\w-]{24,128}$/.test(token)||! /^-?\d{1,20}$/.test(recipient))throw Error('Перевірте токен та ID')
-    if(!confirm('Надсилати повідомлення про помилки запитів до моделей через Telegram у чат '+recipient+'? Текст розмови не передається.'))return
+    if(!/^\d+:[\w-]{24,128}$/.test(token)||! /^-?\d{1,20}$/.test(recipient))throw Error('Check the token and ID')
+    if(!confirm('Send model failure alerts to Telegram chat '+recipient+'? Conversation text stays private.'))return
     telegram={token,recipient}
-    report('Сповіщення для чату '+recipient+' увімкнено')
+    report('Alerts for chat '+recipient+' enabled')
   })
-  button('Вимкнути Telegram',()=>{telegram=null;secret.value='';report('Telegram вимкнено')})
+  button('Disable Telegram',()=>{telegram=null;secret.value='';report('Telegram disabled')})
   box.parentElement.addEventListener('hide-hub',()=>{secret.value=''})
   finish()
 }

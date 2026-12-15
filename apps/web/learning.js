@@ -11,22 +11,22 @@ function excerpt(text) {
 }
 
 export function draft(request, reply) {
-  if (!canLearn(request,reply)) throw Error('Потрібна завершена відповідь моделі в цьому чаті.');
+  if (!canLearn(request,reply)) throw Error('Wait for a complete model reply in this chat.');
   const goal = excerpt(request.content.split('\n')[0].replace(/^\/(?:agent|team\s+[\d,]+|resume)\s+/,''));
   const lines = reply.content.replace(/\x60{3}[\s\S]*?(?:\x60{3}|$)/g,'').split('\n');
   const steps = lines.filter(line=>/^\s*(?:[-*•]|\d+[.)]|#{1,4})\s+/.test(line))
     .slice(0,5).map(line=>excerpt(line.replace(/^\s*\S+\s+/,''))).filter(Boolean);
-  const parts = ['Для подібних завдань врахуй мету «' + goal + '».'];
-  if (request.files) parts.push('Перевір наявність потрібних вкладень і спирайся на їхній вміст.');
-  if (steps.length) parts.push('Адаптуй ці кроки до нового завдання.', ...steps.map((s,i)=>i+1+'. '+s));
-  else parts.push('Використай як орієнтир перевірений приклад «' + excerpt(lines.find(l=>l.trim()) || 'короткий результат') + '».');
-  parts.push('Перевір результат за вимогами поточного запиту та назви неперевірені припущення.');
-  return {name:goal.slice(0,60)||'Нова навичка',body:parts.join('\n')};
+  const parts = ['For similar requests, consider the goal “' + goal + '”.'];
+  if (request.files) parts.push('Check for the required attachments and use their contents.');
+  if (steps.length) parts.push('Adapt these steps to the new task.', ...steps.map((s,i)=>i+1+'. '+s));
+  else parts.push('Use this reviewed example as a guide “' + excerpt(lines.find(l=>l.trim()) || 'short result') + '”.');
+  parts.push('Check the result against the current requirements and flag unverified assumptions.');
+  return {name:goal.slice(0,60)||'New skill',body:parts.join('\n')};
 }
 
 export function approvedSkill(input, id) {
   const name=input.name.trim(), body=input.body.trim();
-  if (!name || !body || name.length>60 || body.length>8000) throw Error('Вкажіть назву та текст до 8000 символів.');
+  if (!name || !body || name.length>60 || body.length>8000) throw Error('Enter a name of up to 60 characters and instructions of up to 8,000 characters.');
   return {id,name,body,learned:true};
 }
 
@@ -35,37 +35,37 @@ export function initLearning({$,node,uid,context,activate,stage}) {
   const enabled=node('input');
   enabled.type='checkbox';
   enabled.id='learningEnabled';
-  label.append(enabled,'Навчання з успішних відповідей');
-  $('saveContext').before(label,node('p','Показувати кнопку створення навички. Чернетку можна перевірити й змінити перед активацією.'));
-  const edit=node('button','Редагувати навичку');
+  label.append(enabled,'Learn from helpful replies');
+  $('saveContext').before(label,node('p','Show a button to turn a reply into a skill. Review and edit the draft before activation.'));
+  const edit=node('button','Edit skill');
   edit.id='editLearned';
   $('preview').before(edit);
   const dialog=node('dialog');
   dialog.id='learningDialog';
-  const title=node('h2','Чернетка навички');
+  const title=node('h2','Skill draft');
   title.id='learningTitle';
   dialog.setAttribute('aria-labelledby',title.id);
   const name=node('input'),body=node('textarea');
   name.maxLength=60;
   body.maxLength=8000;
   body.rows=10;
-  const heading=node('label','Назва'),text=node('label','Інструкції');
+  const heading=node('label','Name'),text=node('label','Instructions');
   heading.append(name);
   text.append(body);
-  const cancel=node('button','Скасувати'),approve=node('button',null,'primary push');
+  const cancel=node('button','Cancel'),approve=node('button',null,'primary push');
   const actions=node('div',null,'row');
   actions.append(cancel,approve);
   const error=node('p');
   error.setAttribute('role','alert');
-  dialog.append(title,node('p','Перевірте кожен рядок і вилучіть особисті дані та небажані вказівки. Активна навичка передається моделям у всіх чатах на пристрої.'),heading,text,error,actions);
+  dialog.append(title,node('p','Remove personal information and unwanted instructions. Active skills are shared with models in every chat on this device.'),heading,text,error,actions);
   document.body.append(dialog);
   cancel.onclick=()=>dialog.close();
   function review(data,save) {
-    title.textContent=data.learned?'Редагування навички':'Чернетка навички';
+    title.textContent=data.learned?'Edit skill':'Skill draft';
     name.value=data.name;
     body.value=data.body;
     error.textContent='';
-    approve.textContent=data.learned?'Застосувати зміни':'Зберегти й активувати';
+    approve.textContent=data.learned?'Apply changes':'Save and activate';
     approve.onclick=async()=>{
       approve.disabled=cancel.disabled=true;
       try {
@@ -81,13 +81,13 @@ export function initLearning({$,node,uid,context,activate,stage}) {
   const originalButtons=new WeakMap();
   function attach(el,request,reply) {
     if(!canLearn(request,reply))return;
-    const button=node('button','Успішно · створити навичку','learning-action');
+    const button=node('button','Create skill from reply','learning-action');
     button.hidden=!context().learning;
     button.onclick=()=>{
       if(!context().learning)return;
       review(draft(request,reply),async skill=>{
         const undo=await activate(skill);
-        const back=node('button','Скасувати створення','learning-action');
+        const back=node('button','Undo creation','learning-action');
         back.dataset.undo=skill.id;
         originalButtons.set(back,button);
         back.onclick=async()=>{

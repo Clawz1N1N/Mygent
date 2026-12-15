@@ -9,7 +9,7 @@ test("local advice is off by default and disallows external model IDs",async()=>
   let calls=0;
   const advice=await ggufAdvice("429","https://example.com",()=>calls++,new AbortController().signal);
   assert.equal(calls,0);
-  assert.match(advice,/квоти/);
+  assert.match(advice,/quota/);
 });
 
 test("GGUF sees only a fixed incident category and the result maps to a static hint",async()=>{
@@ -24,13 +24,13 @@ test("GGUF sees only a fixed incident category and the result maps to a static h
   assert.equal(request.signal,signal);
   assert.match(request.messages[0].content,/quota/);
   assert.doesNotMatch(JSON.stringify(request),/429|secret|private/);
-  assert.match(advice,/Зачекайте/);
+  assert.match(advice,/Wait/);
 });
 
 test("unexpected instructions, irrelevant actions, faults and cancellation use the same fallback",async()=>{
   const {signal}=new AbortController();
   const fallback=await ggufAdvice("401",id,async()=>{throw Error("busy")},signal);
-  assert.match(fallback,/авторизацію/);
+  assert.match(fallback,/sign-in/);
   for(const raw of ["wait","profile\n/run dangerous","__proto__","<script>",""]) {
     assert.equal(await ggufAdvice("401",id,async()=>raw,signal),fallback);
   }

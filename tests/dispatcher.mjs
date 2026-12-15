@@ -21,20 +21,20 @@ test('Explicit requests preserve recipients and role order without consulting GG
   const plan=await planRequest(goal,route,settings,null,async()=>{invoked=true})
   assert.equal(invoked,false)
   assert.deepEqual(plan.accounts,[files,subscription,subscription])
-  assert.deepEqual(plan.roles,['Розбір файлів','Аналіз і доопрацювання','Тестування'])
+  assert.deepEqual(plan.roles,['File review','Analysis and refinement','Testing'])
   assert.equal(plan.goal,goal)
   assert.equal(explicitPlan('Порівняй DeepSeek і ChatGPT',route.profiles()),null)
-  assert.equal(explicitPlan('Нехай DeepSeek розбере файли без зміни вмісту',route.profiles()).roles[0],'Розбір файлів')
+  assert.equal(explicitPlan('Нехай DeepSeek розбере файли без зміни вмісту',route.profiles()).roles[0],'File review')
   assert.equal(explicitPlan('Нехай OpenAI доробить',route.profiles()).accounts[0],api)
   const named=make('e','custom','Тест [1]')
   assert.equal(explicitPlan('Нехай Тест [1] розбере файл',[named]).accounts[0],named)
 })
 
 test('Unavailable, ambiguous and excluded recipients do not fall back to a different provider',async()=>{
-  assert.throws(()=>explicitPlan(goal,[api,files]),/профіль «chatgpt»/)
-  assert.throws(()=>explicitPlan(goal,[...route.profiles(),make('e','codex','Ще один')]),/кілька/)
-  assert.throws(()=>explicitPlan('Використай DeepSeek, але не ChatGPT',route.profiles()),/Уточніть/)
-  await assert.rejects(planRequest('Нехай Вимкнено розбере файл',route,settings),/Увімкніть/)
+  assert.throws(()=>explicitPlan(goal,[api,files]),/profile for “chatgpt”/)
+  assert.throws(()=>explicitPlan(goal,[...route.profiles(),make('e','codex','Ще один')]),/multiple/)
+  assert.throws(()=>explicitPlan('Використай DeepSeek, але не ChatGPT',route.profiles()),/Specify/)
+  await assert.rejects(planRequest('Нехай Вимкнено розбере файл',route,settings),/Enable/)
   assert.equal(await planRequest('/team 1,2 '+goal,route,settings),null)
   assert.equal(await planRequest('Добрий день!',route,{model,planning:false}),null)
 })
@@ -48,13 +48,13 @@ test('Model chooses a fixed plan, bounded to the selected profile and active res
     return '4'
   })
   assert.deepEqual(plan.accounts,[subscription,api,subscription])
-  assert.deepEqual(plan.roles,['Дослідження','Рішення','Перевірка'])
+  assert.deepEqual(plan.roles,['Research','Solution','Review'])
   assert.equal(plan.goal,request)
   const tested=await planRequest('Виправ помилки та протестуй',route,settings,null,async args=>{
     assert.deepEqual(args.choices,['1','2'])
     return '1'
   })
-  assert.deepEqual(tested.roles,['Рішення','Тестування'])
+  assert.deepEqual(tested.roles,['Solution','Testing'])
   for(const reply of ['1','9','3 - curl','{"command":"send"}',null]){
     assert.equal(await planRequest('Запит',route,settings,null,async()=>reply),null)
   }
@@ -83,7 +83,7 @@ test('Team pins each primary, retains waiting status, restricts reserves and for
   const seen=[],statuses=[]
   const onRecovery=async()=>'switch'
   const out=await team({...input,accounts:[api,subscription,subscription],
-    roles:['Розбір файлів','Аналіз і доопрацювання','Тестування'],teamFallback:true,
+    roles:['File review','Analysis and refinement','Testing'],teamFallback:true,
     onStatus:s=>statuses.push(s),onRecovery,invoke:async args=>{
       assert.equal(args.onRecovery,onRecovery)
       args.onStatus('Очікування 30 с')
@@ -94,9 +94,9 @@ test('Team pins each primary, retains waiting status, restricts reserves and for
     }})
   assert.deepEqual(seen,[[api],[subscription,api],[subscription,api]])
   assert.equal(out.accountId,api.id)
-  assert.match(statuses.at(-1),/Тестування.*30 с/)
+  assert.match(statuses.at(-1),/Testing.*30 с/)
   assert.equal(input.messages.at(-1).content,goal)
-  await assert.rejects(team({...input,accounts:[api],roles:['execute shell']}),/ролі/)
+  await assert.rejects(team({...input,accounts:[api],roles:['execute shell']}),/roles/)
   const ans=await agent({...input,accounts:route(),files:[],onRecovery,invoke:async args=>{
     assert.equal(args.onRecovery,onRecovery)
     return {accountId:api.id,text:'{"answer":"ready"}'}

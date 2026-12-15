@@ -35,10 +35,10 @@ public final class FrameService extends Service {
         try {
             String channel = "capture";
             getSystemService(NotificationManager.class).createNotificationChannel(
-                    new NotificationChannel(channel, "Знімок екрана", NotificationManager.IMPORTANCE_LOW));
+                    new NotificationChannel(channel, "Screenshot", NotificationManager.IMPORTANCE_LOW));
             Notification note = new Notification.Builder(this, channel)
                     .setSmallIcon(android.R.drawable.ic_menu_camera)
-                    .setContentTitle("Mygent · один знімок екрана").setOngoing(true).build();
+                    .setContentTitle("Mygent · one screenshot").setOngoing(true).build();
             startForeground(2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
             Intent token = intent.getParcelableExtra("consent", Intent.class);
             projection = getSystemService(MediaProjectionManager.class)

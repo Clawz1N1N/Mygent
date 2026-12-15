@@ -38,6 +38,7 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     await p.click('#models');
     await p.click('#add');
     await p.selectOption('#provider','custom');
+    await p.fill('#modelName','fixture');
     await p.fill('#base','https://model.invalid/v1');
     await p.click('#account .primary');
     await p.click('#settings [data-close]');
@@ -55,7 +56,7 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     await p.click('#saveContext');
     await p.click('.learning-action');
     await p.click('#learningDialog .primary');
-    await p.getByText('Скасувати створення').click();
+    await p.getByText('Undo creation').click();
     await p.click('#profile');
     assert.equal(await p.locator('#skill option').count(),1);
     await p.click('#saveContext');
