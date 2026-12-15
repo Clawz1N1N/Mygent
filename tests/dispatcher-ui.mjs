@@ -1,0 +1,53 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
+import {chromium} from 'playwright-core'
+
+test('User sees the exact role recipients before sending and can cancel without a request',
+  {skip:!process.env.CHROMIUM_PATH,timeout:30000},async t=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({serviceWorkers:'block'})
+  page.setDefaultTimeout(6000)
+  const unexpected=[]
+  // Fulfill only static resources from the workspace. No real endpoint is contacted.
+  await page.route('**/*',route=>{
+    const url=new URL(route.request().url())
+    if(url.origin!=='http://127.0.0.1'||route.request().method()!=='GET'||
+      !/^\/[\w.-]+\.(js|css|html|wasm|svg|json|webmanifest)$/.test(url.pathname)){
+      unexpected.push(url.pathname)
+      return route.abort()
+    }
+    const path='apps/web'+url.pathname
+    return route.fulfill(existsSync(path)?{path}:{status:404})
+  })
+  await page.goto('http://127.0.0.1/index.html')
+  await page.waitForFunction(()=>!!document.querySelector('#composer').onsubmit)
+  await page.click('#models')
+  for(const provider of ['deepseek','codex']){
+    await page.click('#add')
+    await page.selectOption('#provider',provider)
+    await page.click('#account .primary')
+  }
+  await page.click('#settings [data-close]')
+  const goal='Нехай API DeepSeek розбирає файли, а ChatGPT аналізує, доробляє, тестує'
+  await page.fill('#prompt',goal)
+  const consent=page.waitForEvent('dialog')
+  const submit=page.click('#send')
+  const dialog=await consent
+  const plan=dialog.message()
+  await dialog.dismiss()
+  await submit
+  assert.match(plan,/Розбір файлів → DeepSeek.*api\.deepseek\.com/)
+  assert.match(plan,/Аналіз і доопрацювання → ChatGPT/)
+  assert.match(plan,/Тестування → ChatGPT/)
+  assert.equal(await page.inputValue('#prompt'),goal)
+  assert.equal(await page.locator('#feed article').count(),0)
+  await page.setViewportSize({width:360,height:760})
+  await page.click('#expand')
+  await page.click('#openDispatcher')
+  const panel=page.locator('#dispatcherDialog')
+  assert.equal(await panel.isVisible(),true)
+  assert.equal(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth+1),true)
+  assert.deepEqual(unexpected,[])
+})

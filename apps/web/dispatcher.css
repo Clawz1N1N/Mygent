@@ -1,0 +1,12 @@
+#openDispatcher[data-active=true]::after {
+  content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-left:4px
+}
+#dispatcherDialog {overflow-wrap:anywhere}
+#dispatcherDialog label.row {gap:8px;cursor:pointer}
+#dispatcherDialog input[type=checkbox] {flex:none;margin:0}
+#dispatcherDialog label:has(input:disabled) {color:var(--muted);cursor:default}
+#dispatcherDialog select {text-overflow:ellipsis}
+#dispatcherDialog small {font-size:13px}
+#dispatcherDialog button:not(.icon) {color:var(--accent);margin:4px 0 8px;padding-left:0}
+#dispatcherDialog section {margin-top:20px;padding:14px;border-radius:14px;background:var(--panel);font-size:14px}
+#dispatcherDialog section p {margin:6px 0;color:var(--text)}
