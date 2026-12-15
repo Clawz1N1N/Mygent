@@ -1,4 +1,5 @@
-import {readUsage, readLimits, usageRecord} from './usage.js';
+import {reserveBudget, settleBudget, resetTime} from './budgets-ledger.js';
+import {estimate, readUsage, readLimits, usageRecord} from './usage.js';
 
 /** Browser-only text providers. Never derive the destination of a saved key from a message. */
 export const presets = Object.freeze([
@@ -20,25 +21,21 @@ export const presets = Object.freeze([
 ].map(([id, label, baseUrl, model]) => Object.freeze({ id, label, baseUrl, model })));
 
 class ProviderError extends Error {
-  constructor(message, retryable = false) {
+  constructor(message, retryable = false, category = 'provider') {
     super(message);
     this.retryable = retryable;
+    this.category = category;
   }
 }
 
-const cooldowns = new Map();
-function httpError(status, accountId, retryAfter) {
+function httpError(status) {
   const temporary = [429, 500, 502, 503, 504, 529].includes(status);
-  if (temporary && retryAfter) {
-    const until = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter);
-    if (Number.isFinite(until) && until > Date.now()) cooldowns.set(accountId, until);
-  }
   const detail = {
     401: 'Перевірте ключ API.',
     403: 'Постачальник заборонив доступ.',
     429: 'Досягнуто ліміту запитів або квоти.',
   }[status] || 'Перевірте модель, адресу й доступ до API.';
-  return new ProviderError('HTTP ' + status + '. ' + detail, temporary);
+  return new ProviderError('HTTP ' + status + '. ' + detail, temporary, status === 429 ? 'rate-limit' : 'provider');
 }
 
 function endpoint(account, preset) {
@@ -102,7 +99,7 @@ function parseEvent(data, emit, inspect) {
   inspect(obj);
   if (obj.error) {
     const code = obj.error.code ?? obj.error.type;
-    if ([429, 'rate_limit_error', 'insufficient_quota', 'rate_limit_exceeded'].includes(code)) {
+    if ([429, '429', 'rate_limit_error', 'insufficient_quota', 'rate_limit_exceeded'].includes(code)) {
       throw httpError(429);
     }
     throw new ProviderError('Постачальник перервав відповідь.');
@@ -151,7 +148,7 @@ async function readAnswer(response, emit, inspect) {
 async function browserAnswer(messages, signal, emit) {
   const api = globalThis.LanguageModel;
   if (!api || await api.availability() !== 'available') {
-    throw new ProviderError('Потрібна встановлена модель браузера з підтримкою Prompt API.');
+    throw new ProviderError('Потрібна встановлена модель браузера з підтримкою Prompt API.', true);
   }
   const session = await api.create({ initialPrompts: messages.slice(0, -1), signal });
   try {
@@ -166,8 +163,171 @@ async function browserAnswer(messages, signal, emit) {
   }
 }
 
+function limitOutput(provider, body, output) {
+  if (output === undefined) return;
+  if (provider === 'google') body.generationConfig = {...body.generationConfig, maxOutputTokens: output};
+  else if (provider === 'openai') body.max_completion_tokens = output;
+  else body.max_tokens = output;
+}
+
+async function attempt({account, history, image, input, signal, onStatus, onToken, onUsage, onLimits}) {
+  const preset = presets.find(p => p.id === account.provider);
+  if (!preset) throw new ProviderError('Невідомий постачальник.');
+  const provider = preset.id, key = account.key?.trim();
+  let model = account.model?.trim() || preset.model;
+  let request, path;
+  if (provider === 'codex') {
+    if (globalThis.location?.hostname !== '127.0.0.1' || location.protocol !== 'http:')
+      throw new ProviderError('Доступно через настільний Mygent у режимі codex.');
+    if (account.cliProfile && !/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))
+      throw new ProviderError('Некоректний ID профілю CLI.');
+    path = account.cliProfile ? '/bridge/codex/' + account.cliProfile : '/bridge/codex';
+  } else if (!['browser', 'local-hf'].includes(provider)) {
+    request = requestFor(account, preset, history);
+  }
+  if (image !== undefined) {
+    if (!request) throw new ProviderError('This profile does not support images.');
+    const {visionPayload} = await import('./vision.js');
+    request.body = await visionPayload({provider, body: request.body, image});
+  }
+  signal?.throwIfAborted();
+  const ticket = await reserveBudget({id: account.id, provider, model}, input).catch(() => {
+    throw new ProviderError('Could not check IndexedDB limits. Request withheld.');
+  });
+  if (ticket.blocked) {
+    const message = ticket.oversized ? 'This request exceeds the token limit even in a new window.'
+      : ticket.blocked === 'budget' ? 'Local request or token limit reached.'
+      : 'The provider requested a pause.';
+    throw Object.assign(new ProviderError(message, true, ticket.blocked), ticket);
+  }
+
+  const started = performance.now(), stats = {};
+  let text = '', complete = false, rejected = false, until = 0, category = 'rate-limit';
+  const inspect = event => {
+    readUsage(stats, event);
+    const name = event.model ?? event.modelVersion ?? event.message?.model;
+    if (typeof name === 'string' && /^[\w./:@+-]{1,180}$/.test(name) && !(key && name.includes(key))) model = name;
+  };
+  const emit = chunk => {
+    signal?.throwIfAborted();
+    if (typeof chunk !== 'string' || !chunk) return;
+    text += chunk;
+    onToken?.(chunk);
+  };
+  try {
+    signal?.throwIfAborted();
+    if (provider === 'codex') {
+      const response = await fetch(path, {method:'POST', redirect:'error', credentials:'omit',
+        headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
+        body:JSON.stringify(history), signal, cache:'no-store'});
+      if (!response.ok) {
+        rejected = true;
+        if (response.status === 429) {
+          until = resetTime(response.headers, readLimits(response.headers));
+          throw httpError(429);
+        }
+        throw new ProviderError(response.status === 409 ? 'Попередній запит Codex ще триває.' : 'Запустіть mygent codex. Ліміт запиту 512 KiB.');
+      }
+      const body = await response.json();
+      if (body.status) onLimits?.(account.id, {codex: body.status});
+      if (body.status?.ordinaryUsageAllowed === false && (!body.error || body.exhausted === true)) {
+        for (const w of [body.status.primary, body.status.secondary]) {
+          if (w?.usedPercent >= 100 && Number.isSafeInteger(w.resetsAt) && w.resetsAt < 8640000000000) {
+            until = Math.max(until, w.resetsAt * 1000);
+          }
+        }
+      }
+      if (body.error) {
+        rejected = body.exhausted === true && (!body.status || body.status.ordinaryUsageAllowed === false);
+        throw new ProviderError(body.error, rejected, 'rate-limit');
+      }
+      inspect(body);
+      emit(body.result);
+    } else if (provider === 'local-hf') {
+      try {
+        const {localGenerate} = await import('./engine.js');
+        signal?.throwIfAborted();
+        const answer = await localGenerate({model, messages: history, maxTokens: ticket.output, signal, onToken:emit, onStatus,
+          onUsage: usage => readUsage(stats, {usage})});
+        if (!text) emit(answer);
+      } catch {
+        signal?.throwIfAborted();
+        throw new ProviderError('Локальна модель недоступна. Перевірте її в каталозі та наявність вільної пам’яті.', true);
+      }
+    } else if (provider === 'browser') {
+      await browserAnswer(history, signal, emit);
+    } else {
+      const {url, headers, body} = request;
+      limitOutput(provider, body, ticket.output);
+      const response = await fetch(url, {
+        method: 'POST', headers, body: JSON.stringify(body), signal,
+        redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+      });
+      const api = readLimits(response.headers);
+      onLimits?.(account.id, {api});
+      if (!response.ok) {
+        rejected = true;
+        await response.body?.cancel().catch(() => {});
+        const error = httpError(response.status);
+        category = error.category;
+        if (error.retryable) until = resetTime(response.headers, api);
+        throw error;
+      }
+      until = resetTime(response.headers, api);
+      await readAnswer(response, emit, inspect);
+    }
+    signal?.throwIfAborted();
+    if (!text.trim()) throw new ProviderError('Модель не повернула тексту.');
+    complete = true;
+    return {text, accountId: account.id};
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (!(error instanceof ProviderError)) {
+      throw new ProviderError(provider === 'browser'
+        ? 'Локальна модель недоступна. Перевірте підтримку мови та розмір контексту.'
+        : 'Запит не завершено. Перевірте з’єднання, CORS і формат відповіді.');
+    }
+    if (text || Object.keys(stats).length) error.retryable = false;
+    if ((error.retryable && error.category === 'rate-limit') || provider === 'browser' || provider === 'local-hf') {
+      rejected = true;
+    }
+    throw Object.assign(error, {until, waitMs: ticket.waitMs});
+  } finally {
+    let tokens = rejected ? 0 : undefined;
+    let record;
+    if (text || Object.keys(stats).length) {
+      record = usageRecord(account, account.modelLabel || model, stats, history, text,
+        Math.round(performance.now() - started), complete);
+      if (image !== undefined && record.estimated.includes('input')) record.input += 2048;
+      tokens = stats.total ?? (record.input + record.output);
+    }
+    try {
+      await settleBudget(ticket, tokens, until, category);
+    } catch {
+      // Never reissue a completed or ambiguous POST because local storage failed.
+      onStatus?.('Usage update failed. The original reservation remains in place.');
+    }
+    if (record) onUsage?.(record);
+  }
+}
+
+function waitForReset(ms, signal) {
+  signal?.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', cancel);
+      resolve();
+    }, ms);
+    function cancel() {
+      clearTimeout(timer);
+      reject(signal.reason);
+    }
+    signal?.addEventListener('abort', cancel, {once: true});
+  });
+}
+
 /** The caller selects accounts[0]. Only explicit, independent reserves can receive the same text. */
-export async function generate({ accounts, messages, signal, onStatus, onToken, onUsage, onLimits }) {
+export async function generate({accounts, messages, image, signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Оберіть активний основний профіль.');
   }
@@ -175,98 +335,47 @@ export async function generate({ accounts, messages, signal, onStatus, onToken, 
       messages.some(m => !['system', 'assistant', 'user'].includes(m?.role) || typeof m.content !== 'string')) {
     throw new ProviderError('Очікується текстова історія із запитом користувача наприкінці.');
   }
-  const history = messages.map(({ role, content }) => ({ role, content }));
-  const usedIds = new Set();
-  const usedKeys = new Set();
-  let lastError;
-  for (const [index, account] of accounts.entries()) {
-    signal?.throwIfAborted();
-    if (account.enabled === false || (index && account.fallback !== true) || usedIds.has(account.id)) continue;
+  const history = messages.map(({role, content}) => ({role, content}));
+  const input = history.reduce((n, m) => n + estimate(m.content), image === undefined ? 0 : 2048);
+  const usedIds = new Set(), usedKeys = new Set();
+  const route = accounts.filter((account, index) => {
     const key = account.key?.trim();
-    if (key && usedKeys.has(key)) continue;
+    if (account.enabled === false || (index && account.fallback !== true)
+      || usedIds.has(account.id) || (key && usedKeys.has(key))) return false;
     usedIds.add(account.id);
     if (key) usedKeys.add(key);
-    const preset = presets.find(p => p.id === account.provider);
-    if (!preset) throw new ProviderError('Невідомий постачальник.');
-    let text = '';
-    const started = performance.now(), stats = {};
-    let model = account.model || preset.model, complete = false;
-    const inspect = event => {
-      readUsage(stats, event);
-      const name = event.model ?? event.modelVersion ?? event.message?.model;
-      if (typeof name === 'string' && /^[\w./:@+-]{1,180}$/.test(name) && !(key && name.includes(key))) model = name;
-    };
-    const emit = chunk => {
-      signal?.throwIfAborted();
-      if (typeof chunk !== 'string' || !chunk) return;
-      text += chunk;
-      onToken?.(chunk);
-    };
+    return true;
+  });
+
+  let waited = false;
+  for (let index = 0; index < route.length;) {
+    signal?.throwIfAborted();
+    const account = route[index];
+    const label = presets.find(p => p.id === account.provider)?.label;
+    onStatus?.((index ? 'Резерв · ' : 'Запит · ') + label);
     try {
-      if (cooldowns.get(account.id) > Date.now()) {
-        throw new ProviderError('Триває перерва за вказівкою постачальника.', true);
-      }
-      cooldowns.delete(account.id);
-      onStatus?.((index ? 'Резерв · ' : 'Запит · ') + preset.label);
-      if (preset.id === 'codex') {
-        if (globalThis.location?.hostname!=='127.0.0.1'||location.protocol!=='http:')
-          throw new ProviderError('Доступно через настільний Mygent у режимі codex.')
-        if(account.cliProfile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))throw new ProviderError('Некоректний ID профілю CLI.')
-        const path=account.cliProfile?'/bridge/codex/'+account.cliProfile:'/bridge/codex'
-        const response=await fetch(path,{method:'POST',redirect:'error',credentials:'omit',
-          headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
-          body:JSON.stringify(history),signal,cache:'no-store'})
-        if(!response.ok)throw new ProviderError(response.status===409?'Попередній запит Codex ще триває.':'Запустіть mygent codex. Ліміт запиту 512 KiB.')
-        const body=await response.json()
-        if(body.error)throw new ProviderError(body.error,body.exhausted===true)
-        inspect(body)
-        if (body.status) onLimits?.(account.id, {codex:body.status});
-        emit(body.result)
-      } else if (preset.id === 'local-hf') {
-        try {
-          const {localGenerate} = await import('./engine.js');
-          signal?.throwIfAborted();
-          const answer = await localGenerate({model, messages: history, signal, onToken:emit, onStatus,
-            onUsage: usage => readUsage(stats, {usage})});
-          if (!text) emit(answer);
-        } catch {
-          signal?.throwIfAborted();
-          throw new ProviderError('Локальна модель недоступна. Перевірте її в каталозі та наявність вільної пам’яті.');
-        }
-      } else if (preset.id === 'browser') {
-        await browserAnswer(history, signal, emit);
-      } else {
-        const { url, headers, body } = requestFor(account, preset, history);
-        const response = await fetch(url, {
-          method: 'POST', headers, body: JSON.stringify(body), signal,
-          redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
-        });
-        onLimits?.(account.id, {api:readLimits(response.headers)});
-        if (!response.ok) {
-          await response.body?.cancel().catch(() => {});
-          throw httpError(response.status, account.id, response.headers.get('retry-after'));
-        }
-        await readAnswer(response, emit, inspect);
-      }
-      signal?.throwIfAborted();
-      if (!text.trim()) throw new ProviderError('Модель не повернула тексту.');
-      complete = true;
-      return { text, accountId: account.id };
+      return await attempt({account, history, image, input, signal, onStatus, onToken, onUsage, onLimits});
     } catch (error) {
       signal?.throwIfAborted();
-      if (!(error instanceof ProviderError)) {
-        throw new ProviderError(preset.id === 'browser'
-          ? 'Локальна модель недоступна. Перевірте підтримку мови та розмір контексту.'
-          : 'Запит не завершено. Перевірте з’єднання, CORS і формат відповіді.');
-      }
-      if (!error.retryable || text) throw error;
-      lastError = error;
-      onStatus?.(preset.label + ' · ' + error.message);
-    } finally {
-      if (text || Object.keys(stats).length) {
-        onUsage?.(usageRecord(account, account.modelLabel || model, stats, history, text, Math.round(performance.now() - started), complete));
+      if (!(error instanceof ProviderError) || !error.retryable) throw error;
+      onStatus?.(label + ' · ' + error.message);
+      const waitMs = Math.max(0, (error.until || 0) - Date.now());
+      const canWait = !waited && !!error.until && error.waitMs > 0 && waitMs <= error.waitMs;
+      const canSwitch = index + 1 < route.length;
+      const choice = await onRecovery?.({category: error.category, waitMs, canWait, canSwitch, signal});
+      signal?.throwIfAborted();
+      if (choice === 'stop') throw error;
+      if (canWait && !(choice === 'switch' && canSwitch)) {
+        waited = true;
+        const remaining = Math.min(waitMs, Math.max(0, error.until - Date.now()));
+        onStatus?.(label + ' · Paused until ' + new Date(error.until).toLocaleTimeString('en-US')
+          + ' · The request will resume automatically.');
+        await waitForReset(remaining, signal);
+      } else if (canSwitch) {
+        index++;
+      } else {
+        throw error;
       }
     }
   }
-  throw lastError;
 }

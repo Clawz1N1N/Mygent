@@ -16,8 +16,7 @@ try {
   const result = await codex({prompt:text || undefined,onDetails:data=>Object.assign(details,data)});
   console.log(JSON.stringify({result,...details}));
 } catch (e) {
-  const exhausted=e.message.includes('квоту підписки');
-  console.log(JSON.stringify({error:e instanceof BridgeError ? e.message : 'Codex недоступний',exhausted}));
+  console.log(JSON.stringify(bridgeFailure(e)));
 }
 "#
 );

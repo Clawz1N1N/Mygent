@@ -5,7 +5,7 @@ import {spawn} from 'node:child_process'
 import {readFile,readdir,realpath,stat} from 'node:fs/promises'
 import {isAbsolute,resolve,join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {BridgeError,codex} from './codex.mjs'
+import {bridgeFailure,codex} from './codex.mjs'
 const root=fileURLToPath(new URL('../apps/web/',import.meta.url))
 const mime={js:'text/javascript',html:'text/html; charset=utf-8',css:'text/css',svg:'image/svg+xml',wasm:'application/wasm',json:'application/json',webmanifest:'application/manifest+json',txt:'text/plain'}
 export async function loadProfiles(path){
@@ -65,8 +65,7 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
           onDetails:d=>Object.assign(details,d)})
         send(200,{result,...details})
       }catch(e){
-        const error=e instanceof BridgeError?e.message:'Помилка Codex CLI'
-        send(200,{error,exhausted:error.includes('квоту підписки')})
+        send(200,bridgeFailure(e))
       }finally{busy.delete(id)}
     }catch{send(400)}
   })

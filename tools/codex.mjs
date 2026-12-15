@@ -8,7 +8,23 @@ const usage = [
   'Потрібні встановлений Codex CLI і чинний вхід ChatGPT через codex login.',
 ].join('\n');
 
-export class BridgeError extends Error {}
+const exhaustedMessage = 'Вичерпано квоту підписки';
+export class BridgeError extends Error {
+  constructor(message, {status, exhausted = message === exhaustedMessage} = {}) {
+    super(message);
+    this.status = status;
+    this.exhausted = exhausted;
+  }
+}
+
+// Shared with the embedded desktop bridge. Only the pre-flight quota check
+// can authorize recovery. Never send the raw App Server error or account.
+export function bridgeFailure(error) {
+  if (!(error instanceof BridgeError)) return {error:'Помилка Codex CLI', exhausted:false};
+  const result = {error:error.message, exhausted:error.exhausted};
+  if (error.exhausted && error.status) result.status = error.status;
+  return result;
+}
 
 function windows(bucket) {
   const result = {};
@@ -105,11 +121,15 @@ export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetai
     });
     send({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
-    const status = summarize(account,
-      account?.type === 'chatgpt' ? await request('account/rateLimits/read', {}) : null);
+    const limits = account?.type === 'chatgpt' ? await request('account/rateLimits/read', {}) : null;
+    const status = summarize(account, limits);
     if (prompt === undefined) return status;
     if (status.login !== 'chatgpt') throw new BridgeError('Виконайте codex login через ChatGPT.');
     if (status.ordinaryUsageAllowed !== true) {
+      const bucket = limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits;
+      if (limits?.ordinaryUsageAllowed === false && !bucket?.spendControlReached) {
+        throw new BridgeError(exhaustedMessage, {exhausted:true, status});
+      }
       throw new BridgeError('Codex не підтвердив доступну квоту підписки. Запит не надіслано.');
     }
 
