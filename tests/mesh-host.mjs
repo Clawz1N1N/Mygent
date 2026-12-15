@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import net from 'node:net'
 import {existsSync} from 'node:fs'
+import {chromium} from 'playwright-core'
 const gitOpenSSL='C:/Program Files/Git/usr/bin/openssl.exe'
 if(process.platform==='win32'&&existsSync(gitOpenSSL))process.env.MYGENT_OPENSSL=gitOpenSSL
 const free=()=>new Promise(resolve=>{
@@ -40,6 +41,24 @@ test('Two separate mTLS profiles pin their peer, negotiate hybrid TLS and exchan
    await api(1,'publish',{...data,key:'NEVER EXPORT'})
    assert.equal((await api(0,'probe')).count,1)
    assert.deepEqual(await api(0,'pull'),data)
+   if(process.env.MYGENT_TEST_URL){
+     const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+     try{
+       const page=await browser.newPage()
+       page.on('dialog',dialog=>dialog.accept())
+       page.setDefaultTimeout(12000)
+       await page.goto('http://127.0.0.1:'+clients[0].webPort+'/')
+       await page.waitForSelector('#directBadge')
+       await page.waitForFunction(()=>!!document.querySelector('#devices').onclick)
+       await page.click('#devices')
+       await page.getByRole('button',{name:'Отримати зміни'}).click()
+       await page.locator('#history').getByText('Мій проєкт').waitFor()
+       await page.waitForSelector('#directBadge',{state:'hidden'})
+       await page.getByRole('button',{name:'Отримати зміни'}).click()
+       await page.locator('#hub output').filter({hasText:'Нових чатів немає'}).waitFor()
+       assert.equal(await page.locator('#history button').count(),1)
+     }finally{await browser.close()}
+   }
    await api(1,'revoke')
    await assert.rejects(api(0,'pull'))
  }finally{clients.forEach(c=>c.close())}

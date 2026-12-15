@@ -11,6 +11,11 @@ test("9B is inclusive; unknown counts require explicitly selecting all",()=>{
   const rows=[{id:"a",params:9e9},{id:"b",params:9e9+1},{id:"c",params:0},{id:"d",params:400e6}];
   assert.deepEqual(filterModels(rows,{sort:"params"}).map(m=>m.id),["d","a"]);
   assert.equal(filterModels(rows,{max:0}).length,4);
+  const wrong=[{id:"a/Qwen3.8-27B-GGUF",params:460730000,architecture:"clip"},
+    {id:"a/Example-27B-Q4",params:460730000,architecture:"unknown"}];
+  assert.deepEqual(filterModels(wrong),[]);
+  assert.equal(filterModels(wrong,{max:0}).length,2);
+  assert.equal(filterModels(starters).length,9);
   assert.deepEqual(filterModels(starters,{search:"LFM3"}),[lfm]);
   assert.equal(filterModels(starters,{architecture:"lfm3"})[0].id,lfm.id);
   assert.equal(filterModels(starters,{sort:"params"})[0].params,134515008);

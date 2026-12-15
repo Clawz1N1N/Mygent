@@ -7,10 +7,21 @@ const size=n=>n>=1e9 ? number.format(n/1e9)+" ГБ" : number.format(n/1e6)+" М�
 const params=n=>!n?"Параметри невідомі":number.format(n/(n>=1e9?1e9:1e6))+(n>=1e9?"B":"M");
 const metric=n=>Number.isSafeInteger(n) && n>=0?n:0;
 
+function withinSize(row,max) {
+  if(!max)return true;
+  if(!(row.params>0 && row.params<=max*1e9))return false;
+  // Hub occasionally reports a companion vision encoder instead of the LLM.
+  if(/^(clip|siglip|mmproj)$/i.test(row.architecture))return false;
+  const name=row.id.split("/").at(-1);
+  for(const [,billions] of name.matchAll(/(?:^|[-_.])(\d+(?:\.\d+)?)b(?=[-_.]|$)/gi)){
+    if(Number(billions)>max && Number(billions)*1e9>row.params*1.25)return false;
+  }
+  return true;
+}
 export function filterModels(rows,{search="",max=9,sort="default",architecture=""}={}) {
   const needle=search.trim().toLowerCase();
   const output=rows.filter(row=>
-    (!max || (row.params>0 && row.params<=max*1e9)) &&
+    withinSize(row,max) &&
     (!architecture || row.architecture===architecture) &&
     [row.id,row.architecture].some(s=>s?.toLowerCase().includes(needle)));
   if(sort==="name") output.sort((a,b)=>a.id.localeCompare(b.id));
