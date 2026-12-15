@@ -1,0 +1,21 @@
+.module-registry{min-width:0;overflow-wrap:anywhere}
+.registry-list{max-height:min(52dvh,500px);overflow:auto;padding-inline-end:6px;scrollbar-gutter:stable}
+.registry-list details{margin:0;min-width:0}
+.registry-list summary{cursor:pointer;padding:10px 6px;margin:0;text-align:left;color:var(--text)}
+.registry-list summary:hover{background:var(--hover);border-radius:8px}
+.registry-group>summary{font-size:14px;font-weight:650;position:sticky;top:0;background:var(--card);z-index:1}
+.registry-group>details{margin-inline-start:12px;border-bottom:1px solid var(--border)}
+.registry-group>details>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:baseline;font-size:14px}
+.registry-group>details>summary span::before{content:"+";display:inline-block;width:18px;color:var(--muted)}
+.registry-group>details[open]>summary span::before{content:"−"}
+.registry-group small{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;text-align:right}
+.registry-group dl{display:grid;grid-template-columns:minmax(5rem,25%) minmax(0,1fr);gap:6px 12px;background:var(--panel);border-radius:10px;padding:12px;margin:0 0 10px;font-size:13px;line-height:1.5}
+.registry-group dt{color:var(--muted)}
+.registry-group dd{margin:0}
+@media (max-width:520px){
+  .registry-group>details{margin-inline-start:0}
+  .registry-group>details>summary{grid-template-columns:minmax(0,1fr);gap:2px}
+  .registry-group small{text-align:left;margin-inline-start:18px}
+  .registry-group dl{grid-template-columns:minmax(0,1fr);gap:0}
+  .registry-group dd+dt{margin-top:8px}
+}
