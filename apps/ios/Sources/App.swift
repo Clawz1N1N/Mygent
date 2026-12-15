@@ -166,7 +166,33 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
                     self?.exportFile("mygent.png", data)
                 }
             })
-        present(UINavigationController(rootViewController: viewer), animated: true)
+        let open = UIBarButtonItem(title: "Відкрити в Mygent",
+            primaryAction: UIAction { [weak self, weak viewer] _ in
+                viewer?.dismiss(animated: true) { self?.openFrame(image) }
+            })
+        viewer.toolbarItems = [.flexibleSpace(), open, .flexibleSpace()]
+        let navigation = UINavigationController(rootViewController: viewer)
+        navigation.setToolbarHidden(false, animated: false)
+        present(navigation, animated: true)
+    }
+
+    private func openFrame(_ image: UIImage) {
+        guard UIApplication.shared.applicationState == .active, let page = web.url,
+              LocalAssets.local(page), page.path == LocalAssets.start.path else { return }
+        let scale = min(image.scale, 1600 / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let rendered = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+        guard let data = rendered.jpegData(compressionQuality: 0.85), data.count <= 3_700_000
+        else { notice("Не вдалося підготувати знімок"); return }
+        let url = "data:image/jpeg;base64," + data.base64EncodedString()
+        web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('mygent:screen', {detail: {url}}))",
+                                arguments: ["url": url], in: nil, in: .page) { [weak self] result in
+            if case .failure = result { self?.notice("Знімок недоступний") }
+        }
     }
 
     func save(_ filename: String, _ text: String) {

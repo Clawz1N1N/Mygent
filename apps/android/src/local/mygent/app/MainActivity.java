@@ -9,6 +9,7 @@ import android.media.projection.MediaProjectionManager;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.Base64;
 import android.widget.ImageView;
 import org.json.JSONObject;
 import org.json.JSONException;
@@ -25,6 +26,7 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -132,6 +134,10 @@ public final class MainActivity extends Activity {
             picker = callback;
             Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                     .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+            String[] types = params.getAcceptTypes();
+            if (types.length > 0 && java.util.Arrays.stream(types).allMatch(t -> t.startsWith("image/"))) {
+                open.setType("image/*").putExtra(Intent.EXTRA_MIME_TYPES, types);
+            }
             try {
                 startActivityForResult(open, OPEN);
             } catch (ActivityNotFoundException e) {
@@ -345,6 +351,7 @@ public final class MainActivity extends Activity {
         preview.setAdjustViewBounds(true);
         new AlertDialog.Builder(this).setTitle("Знімок екрана").setView(preview)
                 .setNegativeButton("Закрити", null)
+                .setNeutralButton("Відкрити в Mygent", (dialog, which) -> openFrame(frame))
                 .setPositiveButton("Зберегти PNG", (dialog, which) -> {
                     pendingFrame = frame;
                     try {
@@ -356,6 +363,25 @@ public final class MainActivity extends Activity {
                         notice("Збереження недоступне");
                     }
                 }).show();
+    }
+
+    // Only this explicit preview action can expose a frame to the bundled page.
+    private void openFrame(Bitmap frame) {
+        new Thread(() -> {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            if (!frame.compress(Bitmap.CompressFormat.JPEG, 85, output) || output.size() > 3_700_000) {
+                notice("Не вдалося підготувати знімок");
+                return;
+            }
+            String url = "data:image/jpeg;base64," + Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP);
+            runOnUiThread(() -> {
+                if (!resumed || isFinishing() || isDestroyed() || web.getUrl() == null) return;
+                Uri page = Uri.parse(web.getUrl());
+                if (!local(page) || !"/index.html".equals(page.getPath())) return;
+                web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mygent:screen',"
+                        + "{detail:{url:" + JSONObject.quote(url) + "}}))", null);
+            });
+        }, "MygentPreview").start();
     }
 
     @Override protected void onResume() {

@@ -51,6 +51,16 @@ try {
  await panel.getByRole('button',{name:'Поділитися…'}).click()
  assert.deepEqual(commands.filter(x=>x!=='probe'),['service','capture','share'])
  assert.equal(await panel.evaluate(box=>box.scrollWidth>box.clientWidth),false)
+ // Simulate the one-frame handoff after native consent. It must stay local.
+ assert.equal(await page.locator('#controlDialog').count(),0)
+ await page.evaluate(()=>{
+   const canvas=document.createElement('canvas')
+   canvas.width=320;canvas.height=180
+   window.dispatchEvent(new CustomEvent('mygent:screen',{detail:{url:canvas.toDataURL('image/jpeg')}}))
+ })
+ await page.waitForFunction(()=>document.querySelector('#controlDialog canvas')?.width===320)
+ await page.keyboard.press('Escape')
+ await page.locator('#controlDialog').waitFor({state:'detached'})
  // Test only the JS side of the export interface.
  const report=await page.evaluate(async()=>{
     const {encrypt,decrypt,download}=await import('./backup.js')

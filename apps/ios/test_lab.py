@@ -16,7 +16,7 @@ class LayoutTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
         self.info = {"CFBundleSupportedPlatforms": ["iPhoneOS"], "CFBundleExecutable": "Mygent",
-                     "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.2.0"}
+                     "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.3.0"}
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
 
     def test_layouts(self):

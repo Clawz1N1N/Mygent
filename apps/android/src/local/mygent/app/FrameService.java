@@ -19,7 +19,7 @@ import android.view.WindowManager;
 
 import java.lang.ref.WeakReference;
 
-/** A single system-authorized projection. No pixels pass through the JavaScript interface. */
+/** A single system-authorized projection, delivered only to the native preview. */
 public final class FrameService extends Service {
     static WeakReference<MainActivity> recipient = new WeakReference<>(null);
     private final Handler main = new Handler(Looper.getMainLooper());
