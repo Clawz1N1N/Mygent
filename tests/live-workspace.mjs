@@ -89,9 +89,16 @@ async function syncReviewedCopy(main,client,approvals){
     }
   }))
   assert.equal((await names(main))[0].label,'Private weights')
+  // Decline the first transfer, then accept a second with the same hash.
+  await main.getByRole('button',{name:/Sync with .*Notebook/}).click()
+  await main.getByText(/declined the workspace/).waitFor()
+  assert.equal(approvals[1].some(msg=>msg.includes('Reload now?')),false)
   await main.getByRole('button',{name:/Sync with .*Notebook/}).click()
   await client.getByText(/Saved\. Reload to use imported chats/).waitFor()
   await main.getByText(/accepted the workspace/).waitFor()
+  // Let delayed send callbacks run before checking the final status.
+  await main.evaluate(()=>new Promise(resolve=>setTimeout(resolve,100)))
+  assert.equal(await main.getByText(/accepted the workspace/).isVisible(),true)
   assert.ok(approvals[0].some(msg=>/Share chat history.*Notebook/.test(msg)))
   assert.ok(approvals[1].some(msg=>/Review changes from .*Studio/.test(msg)&&msg.includes('1 archived chats')&&msg.includes('Plugins to review · 1')))
   assert.ok(approvals[1].some(msg=>/Install upper \(wasm\).*SHA-256/s.test(msg)))
@@ -123,7 +130,8 @@ test('Verified WebRTC clients can continue a named coordinator chat after an app
     page.on('pageerror',error=>errors.push(error.message))
     page.on('dialog',async d=>{
       approvals[i].push(d.message())
-      if(d.type()==='confirm'&&!d.message().includes('Reload now?'))await d.accept()
+      if(i===1&&d.message().startsWith('Review changes from ')&&approvals[i].filter(s=>s.startsWith('Review changes from ')).length===1)await d.dismiss()
+      else if(d.type()==='confirm'&&!d.message().includes('Reload now?'))await d.accept()
       else await d.dismiss()
     })
     await page.route('**/*',route=>{

@@ -6,7 +6,7 @@ import {b64,un64} from './backup.js'
 const limit=4*1024*1024,frameSize=16384
 const encode=value=>new TextEncoder().encode(JSON.stringify(value))
 const validHash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
-const receive=new Map(),outgoing=new Set(),revisions=new Map()
+const receive=new Map(),outgoing=new Set(),pendingReview=new Map(),revisions=new Map()
 let listLinks,refresh,output
 function status(message){if(output)output.textContent=message}
 async function bundle(){
@@ -32,14 +32,24 @@ async function sendBundle(link){
     const {bytes,hash}=await bundle()
     if(!confirm('Share chat history, notes, project data, instructions, plugins, skills, API metadata and MCP URLs with '+link.label+'? These may contain private text. Model weights and access credentials are excluded.'))return
     const id=uid()
+    pendingReview.delete(link.id)
     for(let offset=0;offset<bytes.length;offset+=frameSize){
       if(!listLinks().some(l=>l.id===link.id))throw Error('Device disconnected.')
       const block=bytes.subarray(offset,offset+frameSize)
+      const last=offset+block.length===bytes.length
+      // A fast peer may acknowledge before the transport promise resolves.
+      // Only throttle between frames. Never overwrite a terminal response.
+      if(last)pendingReview.set(link.id,{id,hash})
       await link.send({kind:'profile',id,hash,length:bytes.length,offset,block:b64(block)})
-      status('Sending · '+Math.ceil((offset+block.length)/bytes.length*100)+'%')
-      await new Promise(r=>setTimeout(r,32))
+      if(!last){
+        status('Sending · '+Math.floor((offset+block.length)/bytes.length*100)+'%')
+        await new Promise(r=>setTimeout(r,32))
+      }
     }
-    status('Sent to '+link.label+' · awaiting review')
+    if(pendingReview.has(link.id))status('Sent to '+link.label+' · awaiting review')
+  }catch(error){
+    pendingReview.delete(link.id)
+    throw error
   }finally{outgoing.delete(link.id)}
 }
 
@@ -75,7 +85,13 @@ export async function receiveSync(link,p){
     const {receiveKeyShare}=await import('./key-share.js')
     return receiveKeyShare(link.label,p.body)
   }
-  if(p.kind==='done'&&validHash(p.hash)){status(link.label+' accepted the workspace.');return}
+  if(p.kind==='done'||p.kind==='declined'){
+    const expected=pendingReview.get(link.id)
+    if(!expected||expected.id!==p.id||expected.hash!==p.hash)return
+    pendingReview.delete(link.id)
+    status(link.label+(p.kind==='done'?' accepted':' declined')+' the workspace.')
+    return
+  }
   if(p.kind!=='profile'||!validHash(p.hash)||typeof p.id!=='string'||!/^[a-f0-9]{32}$/.test(p.id)||
     !Number.isSafeInteger(p.length)||p.length<1||p.length>limit||typeof p.block!=='string'||p.block.length>21848)return
   if(p.offset===0){
@@ -96,10 +112,11 @@ export async function receiveSync(link,p){
   if(!Array.isArray(packages)||packages.length>100)throw Error('Invalid package list')
   const {previewProfile}=await import('./profile-sync.js')
   const {summary,apply}=await previewProfile(profile)
-  if(!confirm('Review changes from '+link.label+'\n'+summary+'\nPlugins to review · '+packages.length+'\nMerge as copies? Review imported notes before use.'))return
+  if(!confirm('Review changes from '+link.label+'\n'+summary+'\nPlugins to review · '+packages.length+'\nMerge as copies? Review imported notes before use.'))
+    return link.send({kind:'declined',id:p.id,hash:p.hash})
   await apply()
   await reviewPackages(packages)
-  await link.send({kind:'done',hash:p.hash})
+  await link.send({kind:'done',id:p.id,hash:p.hash})
   status('Saved. Reload to use imported chats and review new settings. Save your draft first.')
   if(confirm('Workspace saved. Reload now? Live connections and unsaved drafts will close.'))location.reload()
 }
@@ -112,6 +129,8 @@ export function mountSync(root,getLinks){
   refresh=()=>{
     list.replaceChildren()
     const links=listLinks()
+    for(const map of [pendingReview,receive,revisions])
+      for(const id of map.keys())if(!links.some(l=>l.id===id))map.delete(id)
     if(!links.length)list.append(node('small','Enable a live link on both devices first.'))
     for(const link of links){
       const action=node('button','Sync with '+link.label)
