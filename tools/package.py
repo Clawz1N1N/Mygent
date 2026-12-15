@@ -4,7 +4,6 @@ import zipfile
 import tarfile
 import shutil
 import hashlib
-import sys
 import json
 import subprocess
 
@@ -30,6 +29,7 @@ archive('Mygent-web.zip', [(a,a.name) for a in assets])
 archive('Mygent-ios-project.zip', [(a,'apps/web/'+a.name) for a in assets]+[
     (p, p.relative_to(root).as_posix()) for p in [
         root/'apps/ios/project.yml', *sorted((root/'apps/ios/Sources').glob('*.swift')),
+        root/'apps/ios/package_lab.py',root/'apps/ios/test_lab.py',
         root/'docs/runtime-mobile.md'
     ]
 ])
@@ -50,6 +50,15 @@ for target,label in [('x86_64-unknown-linux-musl','linux-x64'),
     if not src.exists():
         print('Not built',target)
         continue
+    binary=src.read_bytes()
+    if target.endswith('musl'):
+        assert binary[:4]==b'\x7fELF'
+        assert int.from_bytes(binary[18:20],'little')==(183 if target.startswith('aarch64') else 62)
+    else:
+        assert binary[:4]==b'\xcf\xfa\xed\xfe'
+        assert int.from_bytes(binary[4:8],'little')==(0x100000c if target.startswith('aarch64') else 0x1000007)
+    for asset in assets:
+        assert asset.read_bytes() in binary, (target,asset)
     dst=out/('Mygent-'+label+'.tar.gz')
     with tarfile.open(dst,'w:gz') as tar:
         info=tar.gettarinfo(str(src),'mygent')

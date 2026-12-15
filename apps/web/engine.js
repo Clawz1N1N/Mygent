@@ -140,10 +140,14 @@ export async function localGenerate({model,messages,signal,onToken,onStatus,onUs
     await engine.createChatCompletion({
       messages:messages.map(({role,content})=>({role,content})),
       max_tokens:Number.isInteger(maxTokens)?Math.max(1,Math.min(768,maxTokens)):768,
-      temperature:0.35,stream:true,abortSignal:signal,
+      temperature:0.35,stream:true,stream_options:{include_usage:true},abortSignal:signal,
       chat_template_kwargs:{enable_thinking:false},
       onData(chunk) {
         if(chunk.usage) onUsage?.(chunk.usage);
+        else if(chunk.timings?.predicted_n!=null)onUsage?.({
+          prompt_tokens:chunk.timings.prompt_n,
+          completion_tokens:chunk.timings.predicted_n
+        });
         const delta=chunk.choices?.[0]?.delta?.content;
         if(typeof delta==="string" && !signal?.aborted) {
           text+=delta;

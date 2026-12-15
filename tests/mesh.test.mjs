@@ -3,7 +3,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 const url=process.env.MYGENT_TEST_URL
 test('Two independent profiles: WebRTC without STUN/TURN and a real Wasm plugin',{skip:!url,timeout:45000},async()=>{
-  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  // Isolated browser only. Hosted macOS does not route multicast DNS between
+  // contexts. Let Chromium use loopback for this same-machine network test.
+  const args=process.platform==='darwin'?['--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns']:[]
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args})
   try{
     const [a,b]=await Promise.all([browser.newPage(),browser.newPage()])
     const errors=[]

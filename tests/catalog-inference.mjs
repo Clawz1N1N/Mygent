@@ -65,14 +65,15 @@ test("GGUF runs offline after install, reload and network shutdown",{skip:!fixtu
   const result=await page.evaluate(async model=>{
     const {localGenerate,localModels,removeModel}=await import("./engine.js");
     const [saved]=await localModels();
-    let tokens="";
+    let tokens="",usage;
     const answer=await localGenerate({model,messages:[{role:"user",content:"What is 2 + 2? Answer with only the number."}],
-      onToken:chunk=>{tokens+=chunk}});
+      onToken:chunk=>{tokens+=chunk},onUsage:data=>{usage=data}});
     await removeModel(model);
-    return {answer,tokens,saved,remaining:await localModels()};
+    return {answer,tokens,usage,saved,remaining:await localModels()};
   },id);
   assert.equal(result.saved.id,id);
   assert.equal(result.answer,result.tokens);
+  assert.ok(result.usage?.prompt_tokens>0 && result.usage?.completion_tokens>0,JSON.stringify(result.usage));
   assert.ok(result.answer.trim().length);
   assert.deepEqual(result.remaining,[]);
   assert.deepEqual(external,[]);

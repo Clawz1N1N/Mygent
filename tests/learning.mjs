@@ -62,6 +62,7 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     await p.click('.learning-action');
     await p.fill('#learningDialog textarea','Перевірено');
     await p.click('#learningDialog .primary');
+    await p.waitForSelector('#learningDialog',{state:'hidden'});
     await p.reload();
     await p.waitForFunction(()=>!!document.querySelector('#profile').onclick);
     await p.click('#profile');

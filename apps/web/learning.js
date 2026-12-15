@@ -66,15 +66,18 @@ export function initLearning({$,node,uid,context,activate,stage}) {
     body.value=data.body;
     error.textContent='';
     approve.textContent=data.learned?'Застосувати зміни':'Зберегти й активувати';
-    approve.onclick=()=>{
+    approve.onclick=async()=>{
+      approve.disabled=cancel.disabled=true;
       try {
-        save(approvedSkill({name:name.value,body:body.value},data.id||uid()));
+        await save(approvedSkill({name:name.value,body:body.value},data.id||uid()));
         dialog.close();
       } catch(e) {error.textContent=e.message}
+      finally{approve.disabled=cancel.disabled=false}
     };
     dialog.showModal();
   }
-  dialog.onclose=()=>{name.value=body.value='';approve.onclick=null};
+  dialog.oncancel=e=>{if(approve.disabled)e.preventDefault()};
+  dialog.onclose=()=>{if(!dialog.open){name.value=body.value='';approve.onclick=null}};
   const originalButtons=new WeakMap();
   function attach(el,request,reply) {
     if(!canLearn(request,reply))return;
@@ -82,14 +85,17 @@ export function initLearning({$,node,uid,context,activate,stage}) {
     button.hidden=!context().learning;
     button.onclick=()=>{
       if(!context().learning)return;
-      review(draft(request,reply),skill=>{
-        const undo=activate(skill);
+      review(draft(request,reply),async skill=>{
+        const undo=await activate(skill);
         const back=node('button','Скасувати створення','learning-action');
         back.dataset.undo=skill.id;
         originalButtons.set(back,button);
-        back.onclick=()=>{
-          if(context().skills.some(s=>s.id===skill.id))undo();
-          back.replaceWith(button);
+        back.onclick=async()=>{
+          back.disabled=true;
+          try{
+            if(context().skills.some(s=>s.id===skill.id))await undo();
+            back.replaceWith(button);
+          }catch{back.disabled=false}
         };
         button.replaceWith(back);
       });

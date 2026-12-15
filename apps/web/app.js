@@ -35,21 +35,28 @@ const config=id=>entries.find(e=>e.id===id);
 let context=config("context")??{id:"context",instructions:"",memory:"",skills:[],skill:""};
 const route=initAccounts(config("accounts"),persist);
 const usage=initUsage(chats,()=>current,route);
+async function saveProfile(next){
+  try{
+    await transact(db,s=>s.put(next,next.id));
+    context=next;
+  }catch{
+    storageError();
+    throw Error("Навичку не збережено. Перевірте доступ до пам’яті пристрою.");
+  }
+}
 const learning=initLearning({$,node,uid,context:()=>context,
   stage:entry=>{
     skills=skills.map(s=>s.id===entry.id?entry:s);
     drawSkills(entry.id);
   },
-  activate:entry=>{
+  activate:async entry=>{
     const previous=context.skill;
-    context={...context,skill:entry.id,skills:[...context.skills,entry]};
-    persist(context);
+    await saveProfile({...context,skill:entry.id,skills:[...context.skills,entry]});
     notify("Навичка активна в усіх чатах. Змінити її можна в меню «Пам’ять і навички».");
-    return ()=>{
+    return async()=>{
       const skills=context.skills.filter(s=>s.id!==entry.id);
       const skill=context.skill!==entry.id?context.skill:skills.some(s=>s.id===previous)?previous:"";
-      context={...context,skill,skills};
-      persist(context);
+      await saveProfile({...context,skill,skills});
       notify("Навичку вилучено.");
     };
   }
