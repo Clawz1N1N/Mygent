@@ -26,12 +26,20 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26
+      - name: Verify and extract XcodeGen 2.49.1
+        if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 --max-time 90 \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip -o xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip
+          ./xcodegen/bin/xcodegen --version
       - name: Compile the native iOS application for Simulator
         if: runner.os == 'macOS'
         working-directory: apps/ios
         run: |
-          command -v xcodegen || brew install xcodegen
-          xcodegen generate --spec project.yml
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml
           xcodebuild -quiet -project Mygent.xcodeproj -scheme Mygent -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
           test -s build/Build/Products/Debug-iphonesimulator/Mygent.app/web/kernel.wasm
       - run: npm ci --ignore-scripts
