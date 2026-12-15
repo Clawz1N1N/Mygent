@@ -32,7 +32,7 @@ try{
     }
   }
   page.setDefaultTimeout(20000)
-  await page.goto(url)
+  await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
   await page.waitForSelector('#offlineState[data-ready=true]',{timeout:120000})
   const version=(await readFile('apps/web/sw.js','utf8')).match(/version=prefix\+'([a-f0-9]+)'/)[1]
   const cached=await page.evaluate(async()=>Promise.all((await caches.keys()).map(async key=>[key,(await (await caches.open(key)).keys()).length])))

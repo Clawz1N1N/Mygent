@@ -36,7 +36,10 @@ fn serve(
     let server = Server::http(&bind)?;
     let addr = server.server_addr().to_string();
     let url = format!("http://{addr}/");
-    println!("Mygent 0.1 • {url}\nCtrl+C — завершити");
+    println!(
+        "Mygent {} • {url}\nCtrl+C — завершити",
+        env!("CARGO_PKG_VERSION")
+    );
     if bridge {
         println!(
             "Увімкнено доступ через локальний Codex CLI. Генерація використовує квоту ChatGPT."
@@ -46,6 +49,16 @@ fn serve(
     if open {
         open_browser(&url)
     }
+    // Two large Wasm responses may be paused by the browser while it loads
+    // modules for the page. Keep independent workers for the small resources.
+    std::thread::scope(|scope| {
+        for _ in 0..6 {
+            scope.spawn(|| respond(&server, &addr, bridge));
+        }
+    });
+    Ok(())
+}
+fn respond(server: &Server, addr: &str, bridge: bool) {
     for req in server.incoming_requests() {
         let Some(path) = req
             .url()
@@ -62,7 +75,7 @@ fn serve(
             .iter()
             .any(|h| h.field.equiv("Host") && h.value.as_str() == addr);
         if local && bridge && path.starts_with("bridge/") {
-            codex::handle(req, &addr);
+            codex::handle(req, addr);
             continue;
         }
         if !local
@@ -75,19 +88,24 @@ fn serve(
         if let (Some(file), Some(content_type)) = (WEB.get_file(path), mime(path)) {
             let header =
                 |name: &'static str, val: &'static str| Header::from_bytes(name, val).unwrap();
-            let response = Response::from_data(file.contents())
-                .with_header(header("Content-Type", content_type))
-                .with_header(header("Cache-Control", "no-cache"))
-                .with_header(header("X-Content-Type-Options", "nosniff"))
-                .with_header(header("X-Frame-Options", "DENY"))
-                .with_header(header("Cross-Origin-Resource-Policy", "same-origin"))
-                .with_header(header("Referrer-Policy", "no-referrer"));
+            let response = Response::new(
+                200.into(),
+                vec![],
+                file.contents(),
+                Some(file.contents().len()),
+                None,
+            )
+            .with_header(header("Content-Type", content_type))
+            .with_header(header("Cache-Control", "no-cache"))
+            .with_header(header("X-Content-Type-Options", "nosniff"))
+            .with_header(header("X-Frame-Options", "DENY"))
+            .with_header(header("Cross-Origin-Resource-Policy", "same-origin"))
+            .with_header(header("Referrer-Policy", "no-referrer"));
             let _ = req.respond(response);
         } else {
             let _ = req.respond(Response::empty(404));
         }
     }
-    Ok(())
 }
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args().skip(1);
