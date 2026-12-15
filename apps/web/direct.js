@@ -3,29 +3,33 @@ import {snapshot} from './store.js'
 const peers=new Map()
 let panel, api, checked=false, running
 async function call(action,id,data){
-  const response=await fetch('./local-mesh',{method:'POST',redirect:'error',cache:'no-store',
+  const response=await fetch('./local-mesh',{method:'POST',redirect:'error',cache:'no-store',keepalive:action==='live-close',
     headers:{'Content-Type':'application/json','X-Mygent-Client':'mesh-v1'},
     signal:AbortSignal.timeout(12000),body:JSON.stringify({action,id,data})})
-  if(!response.ok)throw Error('Перевірте з’єднання та розмір даних (до 6 МіБ).')
+  if(!response.ok)throw Error(action.startsWith('live-')?'Live link unavailable. Check the peer, close other live sessions and try again.':'Check the connection and payload size (up to 6 MiB).')
   return response.json()
 }
+export const peersOnline=()=>[...peers.values()].filter(p=>p.online).map(p=>p.id+' · '+p.status)
 function badge(){
+  dispatchEvent(new Event('mygent:status'))
   const n=[...peers.values()].filter(p=>p.revision&&p.revision!==p.seen).length
   const info=document.getElementById('directBadge')
   info.hidden=!n
-  info.textContent=n?'Нові дані з пристроїв · '+n:''
+  info.textContent=n?'Device updates · '+n:''
 }
 async function probe(p){
   try{
     const result=await call('probe',p.id)
     if(result.revision!==null&&!/^[a-f0-9]{64}$/.test(result.revision))throw Error()
+    p.online=true
     p.revision=result.revision
-    p.status='У мережі · доступно чатів '+Number(result.count)
+    p.status='Online · available chats '+Number(result.count)
   }catch{
-    p.status='Немає зв’язку'
+    p.status='Offline'
+    p.online=false
     p.revision=null
   }
-  if(p.info)p.info.textContent=p.status+(p.revision&&p.revision!==p.seen?' · нові дані':'')
+  if(p.info)p.info.textContent=p.status+(p.revision&&p.revision!==p.seen?' · updates':'')
   badge()
 }
 async function refresh(){
@@ -33,57 +37,117 @@ async function refresh(){
   running=Promise.all([...peers.values()].map(probe))
   try{await running}finally{running=null}
 }
+function disconnect(p,message='Live link off'){
+  const c=p.connection
+  p.connection=null
+  if(p.optIn)p.optIn.checked=false
+  if(p.liveStatus)p.liveStatus.textContent=message
+  if(!c)return
+  clearTimeout(c.timer)
+  c.link?.close()
+  if(c.token)call('live-close',p.id,{token:c.token}).catch(()=>{})
+}
+async function connect(p){
+  if(p.connection)return
+  const c=p.connection={}
+  p.liveStatus.textContent='Connecting…'
+  async function poll(){
+    if(p.connection!==c)return
+    try{
+      const {session,packets}=await call('live-poll',p.id,{token:c.token})
+      if(p.connection!==c)return
+      if(session!==c.session){
+        c.link?.close()
+        c.link=null
+        c.session=session
+        if(session){
+          const {attachLink}=await import('./live.js')
+          if(p.connection!==c)return
+          c.link=attachLink({name:p.id,send:async packet=>{
+            if(p.connection!==c||session!==c.session)throw Error('Live link closed.')
+            await call('live-send',p.id,{token:c.token,session,packet})
+          }})
+        }
+      }
+      p.liveStatus.textContent=session?'Live link active':'Waiting for the other device to enable the live link.'
+      for(const packet of packets){
+        if(p.connection!==c)return
+        Promise.resolve(c.link.receive(packet)).catch(()=>{})
+      }
+      c.timer=setTimeout(poll,750)
+    }catch(error){
+      if(p.connection===c)disconnect(p,error.message)
+    }
+  }
+  try{
+    const {token}=await call('live-open',p.id,{fp:p.pin,self:p.self})
+    if(p.connection!==c)return await call('live-close',p.id,{token})
+    c.token=token
+    await poll()
+  }catch(error){
+    if(p.connection===c)disconnect(p,error.message)
+  }
+}
 function draw(){
   if(!panel||!checked)return
   const {root,section,receive}=panel
   root.replaceChildren()
   for(const p of peers.values()){
-    const {box,report,field,button,finish}=section(root,'Прямий зв’язок · '+p.id,
-      'TLS 1.3 · X25519 + ML-KEM-768. На цьому пристрої зберігається одна відкрита для цього контакту копія. Наступна публікація її замінить.')
+    const {box,report,field,button,finish}=section(root,'Direct link · '+p.id,
+      'TLS 1.3 · X25519 + ML-KEM-768. This device keeps one snapshot shared with this contact. The next update replaces it.')
     p.info=document.createElement('p')
     box.append(p.info)
-    p.info.textContent=p.status||'Перевірка з’єднання…'
-    button('Перевірити',()=>probe(p))
-    button('Отримати зміни',async()=>{
+    p.info.textContent=p.status||'Checking connection…'
+    p.optIn=field('Enable live tasks and progress with '+p.id+' in this tab','checkbox')
+    p.optIn.checked=!!p.connection
+    p.optIn.onchange=()=>p.optIn.checked?connect(p):disconnect(p)
+    const status=document.createElement('small')
+    status.setAttribute('role','status')
+    status.textContent=p.liveStatus?.textContent||'Both devices must opt in. Queued events expire after 20 seconds.'
+    box.append(status)
+    p.liveStatus=status
+    button('Check',()=>probe(p))
+    button('Get updates',async()=>{
       await probe(p)
-      if(!p.revision)return report('Немає доступної копії')
+      if(!p.revision)return report('No snapshot available')
       const rev=p.revision
       const result=await receive(await call('pull',p.id))
       report(result)
-      if(!result.includes('скасовано')){
+      if(!result.includes('cancelled')){
         p.seen=rev
         try{localStorage.setItem(p.key,rev)}catch{}
         await probe(p)
       }
     })
-    button('Поділитися всіма чатами',async()=>{
-      if(!confirm('Надати '+p.id+' доступ до тексту всіх чатів, включно з даними, які ви в них вставляли?'))return
+    button('Share all chats',async()=>{
+      if(!confirm('Give '+p.id+' access to all chat texts, including pasted data?'))return
       await call('publish',p.id,await api.getSnapshot())
       p.chat=null
       live.checked=false
-      report('Чати доступні цьому пристрою.')
+      report('Chats shared with this device.')
     })
-    const live=field('Оновлювати копію поточного чату після відповідей до закриття вкладки','checkbox')
+    const live=field('Update the current chat after replies until the tab closes','checkbox')
     live.onchange=async()=>{
       p.chat=null
-      if(!live.checked)return report('Оновлення зупинено. Остання копія доступна до відкликання.')
+      if(!live.checked)return report('Updates stopped. The last copy is available until revoked.')
       const chat=api.current()
-      if(!chat||!confirm('Відкрити для '+p.id+' історію та наступні відповіді в чаті «'+chat.title+'»?')){
+      if(!chat||!confirm('Share with '+p.id+' history and future replies in “'+chat.title+'”?')){
         live.checked=false
-        return report('Спочатку відкрийте потрібний чат та підтвердьте передачу.')
+        return report('Open a chat and confirm sharing first.')
       }
       try{
         await call('publish',p.id,snapshot([chat]))
         p.chat=chat.id
         p.report=report
-        report('Оновлення активні · '+chat.title)
+        report('Updating · '+chat.title)
       }catch(e){live.checked=false;report(e.message)}
     }
-    button('Відкликати доступ до копії',async()=>{
+    button('Revoke access',async()=>{
+      disconnect(p)
       p.chat=null
       live.checked=false
       await call('revoke',p.id)
-      report('Локальну копію видалено. Раніше отримані дані залишаться на інших пристроях.')
+      report('Local snapshot removed. Previous copies may remain on other devices.')
     })
     finish()
   }
@@ -96,23 +160,26 @@ export function mountDirect(root,section,host,receive){
 }
 export async function discover(){
   if(location.hostname!=='127.0.0.1')return
-  const {peers:contacts,fingerprint}=await call('list')
+  const {peers:contacts,fingerprint,pins}=await call('list')
+  for(const p of peers.values())disconnect(p)
+  peers.clear()
   for(const id of contacts){
     const key='mygent:revision:'+fingerprint+':'+id
     let seen
     try{seen=localStorage.getItem(key)}catch{}
-    peers.set(id,{id,key,seen})
+    peers.set(id,{id,key,seen,pin:pins?.[id],self:fingerprint})
   }
   checked=true
   draw()
   if(!peers.size)return
+  addEventListener('pagehide',()=>{for(const p of peers.values())disconnect(p)})
   refresh()
   addEventListener('online',refresh)
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()})
   setInterval(()=>{if(!document.hidden)refresh()},60000)
   addEventListener('mygent:turn-complete',({detail:{chat}})=>{
     for(const p of peers.values())if(p.chat===chat.id){
-      call('publish',p.id,snapshot([chat])).then(()=>p.report('Копію оновлено'),e=>p.report(e.message))
+      call('publish',p.id,snapshot([chat])).then(()=>p.report('Snapshot updated'),e=>p.report(e.message))
     }
   })
 }
