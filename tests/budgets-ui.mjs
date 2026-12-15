@@ -17,7 +17,7 @@ test('IndexedDB serializes two tabs and retains counters across reloads', {skip:
         '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css">' +
         '<link rel="stylesheet" href="/budgets.css"><canvas hidden></canvas>' +
         '<div><button id="limitsLink">Limits</button><button id="add"></button><div id="usageBody"></div></div>'});
-      if (/^\/(?:providers|ui|usage|budgets|budgets-ledger)\.js$|^\/(?:style|budgets)\.css$/.test(url.pathname)) {
+      if (/^\/(?:providers|ui|usage|budgets|budgets-ledger|media-input)\.js$|^\/(?:style|budgets)\.css$/.test(url.pathname)) {
         return route.fulfill({path:fileURLToPath(new URL('../apps/web' + url.pathname, import.meta.url))});
       }
       if (url.pathname === '/chat/completions') {

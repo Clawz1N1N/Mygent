@@ -142,7 +142,7 @@ function controls(prefix) {
   const hint = node('small');
   root.append(label('Reasoning effort', effort), hint, allowed, grid,
     node('small', 'Native inputs alongside text. Auto leaves support unspecified.'), formats,
-    node('small', 'Only use settings supported by this model. Input tokens are estimated. Audio and video are metadata only.'));
+    node('small', 'Chat attachments require a checked input type and a compatible API. Enable only formats this model accepts.'));
   function write(data = {}) {
     for (const box of checks) box.checked = data.reasoningLevels?.includes(box.value) ?? false;
     refreshEffort(data.reasoning);

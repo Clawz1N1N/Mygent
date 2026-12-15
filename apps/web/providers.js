@@ -1,4 +1,5 @@
 import {reserveBudget, settleBudget, resetTime} from './budgets-ledger.js';
+import {attachMedia, supportsMedia, validateMedia} from './media-input.js';
 import {estimate, readUsage, readLimits, usageRecord} from './usage.js';
 
 /** Browser-only text providers. Never derive the destination of a saved key from a message. */
@@ -191,7 +192,7 @@ function configureRequest(account, body, output) {
   else body.max_tokens = output;
 }
 
-async function attempt({account, history, image, input, signal, onStatus, onToken, onUsage, onLimits}) {
+async function attempt({account, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits}) {
   const preset = presets.find(p => p.id === account.provider);
   if (!preset) throw new ProviderError('Unknown provider.');
   const provider = preset.id, key = account.key?.trim();
@@ -217,6 +218,10 @@ async function attempt({account, history, image, input, signal, onStatus, onToke
     if (!request) throw new ProviderError('This profile does not support images.');
     const {visionPayload} = await import('./vision.js');
     request.body = await visionPayload({provider, body: request.body, image});
+  }
+  if (media.length) {
+    if (!request || !supportsMedia(media, account)) throw new ProviderError('This profile cannot receive the attached media.');
+    request.body = attachMedia(provider, request.body, media);
   }
   signal?.throwIfAborted();
   const ticket = await reserveBudget({id: account.id, provider, model}, input, maxOutput).catch(() => {
@@ -326,7 +331,7 @@ async function attempt({account, history, image, input, signal, onStatus, onToke
     if (text || Object.keys(stats).length) {
       record = usageRecord(account, account.modelLabel || model, stats, history, text,
         Math.round(performance.now() - started), complete);
-      if (image !== undefined && record.estimated.includes('input')) record.input += 2048;
+      if (record.estimated.includes('input')) record.input += extraInput;
       tokens = stats.total ?? (record.input + record.output);
     }
     try {
@@ -354,8 +359,9 @@ function waitForReset(ms, signal) {
   });
 }
 
-/** Only opted-in fallbacks can receive the same text. A shared API key requires a distinct model at the same endpoint. */
-export async function generate({accounts, messages, image, signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
+/** Only opted-in fallbacks can receive the same turn. A shared API key requires a distinct model at the same endpoint. */
+export async function generate({accounts, messages, image, media = [], mediaConfirmed = false,
+  signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Choose an enabled primary profile.');
   }
@@ -364,11 +370,23 @@ export async function generate({accounts, messages, image, signal, onStatus, onT
     throw new ProviderError('Expected text history ending with a user request.');
   }
   const history = messages.map(({role, content}) => ({role, content}));
-  const input = history.reduce((n, m) => n + estimate(m.content), image === undefined ? 0 : 2048);
+  if (!Array.isArray(media)) throw new ProviderError('Invalid attachment list.');
+  if (media.length && (mediaConfirmed !== true || image !== undefined)) {
+    throw new ProviderError('Confirm media attachments in a separate chat request.');
+  }
+  // Retain only the confirmed bytes throughout a possible wait. Never add
+  // attachments to history or inherit the filename as part of the prompt.
+  media = media.map(({kind, mime, size, data}) => ({kind, mime, size, data}));
+  const extraInput = image !== undefined ? 2048 : validateMedia(media, accounts[0]);
+  const input = history.reduce((n, m) => n + estimate(m.content), extraInput);
   const usedIds = new Set(), usedKeys = new Map();
   const route = accounts.filter((account, index) => {
     const key = account.key?.trim();
     if (account.enabled === false || (index && account.fallback !== true) || usedIds.has(account.id)) return false;
+    if (index && media.length && !supportsMedia(media, account)) {
+      onStatus?.('Skipped a fallback without support for all attachments.');
+      return false;
+    }
     const model = account.model?.trim() || presets.find(p => p.id === account.provider)?.model;
     if (key) {
       const seen = usedKeys.get(key);
@@ -388,7 +406,7 @@ export async function generate({accounts, messages, image, signal, onStatus, onT
     const label = presets.find(p => p.id === account.provider)?.label;
     onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
-      return await attempt({account, history, image, input, signal, onStatus, onToken, onUsage, onLimits});
+      return await attempt({account, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
     } catch (error) {
       signal?.throwIfAborted();
       if (!(error instanceof ProviderError) || !error.retryable) throw error;
