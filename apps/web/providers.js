@@ -3,7 +3,7 @@ import {estimate, readUsage, readLimits, usageRecord} from './usage.js';
 
 /** Browser-only text providers. Never derive the destination of a saved key from a message. */
 export const presets = Object.freeze([
-  ['browser', 'Модель браузера', '', 'LanguageModel'],
+  ['browser', 'Browser AI', '', 'LanguageModel'],
   ['ollama', 'Ollama', 'http://127.0.0.1:11434/v1', 'llama3.2'],
   ['openai', 'OpenAI', 'https://api.openai.com/v1', 'gpt-4.1-mini'],
   ['google', 'Google Gemini', 'https://generativelanguage.googleapis.com/v1beta', 'gemini-2.5-flash'],
@@ -15,9 +15,9 @@ export const presets = Object.freeze([
   ['groq', 'Groq', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'],
   ['github', 'GitHub Models', 'https://models.github.ai/inference', 'openai/gpt-4.1-mini'],
   ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4.1-mini'],
-  ['custom', 'OpenAI-сумісний API', 'http://127.0.0.1:8080/v1', 'local-model'],
-  ['codex', 'ChatGPT · Codex CLI', '', 'Підписка ChatGPT'],
-  ['local-hf', 'Hugging Face · локально', '', ''],
+  ['custom', 'OpenAI-compatible API', 'http://127.0.0.1:8080/v1', 'local-model'],
+  ['codex', 'ChatGPT · Codex CLI', '', 'ChatGPT subscription'],
+  ['local-hf', 'Hugging Face · local', '', ''],
 ].map(([id, label, baseUrl, model]) => Object.freeze({ id, label, baseUrl, model })));
 
 class ProviderError extends Error {
@@ -31,24 +31,24 @@ class ProviderError extends Error {
 function httpError(status) {
   const temporary = [429, 500, 502, 503, 504, 529].includes(status);
   const detail = {
-    401: 'Перевірте ключ API.',
-    403: 'Постачальник заборонив доступ.',
-    429: 'Досягнуто ліміту запитів або квоти.',
-  }[status] || 'Перевірте модель, адресу й доступ до API.';
+    401: 'Check your API key.',
+    403: 'The provider denied access.',
+    429: 'Rate limit or quota reached.',
+  }[status] || 'Check the model, endpoint and API access.';
   return new ProviderError('HTTP ' + status + '. ' + detail, temporary, status === 429 ? 'rate-limit' : 'provider');
 }
 
-function endpoint(account, preset) {
+export function endpoint(account, preset) {
   const raw = (account.baseUrl || preset.baseUrl).trim().replace(/\/+$/, '');
   if (preset.id !== 'custom' && raw !== preset.baseUrl) {
-    throw new ProviderError('Для іншої адреси створіть окремий профіль сумісного API.');
+    throw new ProviderError('Choose a compatible API profile to use another endpoint.');
   }
   let url;
-  try { url = new URL(raw); } catch { throw new ProviderError('Некоректна адреса API.'); }
+  try { url = new URL(raw); } catch { throw new ProviderError('Invalid API endpoint.'); }
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if ((url.protocol !== 'https:' && !(local && url.protocol === 'http:')) ||
       url.username || url.password || /[?#\\]/.test(raw)) {
-    throw new ProviderError('Вкажіть HTTPS або локальну адресу без ключів та параметрів.');
+    throw new ProviderError('Use HTTPS or a local address without credentials or query parameters.');
   }
   return url.href.replace(/\/+$/, '');
 }
@@ -58,13 +58,13 @@ function requestFor(account, preset, messages) {
   const model = account.model?.trim() || preset.model;
   const key = preset.id === 'ollama' ? '' : account.key?.trim();
   if (!key && !['custom', 'ollama'].includes(preset.id)) {
-    throw new ProviderError('Додайте ключ API до профілю.');
+    throw new ProviderError('Enter the API key for this profile.');
   }
   const headers = { 'Content-Type': 'application/json' };
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
   const history = messages.filter(m => m.role !== 'system');
   if (preset.id === 'google') {
-    if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new ProviderError('Некоректна назва моделі Gemini.');
+    if (!/^[a-zA-Z0-9._-]+$/.test(model)) throw new ProviderError('Invalid Gemini model ID.');
     headers['x-goog-api-key'] = key;
     return {
       url: baseUrl + '/models/' + model + ':streamGenerateContent?alt=sse', headers,
@@ -102,7 +102,7 @@ function parseEvent(data, emit, inspect) {
     if ([429, '429', 'rate_limit_error', 'insufficient_quota', 'rate_limit_exceeded'].includes(code)) {
       throw httpError(429);
     }
-    throw new ProviderError('Постачальник перервав відповідь.');
+    throw new ProviderError('The provider interrupted the response.');
   }
   const choice = obj.choices?.[0];
   const candidate = obj.candidates?.[0];
@@ -139,7 +139,7 @@ async function readAnswer(response, emit, inspect) {
       }
       if (done) break;
     }
-    if (!finished) throw new ProviderError('Потік обірвався до завершення відповіді.');
+    if (!finished) throw new ProviderError('The stream ended before the response was complete.');
   } finally {
     await reader.cancel().catch(() => {});
   }
@@ -148,7 +148,7 @@ async function readAnswer(response, emit, inspect) {
 async function browserAnswer(messages, signal, emit) {
   const api = globalThis.LanguageModel;
   if (!api || await api.availability() !== 'available') {
-    throw new ProviderError('Потрібна встановлена модель браузера з підтримкою Prompt API.', true);
+    throw new ProviderError('Install a browser model with Prompt API support.', true);
   }
   const session = await api.create({ initialPrompts: messages.slice(0, -1), signal });
   try {
@@ -163,7 +163,28 @@ async function browserAnswer(messages, signal, emit) {
   }
 }
 
-function limitOutput(provider, body, output) {
+const levels = ['auto','off','minimal','low','medium','high','xhigh','max'];
+export function reasoningOptions(account) {
+  if (!account.reasoningLevels?.length) return levels;
+  return levels.filter(level => level === 'auto' || account.reasoningLevels.includes(level));
+}
+
+function configureRequest(account, body, output) {
+  const {provider, reasoning} = account;
+  if (reasoning !== 'auto' && reasoningOptions(account).includes(reasoning === 'none' ? 'off' : reasoning)) {
+    const off = reasoning === 'none' || reasoning === 'off';
+    if (provider === 'google') {
+      const thinkingConfig = off ? {thinkingBudget: 0} : {thinkingLevel: reasoning.toUpperCase()};
+      body.generationConfig = {...body.generationConfig, thinkingConfig};
+    } else if (provider === 'anthropic') {
+      body.thinking = {type: off ? 'disabled' : 'adaptive'};
+      if (!off) body.output_config = {effort: reasoning};
+    } else if (provider === 'openrouter') {
+      body.reasoning = {effort: off ? 'none' : reasoning};
+    } else {
+      body.reasoning_effort = off ? 'none' : reasoning;
+    }
+  }
   if (output === undefined) return;
   if (provider === 'google') body.generationConfig = {...body.generationConfig, maxOutputTokens: output};
   else if (provider === 'openai') body.max_completion_tokens = output;
@@ -172,15 +193,22 @@ function limitOutput(provider, body, output) {
 
 async function attempt({account, history, image, input, signal, onStatus, onToken, onUsage, onLimits}) {
   const preset = presets.find(p => p.id === account.provider);
-  if (!preset) throw new ProviderError('Невідомий постачальник.');
+  if (!preset) throw new ProviderError('Unknown provider.');
   const provider = preset.id, key = account.key?.trim();
+  if (Number.isSafeInteger(account.maxInput) && account.maxInput > 0 && input > account.maxInput) {
+    throw new ProviderError('Estimated input exceeds the model input limit.', true, 'budget');
+  }
+  if (image !== undefined && account.modalities?.length && !account.modalities.includes('image')) {
+    throw new ProviderError('This model is configured without image input.');
+  }
+  const maxOutput = Number.isSafeInteger(account.maxOutput) && account.maxOutput > 0 ? account.maxOutput : undefined;
   let model = account.model?.trim() || preset.model;
   let request, path;
   if (provider === 'codex') {
     if (globalThis.location?.hostname !== '127.0.0.1' || location.protocol !== 'http:')
-      throw new ProviderError('Доступно через настільний Mygent у режимі codex.');
+      throw new ProviderError('Use the Mygent desktop Codex host.');
     if (account.cliProfile && !/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))
-      throw new ProviderError('Некоректний ID профілю CLI.');
+      throw new ProviderError('Invalid CLI profile ID.');
     path = account.cliProfile ? '/bridge/codex/' + account.cliProfile : '/bridge/codex';
   } else if (!['browser', 'local-hf'].includes(provider)) {
     request = requestFor(account, preset, history);
@@ -191,7 +219,7 @@ async function attempt({account, history, image, input, signal, onStatus, onToke
     request.body = await visionPayload({provider, body: request.body, image});
   }
   signal?.throwIfAborted();
-  const ticket = await reserveBudget({id: account.id, provider, model}, input).catch(() => {
+  const ticket = await reserveBudget({id: account.id, provider, model}, input, maxOutput).catch(() => {
     throw new ProviderError('Could not check IndexedDB limits. Request withheld.');
   });
   if (ticket.blocked) {
@@ -223,10 +251,10 @@ async function attempt({account, history, image, input, signal, onStatus, onToke
       if (!response.ok) {
         rejected = true;
         if (response.status === 429) {
-          until = resetTime(response.headers, readLimits(response.headers));
+          until = resetTime(response.headers, readLimits(response.headers), Date.now(), true);
           throw httpError(429);
         }
-        throw new ProviderError(response.status === 409 ? 'Попередній запит Codex ще триває.' : 'Запустіть mygent codex. Ліміт запиту 512 KiB.');
+        throw new ProviderError(response.status === 409 ? 'A previous Codex request is still running.' : 'Start mygent codex. Request limit is 512 KiB.');
       }
       const body = await response.json();
       if (body.status) onLimits?.(account.id, {codex: body.status});
@@ -252,13 +280,13 @@ async function attempt({account, history, image, input, signal, onStatus, onToke
         if (!text) emit(answer);
       } catch {
         signal?.throwIfAborted();
-        throw new ProviderError('Локальна модель недоступна. Перевірте її в каталозі та наявність вільної пам’яті.', true);
+        throw new ProviderError('Local model unavailable. Check the catalog and available memory.', true);
       }
     } else if (provider === 'browser') {
       await browserAnswer(history, signal, emit);
     } else {
       const {url, headers, body} = request;
-      limitOutput(provider, body, ticket.output);
+      configureRequest(account, body, ticket.output);
       const response = await fetch(url, {
         method: 'POST', headers, body: JSON.stringify(body), signal,
         redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
@@ -270,22 +298,22 @@ async function attempt({account, history, image, input, signal, onStatus, onToke
         await response.body?.cancel().catch(() => {});
         const error = httpError(response.status);
         category = error.category;
-        if (error.retryable) until = resetTime(response.headers, api);
+        if (error.retryable) until = resetTime(response.headers, api, Date.now(), response.status === 429);
         throw error;
       }
       until = resetTime(response.headers, api);
       await readAnswer(response, emit, inspect);
     }
     signal?.throwIfAborted();
-    if (!text.trim()) throw new ProviderError('Модель не повернула тексту.');
+    if (!text.trim()) throw new ProviderError('The model returned no text.');
     complete = true;
     return {text, accountId: account.id};
   } catch (error) {
     signal?.throwIfAborted();
     if (!(error instanceof ProviderError)) {
       throw new ProviderError(provider === 'browser'
-        ? 'Локальна модель недоступна. Перевірте підтримку мови та розмір контексту.'
-        : 'Запит не завершено. Перевірте з’єднання, CORS і формат відповіді.');
+        ? 'Local model unavailable. Check language support and context size.'
+        : 'Request failed. Check the connection, CORS and response format.');
     }
     if (text || Object.keys(stats).length) error.retryable = false;
     if ((error.retryable && error.category === 'rate-limit') || provider === 'browser' || provider === 'local-hf') {
@@ -326,24 +354,30 @@ function waitForReset(ms, signal) {
   });
 }
 
-/** The caller selects accounts[0]. Only explicit, independent reserves can receive the same text. */
+/** Only opted-in fallbacks can receive the same text. A shared API key requires a distinct model at the same endpoint. */
 export async function generate({accounts, messages, image, signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
   if (!accounts?.length || accounts[0].enabled === false) {
-    throw new ProviderError('Оберіть активний основний профіль.');
+    throw new ProviderError('Choose an enabled primary profile.');
   }
   if (!Array.isArray(messages) || messages.at(-1)?.role !== 'user' ||
       messages.some(m => !['system', 'assistant', 'user'].includes(m?.role) || typeof m.content !== 'string')) {
-    throw new ProviderError('Очікується текстова історія із запитом користувача наприкінці.');
+    throw new ProviderError('Expected text history ending with a user request.');
   }
   const history = messages.map(({role, content}) => ({role, content}));
   const input = history.reduce((n, m) => n + estimate(m.content), image === undefined ? 0 : 2048);
-  const usedIds = new Set(), usedKeys = new Set();
+  const usedIds = new Set(), usedKeys = new Map();
   const route = accounts.filter((account, index) => {
     const key = account.key?.trim();
-    if (account.enabled === false || (index && account.fallback !== true)
-      || usedIds.has(account.id) || (key && usedKeys.has(key))) return false;
+    if (account.enabled === false || (index && account.fallback !== true) || usedIds.has(account.id)) return false;
+    const model = account.model?.trim() || presets.find(p => p.id === account.provider)?.model;
+    if (key) {
+      const seen = usedKeys.get(key);
+      if (seen && (!account.model?.trim() || seen.provider !== account.provider
+          || seen.baseUrl !== account.baseUrl || seen.models.has(model))) return false;
+      if (!seen) usedKeys.set(key, {provider:account.provider, baseUrl:account.baseUrl, models:new Set([model])});
+      else seen.models.add(model);
+    }
     usedIds.add(account.id);
-    if (key) usedKeys.add(key);
     return true;
   });
 
@@ -352,7 +386,7 @@ export async function generate({accounts, messages, image, signal, onStatus, onT
     signal?.throwIfAborted();
     const account = route[index];
     const label = presets.find(p => p.id === account.provider)?.label;
-    onStatus?.((index ? 'Резерв · ' : 'Запит · ') + label);
+    onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
       return await attempt({account, history, image, input, signal, onStatus, onToken, onUsage, onLimits});
     } catch (error) {

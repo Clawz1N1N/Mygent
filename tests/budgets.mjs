@@ -121,7 +121,7 @@ test('ambiguous network failures keep the reservation and never invoke recovery'
   await configure(scopes(a)[3], {tokens:100});
   const fetch = t.mock.method(globalThis, 'fetch', async () => {throw Error('private');});
   const decide = t.mock.fn();
-  await assert.rejects(run([a, profile('alt')], {onRecovery: decide}), /не завершено/);
+  await assert.rejects(run([a, profile('alt')], {onRecovery: decide}), /Request failed/);
   assert.equal(decide.mock.callCount(), 0);
   assert.equal(fetch.mock.callCount(), 1);
   assert.equal((await budgetSnapshot()).rules[0].spent, 100);
@@ -135,5 +135,7 @@ test('quota headers support CORS-visible durations, HTTP dates, ISO dates and ep
   }
   assert.equal(resetTime(new Headers({'retry-after':new Date(at).toUTCString()}), [], now), at);
   assert.equal(resetTime(new Headers({'retry-after-ms':'62000'}), [], now), at);
+  assert.equal(resetTime(new Headers({'x-ratelimit-reset-requests':'1m2s'}), [], now, true), at);
+  assert.equal(resetTime(new Headers({'ratelimit-reset':'62'}), [], now, true), at);
   assert.equal(resetTime(new Headers(), [{remaining:1,reset:'1h'}, {remaining:0,reset:'NaN'}], now), 0);
 });

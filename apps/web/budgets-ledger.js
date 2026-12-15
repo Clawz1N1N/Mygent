@@ -82,14 +82,14 @@ export function saveBudget({scope, minutes, requests, tokens, waitMinutes, revis
   });
 }
 
-export function reserveBudget(account, input) {
+export function reserveBudget(account, input, maxOutput) {
   const keys = scopes(account), id = account.id;
   return transaction((state, now) => {
     const waitMs = state.waitMinutes * 60000;
     const pause = state.pauses.find(p => p.id === id);
     const rules = state.rules.filter(r => keys.includes(r.scope));
     let until = pause?.until ?? 0;
-    let output;
+    let output = maxOutput;
     for (const r of rules) {
       if (r.tokens && input >= r.tokens) return {blocked: 'budget', oversized: true, waitMs};
       if ((r.requests && r.calls >= r.requests) || (r.tokens && r.tokens - r.spent <= input)) {
@@ -131,13 +131,26 @@ export async function settleBudget(ticket, tokens, until, category) {
 
 // Retry-After may be seconds or an HTTP date. Quota reset headers vary between
 // providers: ISO date, epoch seconds, or a duration such as "1m2.5s".
-export function resetTime(headers, limits, now = Date.now()) {
+export function resetTime(headers, limits, now = Date.now(), limited = false) {
   const retry = headers.get('retry-after')?.trim();
   const ms = headers.get('retry-after-ms');
   const times = [];
   if (retry) times.push(/^\d+(\.\d+)?$/.test(retry) ? now + Number(retry) * 1000 : Date.parse(retry));
   if (/^\d+$/.test(ms)) times.push(now + Number(ms));
-  for (const {remaining, reset} of limits) {
+  const counters = [...limits];
+  if (limited) {
+    // CORS can expose a reset without the accompanying limit/remaining pair.
+    const seconds = headers.get('ratelimit-reset');
+    if (/^\d{1,9}$/.test(seconds)) times.push(now + Number(seconds) * 1000);
+    for (const name of ['x-ratelimit-reset', 'x-ratelimit-reset-requests', 'x-ratelimit-reset-tokens',
+      'anthropic-ratelimit-requests-reset', 'anthropic-ratelimit-tokens-reset']) {
+      const reset = headers.get(name);
+      if (reset && reset.length <= 40 && !limits.some(l => l.reset === reset)) {
+        counters.push({remaining:0, reset});
+      }
+    }
+  }
+  for (const {remaining, reset} of counters) {
     if (remaining || !reset) continue;
     if (/^\d{10}$/.test(reset)) times.push(Number(reset) * 1000);
     else if (/^\d{13}$/.test(reset)) times.push(Number(reset));

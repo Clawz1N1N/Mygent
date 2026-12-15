@@ -72,11 +72,30 @@ function tokenCounts(usage) {
   return counters;
 }
 
+const codexBinary = () => process.env.MYGENT_CODEX_BIN || (process.platform === 'win32' ? 'codex.exe' : 'codex');
+
+/** The user explicitly requested browser login. The CLI receives and stores the credentials. */
+export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
+  await new Promise((resolve, reject) => {
+    const child = launch(codexBinary(), ['login'], {stdio:'ignore',windowsHide:true,shell:false});
+    const failure = new BridgeError('Codex login failed or was cancelled.');
+    const timer = setTimeout(() => {child.kill(); reject(failure);}, timeout);
+    child.once('error', () => {clearTimeout(timer); reject(failure);});
+    child.once('exit', code => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(failure);
+    });
+  });
+  const status = await codex({launch, timeout:14000});
+  if (status.login !== 'chatgpt') throw new BridgeError('ChatGPT login was not confirmed.');
+  return {login:'chatgpt'};
+}
+
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
 export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
-  const binary = process.env.MYGENT_CODEX_BIN || (process.platform === 'win32' ? 'codex.exe' : 'codex');
-  const child = launch(binary, [
+  const child = launch(codexBinary(), [
     'app-server', '--stdio',
     '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
     '--disable', 'shell_tool', '--disable', 'unified_exec',

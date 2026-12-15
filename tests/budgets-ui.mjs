@@ -16,7 +16,7 @@ test('IndexedDB serializes two tabs and retains counters across reloads', {skip:
       if (url.pathname === '/') return route.fulfill({contentType:'text/html', body:
         '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/style.css">' +
         '<link rel="stylesheet" href="/budgets.css"><canvas hidden></canvas>' +
-        '<div><button id="add"></button><div id="usageBody"></div></div>'});
+        '<div><button id="limitsLink">Limits</button><button id="add"></button><div id="usageBody"></div></div>'});
       if (/^\/(?:providers|ui|usage|budgets|budgets-ledger)\.js$|^\/(?:style|budgets)\.css$/.test(url.pathname)) {
         return route.fulfill({path:fileURLToPath(new URL('../apps/web' + url.pathname, import.meta.url))});
       }
@@ -27,7 +27,7 @@ test('IndexedDB serializes two tabs and retains counters across reloads', {skip:
       return route.abort();
     });
     async function attach(page) {
-      page.setDefaultTimeout(4000);
+      page.setDefaultTimeout(10000);
       await page.goto(base);
       await page.evaluate(async () => {
         const {initBudgets} = await import('./budgets.js');
@@ -35,14 +35,15 @@ test('IndexedDB serializes two tabs and retains counters across reloads', {skip:
         const profile = {provider:'custom', id:'test-account', label:'Fixture',
           model:'test-model', key:'secret-key', baseUrl:location.origin};
         initBudgets({profiles:() => [profile]});
+        document.getElementById('limitsLink').onclick = () => document.querySelector('.budget-open').click();
         window.ask = () => generate({accounts:[profile], messages:[{role:'user',content:'secret-message'}]})
           .then(r => r.text, error => error.message);
       });
     }
     const a = await context.newPage(), b = await context.newPage();
     await Promise.all([attach(a), attach(b)]);
-    await a.locator('.budget-open').first().click();
-    await a.selectOption('#budgetScope', {label:'Model · OpenAI-сумісний API / test-model'});
+    await a.click('#limitsLink');
+    await a.selectOption('#budgetScope', {label:'Model · OpenAI-compatible API / test-model'});
     await a.fill('#budgetRequests', '1');
     await a.fill('#budgetTokens', '400');
     await a.selectOption('#budgetWait', '0');

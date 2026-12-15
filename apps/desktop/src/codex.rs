@@ -13,17 +13,21 @@ let text = '';
 for await (const part of process.stdin.setEncoding('utf8')) text += part;
 try {
   const details = {};
-  const result = await codex({prompt:text || undefined,onDetails:data=>Object.assign(details,data)});
+  const result = process.argv[1] === 'login' ? await loginCodex()
+    : await codex({prompt:text || undefined,onDetails:data=>Object.assign(details,data)});
   console.log(JSON.stringify({result,...details}));
 } catch (e) {
   console.log(JSON.stringify(bridgeFailure(e)));
 }
 "#
 );
-fn execute(input: &[u8]) -> std::io::Result<String> {
+fn execute(input: &[u8], login: bool) -> std::io::Result<String> {
     let mut cmd = Command::new("node");
+    cmd.args(["--input-type=module", "-e", BRIDGE]);
+    if login {
+        cmd.arg("login");
+    }
     let mut child = cmd
-        .args(["--input-type=module", "-e", BRIDGE])
         .env_remove("NODE_OPTIONS")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -63,8 +67,10 @@ pub fn handle(mut req: Request, addr: &str) {
         send(req, json!({"codex":true}).to_string());
         return;
     }
-    if !matches!(req.url(), "/bridge/codex" | "/bridge/status")
-        || req.body_length().is_none_or(|n| n > 524288)
+    if !matches!(
+        req.url(),
+        "/bridge/codex" | "/bridge/status" | "/bridge/login"
+    ) || req.body_length().is_none_or(|n| n > 524288)
     {
         let _ = req.respond(Response::empty(400));
         return;
@@ -92,7 +98,12 @@ pub fn handle(mut req: Request, addr: &str) {
             let _ = req.respond(Response::empty(400));
             return;
         }
-        if req.url() == "/bridge/status" {
+        let login = req.url() == "/bridge/login";
+        if login && input != b"{}" {
+            let _ = req.respond(Response::empty(400));
+            return;
+        }
+        if login || req.url() == "/bridge/status" {
             input.clear()
         } else if !serde_json::from_slice::<Vec<serde_json::Value>>(&input).is_ok_and(|v| {
             !v.is_empty()
@@ -110,7 +121,7 @@ pub fn handle(mut req: Request, addr: &str) {
         }
         send(
             req,
-            execute(&input).unwrap_or_else(|_| {
+            execute(&input, login).unwrap_or_else(|_| {
                 json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
             }),
         );

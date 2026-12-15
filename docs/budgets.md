@@ -1,26 +1,26 @@
-# Ліміти запитів і токенів
+# Request and token limits
 
-У меню **Використання** або **Моделі й акаунти** відкрийте **Ліміти запитів і токенів**.
+Open **Request and token limits** from **Usage** or your model settings.
 
-1. Виберіть усі запити, провайдера, модель певного провайдера чи один акаунт. Модель визначає налаштований ідентифікатор. Два профілі з тією самою моделлю в одного провайдера ділять її ліміт.
-2. Вкажіть період від першого запиту. Доступні 1 та 5 хвилин, 1 та 5 годин, доба і тиждень. Кожне правило має власний період. Наприклад, можна дозволити моделі до 10 запитів за хвилину й одночасно обмежити провайдера до 100 000 токенів на добу.
-3. Вкажіть максимальну кількість запитів, токенів або обидва значення. Порожнє поле чи нуль вимикає відповідне обмеження. Щоб видалити правило, натисніть його у списку, очистьте обидва поля та збережіть.
-4. Виберіть спільну політику відновлення й натисніть **Зберегти**. Типово Mygent чекає до однієї хвилини. Можна вибрати від однієї до п’яти хвилин або відразу перемикатися на резерв. Дозволені резервні акаунти та їхню чергу задайте у **Моделі й акаунти**.
+1. Choose all requests, a provider, a model at that provider, or a single account. Two profiles using the same model ID at the same provider share a model limit.
+2. Choose a window of 1 or 5 minutes, 1 or 5 hours, a day, or a week. Each window starts on its first request. For example, you can allow 10 requests per minute for one model and 100,000 tokens per day for its provider.
+3. Enter the request limit, token limit, or both. A blank field or zero removes that limit. To remove a rule, click its row, clear both fields, and save.
+4. Choose a recovery policy and click **Save**. By default Mygent waits up to one minute. You can choose a threshold from one to five minutes or switch immediately to an approved fallback. Choose fallback accounts and their order in model settings.
 
-## Що відбувається під час запиту
+## When a limit is reached
 
-Перед кожною спробою через модуль провайдерів, включно з окремими кроками агента та команди, Mygent перевіряє всі відповідні правила в одній транзакції IndexedDB. Якщо кілька обмежень вичерпано, застосовується найпізніший час відновлення. Надто великий запит, який не поміститься навіть у новий період, одразу переходить до перевірки дозволених резервів.
+Before each attempt through the provider adapter, including agent and team steps, Mygent checks all applicable rules in one IndexedDB transaction. If several limits block the request, the latest reset time applies. An input too large to fit in a fresh window goes straight to fallback selection.
 
-За відомого близького часу відновлення Mygent показує час завершення паузи й пробує знову один раз на виклик моделі. Кнопка зупинки скасовує очікування. Вкладка має залишатися відкритою. Браузер може затримати таймер у фоні. Оновлення сторінки зберігає лічильники, але завершує поточне завдання.
+If the reset is close enough, Mygent shows the resume time and retries once per model call. The stop button cancels the wait. Keep the tab open. Background tabs may delay timers. Reloading preserves counters but ends the task.
 
-Для HTTP 429 і тимчасових помилок API враховуються доступні браузеру заголовки `Retry-After`, `retry-after-ms` і час відновлення вичерпаних лічильників API. Сервер має відкрити відповідні заголовки через CORS. Для Codex CLI враховуються підтверджена відмова до надсилання завдання й час оновлення вичерпаних основних вікон підписки. Невідома доступність підписки зупиняє запит.
+For HTTP 429 and temporary API errors, Mygent checks `Retry-After`, `retry-after-ms`, and reset headers on exhausted API counters. These must be visible to the browser under CORS. For Codex CLI, Mygent uses the exhausted primary and secondary windows after a confirmed quota rejection before the prompt is sent. An unknown subscription status stops the request.
 
-Якщо чекати надто довго або час невідомий, Mygent перевіряє наступний увімкнений резерв із власним профілем і окремим ключем API. Без дозволеного резерву завдання зупиняється. Локальний диспетчер може обрати одну з доступних дій або зупинити запит. Він отримує категорію відмови, тривалість очікування та доступність дій. Перервану відповідь, неоднозначний збій мережі чи відмову в автентифікації автоматично не повторюємо.
+If the wait is too long or unknown, Mygent checks the next enabled fallback. A different, explicitly approved model at the same provider and base URL can use the same API key. Both models still share any provider limit. If no fallback is available, the task stops. The optional local dispatcher receives only the failure category, wait duration, and available actions. It can choose to wait, switch or stop. There is no automatic replay after partial output, an ambiguous network failure, or an authentication denial.
 
-## Як рахуються витрати
+## Accounting
 
-- Один запит означає одну спробу, включно з явною відмовою провайдера. Локальне блокування до відправлення не витрачає запит.
-- Ліміт токенів охоплює всю вхідну історію та відповідь. До отримання статистики Mygent оцінює вхід як один токен на три символи з округленням угору для кожного повідомлення. На зображення додатково резервує 2 048 токенів. За активного обмеження токенів програма резервує також до 4 096 токенів виходу в межах залишку й задає цю межу API або локальному GGUF-рушію. Сам рушій може мати нижчу межу.
-- Після відповіді резерв замінюється лічильниками провайдера або оцінкою, якщо даних бракує. Явна відмова без відповіді звільняє токени. Після неоднозначної помилки мережі або закриття вкладки резерв може залишатися до кінця періоду.
-- Фактичні токени можуть перевищити оцінку. Токенізація залежить від моделі. Codex CLI та вбудована модель браузера не приймають тут жорсткого обмеження виходу. Для фінансових гарантій встановіть обмеження також у провайдера.
-- База `mygent.budgets` зберігає правила, ідентифікатори, лічильники та час відновлення. Тексти, кадри й ключі API до неї не потрапляють. Дані спільні для вкладок одного профілю браузера за однакових протоколу, хоста й порту. Очищення даних сайту видаляє правила. За недоступності IndexedDB перевірка завершується до відправлення.
+- One request means one attempted call, including an explicit provider rejection. A request blocked by a local limit before sending consumes no allowance.
+- The token budget includes the full input history and output. The initial estimate rounds up one token per three UTF-16 code units per message, plus 2,048 tokens per image. With an active token limit, Mygent reserves space for the configured output maximum or 4,096 tokens by default, subject to the remaining allowance. It passes that cap to the API or local GGUF engine. The engine can apply a lower limit.
+- After a response, the reservation is replaced by the provider counters or estimates for missing data. An explicit rejection without output releases the token reservation. An ambiguous network failure or closed tab can retain the reservation until the end of the window.
+- Actual usage can exceed the estimate. Tokenization varies by model. Codex CLI and the browser's built-in model do not accept a hard output cap here. For financial safeguards, also set spending limits with your provider.
+- The `mygent.budgets` database stores rules, identifiers, counters and reset times. It contains no messages, images or API keys. Tabs sharing a browser profile, protocol, host and port use the same limits. Clearing site data removes them. If IndexedDB is unavailable, the browser stops before sending.

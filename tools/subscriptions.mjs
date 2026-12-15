@@ -5,7 +5,7 @@ import {spawn} from 'node:child_process'
 import {readFile,readdir,realpath,stat} from 'node:fs/promises'
 import {isAbsolute,resolve,join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
-import {bridgeFailure,codex} from './codex.mjs'
+import {bridgeFailure,codex,loginCodex} from './codex.mjs'
 const root=fileURLToPath(new URL('../apps/web/',import.meta.url))
 const mime={js:'text/javascript',html:'text/html; charset=utf-8',css:'text/css',svg:'image/svg+xml',wasm:'application/wasm',json:'application/json',webmanifest:'application/manifest+json',txt:'text/plain'}
 export async function loadProfiles(path){
@@ -21,7 +21,7 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,profiles=new Map([['',undefined]]),invoke=codex}={}){
+export async function serve({port=17349,profiles=new Map([['',undefined]]),invoke=codex,login=loginCodex}={}){
   const files=new Set(await readdir(root))
   const busy=new Set()
   const app=http.createServer(async(req,res)=>{
@@ -34,14 +34,15 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
     try{
       if(req.headers.host!==host)return send(403)
       if(req.method==='GET'){
-        const name=req.url==='/'?'index.html':req.url.slice(1)
+        const path=req.url.split('?')[0]
+        const name=path==='/'?'index.html':path.slice(1)
         const ext=name.split('.').pop()
         if(!files.has(name)||!Object.hasOwn(mime,ext))return send(404)
         return send(200,await readFile(join(root,name)),mime[ext])
       }
       if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['x-mygent-client']!=='desktop-v1'||
         req.headers['content-type']!=='application/json')return send(403)
-      const match=/^\/bridge\/(status|codex)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
+      const match=/^\/bridge\/(status|codex|login)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
       const id=match?.[2]||''
       if(!match||!profiles.has(id))return send(404)
       const size=Number(req.headers['content-length'])
@@ -49,6 +50,7 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
       const chunks=[]
       for await(const chunk of req)chunks.push(chunk)
       const data=JSON.parse(Buffer.concat(chunks).toString())
+      if(match[1]==='login'&&(id||JSON.stringify(data)!=='{}'))return send(400)
       let prompt
       if(match[1]==='codex'){
         if(!Array.isArray(data)||!data.length||data.some(m=>!['user','assistant','system'].includes(m?.role)||typeof m.content!=='string'))return send(400)
@@ -59,9 +61,10 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
       try{
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)
+        const launch=(bin,args,opts)=>spawn(bin,args,{...opts,env})
+        if(match[1]==='login')return send(200,{result:await login({launch})})
         const details={}
-        const result=await invoke({prompt,timeout:prompt?180000:14000,
-          launch:(bin,args,opts)=>spawn(bin,args,{...opts,env}),
+        const result=await invoke({prompt,timeout:prompt?180000:14000,launch,
           onDetails:d=>Object.assign(details,d)})
         send(200,{result,...details})
       }catch(e){
