@@ -25,6 +25,8 @@ GitHub Pages роздає статичні файли. Обробка локал
 
 ## Версія 0.2.0
 
+**[Завантаження й результати перевірок для кожної платформи](docs/verification-0.2.md)** · [SHA-256](https://github.com/Clawz1N1N/Mygent/releases/download/v0.2.0/SHA256SUMS.txt)
+
 | 9 стартових репозиторіїв GGUF | 15 навичок Superpowers | 6 типів сховищ | 5 настільних цілей |
 |---|---|---|---|
 | Початковий фільтр до 9 млрд параметрів | Імпорт SKILL.md і локальні чернетки | Google Drive, OneDrive, Dropbox, WebDAV, S3, власний NAS | Windows x64, Linux x64 та ARM64, macOS Intel та Apple Silicon |
