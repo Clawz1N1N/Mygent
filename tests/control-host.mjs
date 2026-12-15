@@ -1,0 +1,145 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {spawn} from 'node:child_process'
+import {serve,desktopWorker} from '../tools/control-host.mjs'
+
+async function fixture(t,{override}={}){
+  let clock=1000,closed=0
+  const calls=[]
+  const app=await serve({port:0,now:()=>clock,worker:()=>({
+    async call(request){
+      calls.push(request)
+      if(override)return override(request)
+      if(request.op==='start')return {targets:[{id:'a',title:'Canvas'},{id:'b',title:'Other'}]}
+      if(request.op==='frame')return {width:80,height:42,bytes:Buffer.from([255,216,255,217])}
+    },
+    close(){closed++}
+  })})
+  t.after(()=>app.close())
+  assert.equal(app.address().address,'127.0.0.1')
+  const url='http://127.0.0.1:'+app.address().port
+  const post=(name,data,headers={})=>fetch(url+'/control/'+name,{method:'POST',headers:{
+    origin:url,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1',...headers
+  },body:JSON.stringify(data)})
+  const start=async()=>{const res=await post('start',{consent:true});assert.equal(res.status,200);return res.json()}
+  return {post,start,url,calls,tick:ms=>clock+=ms,closed:()=>closed}
+}
+
+test('Control host requires local origin and explicit consent before starting a worker',async t=>{
+  const {url,post,calls}=await fixture(t)
+  const index=await fetch(url)
+  assert.match(await index.text(),/<html data-control-host /)
+  assert.equal(index.headers.get('x-frame-options'),'DENY')
+  assert.equal((await fetch(url+'/tools/control-worker.py')).status,404)
+  assert.equal((await post('status',{})).status,200)
+  for(const headers of [{origin:'https://foreign.invalid'},{origin:'null'},{'X-Mygent-Client':''},{'Content-Type':'text/plain'}]){
+    assert.equal((await post('start',{consent:true},headers)).status,403)
+  }
+  assert.equal((await post('start',{})).status,403)
+  assert.equal((await post('start',{consent:true,command:'cmd'})).status,400)
+  assert.equal((await post('start',{payload:'0'.repeat(33000)})).status,413)
+  assert.equal((await post('exec',{})).status,404)
+  assert.deepEqual(calls,[])
+})
+
+test('Control host binds one target and consumes a fresh JPEG exactly once per validated batch',async t=>{
+  const {start,post,tick,calls,closed}=await fixture(t)
+  const {session,expiresAt}=await start()
+  assert.equal(expiresAt,301000)
+  assert.equal((await post('start',{consent:true})).status,409)
+  assert.equal((await post('frame',{session:'bad',target:'a'})).status,403)
+  assert.equal((await post('frame',{session,target:'unknown'})).status,403)
+  const next=async()=>{
+    const r=await post('frame',{session,target:'a'})
+    assert.equal(r.status,200)
+    assert.equal(r.headers.get('content-type'),'image/jpeg')
+    assert.equal(r.headers.get('cache-control'),'no-store')
+    assert.equal(r.headers.get('x-frame-width'),'80')
+    assert.equal(r.headers.get('x-frame-height'),'42')
+    assert.deepEqual([...new Uint8Array(await r.arrayBuffer())],[255,216,255,217])
+    return r.headers.get('x-frame-id')
+  }
+  const frame=await next()
+  assert.equal((await post('frame',{session,target:'b'})).status,403)
+  const act=(frame,actions)=>post('act',{session,frame,actions})
+  const click={type:'click',x:79,y:41}
+  for(const invalid of [[],Array(9).fill(click),[{...click,x:80}],[{...click,y:42}],[{...click,y:.5}],
+    [{...click,command:'bad'}],[{type:'key',key:'alt+tab'}],[{type:'text',text:'a\nb'}],
+    [{type:'text',text:'a'.repeat(513)}],[{type:'scroll',x:0,y:0,dy:-11}],[click,{type:'exec'}]]){
+    assert.equal((await act(frame,invalid)).status,400)
+  }
+  assert.equal(calls.length,2)
+  const actions=[click,{type:'key',key:'ctrl+a'},{type:'text',text:'Вітаю 👋'},{type:'scroll',x:0,y:0,dy:2}]
+  assert.deepEqual(await (await act(frame,actions)).json(),{ok:true,count:4})
+  assert.equal((await act(frame,actions)).status,409)
+  const previous=await next(),fresh=await next()
+  assert.equal((await act(previous,actions)).status,409)
+  tick(30000)
+  assert.equal((await act(fresh,actions)).status,409)
+  tick(270000)
+  assert.equal((await post('frame',{session,target:'a'})).status,403)
+  assert.equal(closed(),1)
+  assert.equal(calls.filter(c=>c.op==='act').length,1)
+})
+
+test('Stop interrupts a busy control session and late replies cannot reopen it',async t=>{
+  const waiting=Promise.withResolvers(),started=Promise.withResolvers()
+  const {start,post,closed}=await fixture(t,{override:request=>{
+    if(request.op==='start')return {targets:[{id:'a'}]}
+    started.resolve()
+    return waiting.promise
+  }})
+  const {session}=await start()
+  const pending=post('frame',{session,target:'a'})
+  await started.promise
+  assert.equal((await post('frame',{session,target:'a'})).status,409)
+  assert.equal((await post('stop',{session:'other'})).status,403)
+  assert.equal((await post('stop',{session})).status,200)
+  assert.equal(closed(),1)
+  waiting.resolve({width:100,height:80,bytes:Buffer.alloc(0)})
+  assert.equal((await pending).status,409)
+})
+
+// A private synthetic framebuffer and input recorder. Never enumerate, capture or control a desktop.
+test('Python worker streams synthetic JPEG frames, maps coordinates and rejects focus loss',
+  {skip:!process.env.MYGENT_TEST_CONTROL_PYTHON},async t=>{
+    const code=String.raw`
+import sys, json, importlib.util
+from PIL import Image
+spec = importlib.util.spec_from_file_location("ctrl", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+m.Image = Image
+m.consent = lambda: None
+class Fake:
+    active = True
+    def windows(self): return [(12, "Синтетичний тест")]
+    def foreground(self, t): return t == 12 and self.active
+    def bounds(self, t): return (-100, 20, 3200, 1800)
+    def capture(self, t, w, h): return Image.effect_noise((w,h), 60).convert("RGB")
+    def pointer(self, t, pt, action): assert pt == (3099, 1819)
+    def text(self, text): assert text == "Перевірка"
+    def key(self, key): self.active = False
+s = m.Session(Fake())
+for line in sys.stdin.buffer:
+    req = json.loads(line)
+    try:
+        if req["op"] == "start": m.reply(*s.start())
+        if req["op"] == "frame": m.reply(*s.frame(req["target"]))
+        if req["op"] == "act": m.reply(*s.act(req["actions"]))
+    except m.Refused as error:
+        m.reply({"error": str(error)})
+`
+    const worker=desktopWorker((bin,args,opts)=>spawn(bin,[...args.slice(0,-1),'-c',code,args.at(-1)],opts))
+    t.after(()=>worker.close())
+    const {targets}=await worker.call({op:'start'})
+    assert.equal(targets[0].title,'Синтетичний тест')
+    const {bytes,width,height}=await worker.call({op:'frame',target:targets[0].id})
+    assert.deepEqual([width,height],[1600,900])
+    assert.equal(bytes.readUInt16BE(),0xffd8)
+    assert.ok(bytes.length>65536)
+    await assert.rejects(worker.call({op:'act',actions:[
+      {type:'click',x:1599,y:899},{type:'text',text:'Перевірка'},
+      {type:'key',key:'tab'},{type:'text',text:'never'}
+    ]}),/Focus/)
+  })
