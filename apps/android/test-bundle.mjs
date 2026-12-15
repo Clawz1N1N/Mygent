@@ -16,12 +16,21 @@ try {
  const commands=[]
  await page.exposeFunction("recordCommand",op=>commands.push(op))
  await page.addInitScript(()=>{
+   let enabled = false, count = 0
+   const changed = () => window.dispatchEvent(new Event('mygent:peer-status'))
+   window.notificationStop=()=>{enabled=false;changed()}
    window.MygentAndroid={
      device(raw) {
-       const {op}=JSON.parse(raw)
-       window.recordCommand(op)
+       const {op,connected}=JSON.parse(raw)
+       window.recordCommand(op==='links' ? [op,connected] : op)
+       if(['enablePeers','disablePeers','links'].includes(op)){
+         if(op==='links')count=connected
+         else enabled=op==='enablePeers'
+         queueMicrotask(changed)
+       }
+       const peerStatus=!enabled?'off':count?'active':'waiting'
        return JSON.stringify(op==="probe" ? {system:"Android 15",uid:10321,ram:8*2**30,free:6*2**30,
-           battery:70,service:"permission required",environment:"Root unverified",active:false} : {})
+           battery:70,service:"permission required",environment:"Root unverified",active:false,peerStatus,optimized:true} : {})
      }
    }
  })
@@ -50,6 +59,34 @@ try {
  await panel.locator('textarea').fill('Привіт')
  await panel.getByRole('button',{name:'Share…'}).click()
  assert.deepEqual(commands.filter(x=>x!=='probe'),['service','capture','share'])
+ await panel.getByRole('button',{name:'Enable in background'}).click()
+ await panel.getByText(/waiting for a live connection/).waitFor()
+ await panel.getByRole('button',{name:'Battery settings'}).click()
+ await page.clock.install()
+ await page.evaluate(async()=>{
+   for(const connected of [-1,1.5,9,'2']) window.dispatchEvent(
+     new CustomEvent('mygent:presence',{detail:{connected}}))
+   const {attachLink}=await import('./live.js')
+   const link=attachLink({name:'paired',send:async()=>{}})
+   window.endLink=link.close
+   const hello={v:1,type:'hello',name:'Peer',tools:[]}
+   await link.receive(hello)
+   await link.receive(hello)
+ })
+ await panel.getByText(/Background service active/).waitFor()
+ await page.clock.fastForward(91_000)
+ await page.evaluate(()=>window.notificationStop())
+ await panel.getByRole('button',{name:'Enable in background'}).waitFor()
+ await page.clock.fastForward(310_000)
+ await panel.getByRole('button',{name:'Enable in background'}).click()
+ await panel.getByText(/Background service active/).waitFor()
+ await page.evaluate(()=>window.endLink())
+ await panel.getByText(/waiting for a live connection/).waitFor()
+ await page.clock.fastForward(91_000)
+ await panel.getByRole('button',{name:'Turn off'}).click()
+ await panel.getByRole('button',{name:'Enable in background'}).waitFor()
+ assert.deepEqual(commands.filter(x=>x!=='probe').slice(3),[
+   'enablePeers','battery',['links',1],['links',1],['links',1],'enablePeers',['links',0],'disablePeers'])
  assert.equal(await panel.evaluate(box=>box.scrollWidth>box.clientWidth),false)
  // Simulate the one-frame handoff after native consent. It must stay local.
  assert.equal(await page.locator('#controlDialog').count(),0)

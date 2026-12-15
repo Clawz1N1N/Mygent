@@ -64,10 +64,11 @@ export function mountMobile(root) {
     }
     return action
   }
-  let timer
+  let timer, renderPeers
   async function refresh() {
     clearTimeout(timer)
     const info = await request('probe')
+    renderPeers?.(info)
     title.textContent = info.system + ' · Mygent'
     const gib = n => n > 0 ? (n / 2 ** 30).toFixed(1) + ' GiB' : '—'
     stats.replaceChildren()
@@ -90,6 +91,7 @@ export function mountMobile(root) {
     if (!section.isConnected) {
       window.removeEventListener('mygent-transfer', update)
       window.removeEventListener('focus', update)
+      window.removeEventListener('mygent:language', update)
       document.removeEventListener('visibilitychange', update)
     } else if (!document.hidden) refresh().catch(error => { status.textContent = String(error.message || error) })
   }
@@ -106,6 +108,89 @@ export function mountMobile(root) {
     return result
   })
   cancel.hidden = true
+  if (host === 'Android') {
+    const heading = append(section, 'h4')
+    const explanation = append(section, 'p')
+    const state = append(section, 'p')
+    state.setAttribute('aria-live', 'polite')
+    const toggle = button('', async () => {
+      if (enabled) return request('disablePeers')
+      // The last link event may predate the native lease while this was off.
+      if (connected) await report()
+      return request('enablePeers')
+    }, section)
+    const battery = button('', () => request('battery'), section)
+    toggle.disabled = true
+    let connected = 0, renewal, enabled = false
+    const report = () => request('links', {connected}).catch(error => {
+      status.textContent = error.message
+    })
+    function presence(event) {
+      const count = event.detail?.connected
+      if (!Number.isInteger(count) || count < 0 || count > 8 || count === connected) return
+      connected = count
+      if (!count) {
+        clearTimeout(renewal)
+        renewal = null
+      }
+      report()
+    }
+    function renew() {
+      renewal = null
+      if (!connected || !section.isConnected || !enabled) return
+      report()
+      renewal = setTimeout(renew, 90_000)
+    }
+    function resume() {
+      if (connected) report()
+      update()
+    }
+    function changed() {
+      // A notification action can turn this off while the page is hidden.
+      refresh().catch(error => { status.textContent = error.message })
+    }
+    function detach() {
+      clearTimeout(renewal)
+      window.removeEventListener('mygent:presence', presence)
+      window.removeEventListener('mygent:peer-status', changed)
+      window.removeEventListener('mygent:peer-resume', resume)
+      if (connected) {
+        connected = 0
+        report()
+      }
+    }
+    window.addEventListener('mygent:presence', presence)
+    window.addEventListener('mygent:peer-status', changed)
+    window.addEventListener('mygent:peer-resume', resume)
+    window.addEventListener('mygent:language', update)
+    window.addEventListener('pagehide', detach, {once:true})
+    renderPeers = info => {
+      const t = (en, uk) => document.documentElement.lang === 'uk' ? uk : en
+      enabled = !!info.peerStatus && info.peerStatus !== 'off'
+      toggle.disabled = !info.peerStatus
+      heading.textContent = t('Background connection', 'Фонове з’єднання')
+      explanation.textContent = t(
+        'Keep verified live connections running when you switch apps. Requires notifications. Android may still suspend connections. Leave battery optimization on unless links drop.',
+        'Зберігайте активні з’єднання з перевіреними пристроями під час роботи в інших програмах. Потрібен дозвіл на сповіщення. Android може призупиняти зв’язок. Залиште оптимізацію батареї увімкненою, якщо зв’язок стабільний.')
+      toggle.textContent = enabled ? t('Turn off', 'Вимкнути') : t('Enable in background', 'Увімкнути у фоні')
+      battery.textContent = t('Battery settings', 'Налаштування батареї')
+      const label = {
+        off:t('Off', 'Вимкнено'),
+        waiting:t('On · waiting for a live connection', 'Увімкнено · очікування з’єднання'),
+        paused:t('Paused · reopen Mygent', 'Призупинено · відкрийте Mygent знову'),
+        blocked:t('Allow notifications in App settings', 'Дозвольте сповіщення в налаштуваннях програми'),
+        starting:t('Starting…', 'Запуск…'),
+        active:t('Background service active', 'Фонова служба працює')
+      }[info.peerStatus]
+      state.textContent = (label || t('Unavailable', 'Недоступно')) + ' · ' +
+        (info.optimized ? t('Battery optimized', 'Оптимізація батареї') : t('Doze exemption', 'Виняток для Doze'))
+      if (info.peerStatus === 'active' && connected) renewal ??= setTimeout(renew, 90_000)
+      else {
+        clearTimeout(renewal)
+        renewal = null
+      }
+    }
+  }
   append(section, 'h4', 'Computer Use')
   append(section, 'p', (host === 'Android'
     ? 'Choose an app or screen in the system dialog.'

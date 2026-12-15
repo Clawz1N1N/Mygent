@@ -16,10 +16,15 @@ import org.json.JSONException;
 import rikka.shizuku.Shizuku;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.view.WindowInsets;
 import android.webkit.*;
 import android.widget.FrameLayout;
@@ -44,12 +49,18 @@ public final class MainActivity extends Activity {
     private ModelDownloads models;
     private Bitmap pendingFrame;
     private boolean capturing, resumed;
+    private static final int NOTIFICATIONS = 6;
+    private final PeerSession peers = new PeerSession();
+    private final Handler peerTimer = new Handler(Looper.getMainLooper());
+    private final Runnable peerExpiry = this::reconcilePeers;
+    private volatile String peerStatus = "off";
     private final Shizuku.OnRequestPermissionResultListener permission = (code, result) ->
             notice("Shizuku · " + serviceState());
 
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        PeerService.owner = new java.lang.ref.WeakReference<>(this);
         models = ModelDownloads.get(this);
         Shizuku.addRequestPermissionResultListener(permission);
         FrameLayout root = new FrameLayout(this);
@@ -81,6 +92,10 @@ public final class MainActivity extends Activity {
     }
 
     private class LocalClient extends WebViewClient {
+        @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            reportLinks(0);
+        }
+
         @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return !request.isForMainFrame() || !local(request.getUrl())
                     || !"/index.html".equals(request.getUrl().getPath());
@@ -186,6 +201,86 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
         super.onRequestPermissionsResult(code, names, grants);
         if (code == MICROPHONE) finishMicrophoneRequest();
+        if (code == NOTIFICATIONS) {
+            boolean allowed = grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            savePeerSetting(this, allowed);
+            if (!allowed) notice("Background connection off. Allow notifications in App settings.");
+            reconcilePeers();
+        }
+    }
+
+    static void savePeerSetting(Context context, boolean enabled) {
+        context.getSharedPreferences("live", MODE_PRIVATE).edit().putBoolean("background", enabled).apply();
+    }
+
+    private boolean peerEnabled() {
+        return getSharedPreferences("live", MODE_PRIVATE).getBoolean("background", false);
+    }
+
+    void disablePeers() {
+        savePeerSetting(this, false);
+        reconcilePeers();
+    }
+
+    private void enablePeers() {
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
+        } else {
+            savePeerSetting(this, true);
+            reconcilePeers();
+        }
+    }
+
+    private void reportLinks(int count) {
+        if (isDestroyed() || PeerService.owner.get() != this) return;
+        peers.report(count, SystemClock.elapsedRealtime());
+        reconcilePeers();
+    }
+
+    private void setPeerStatus(String status) {
+        if (peerStatus.equals(status)) return;
+        peerStatus = status;
+        if (!isDestroyed() && !isFinishing()) {
+            web.evaluateJavascript("window.dispatchEvent(new Event('mygent:peer-status'))", null);
+        }
+    }
+
+    boolean wantsPeerService() {
+        return peers.requested() && peerEnabled() && peers.remaining(SystemClock.elapsedRealtime()) > 0
+                && !isFinishing() && !isDestroyed() && PeerService.canNotify(this);
+    }
+
+    void peerServiceStarted() { setPeerStatus("active"); }
+
+    void peerServiceFailed() {
+        peers.failed();
+        peerTimer.removeCallbacks(peerExpiry);
+        setPeerStatus("paused");
+    }
+
+    void reconcilePeers() {
+        if (PeerService.owner.get() != this) return;
+        peerTimer.removeCallbacks(peerExpiry);
+        boolean enabled = peerEnabled(), allowed = enabled && PeerService.canNotify(this);
+        long now = SystemClock.elapsedRealtime();
+        PeerSession.Action action = peers.reconcile(enabled, allowed, resumed && !isFinishing(), now);
+        Intent service = new Intent(this, PeerService.class);
+        if (action == PeerSession.Action.STOP) stopService(service);
+        if (!peers.requested()) {
+            setPeerStatus(!enabled ? "off" : !allowed ? "blocked" : peers.remaining(now) > 0 ? "paused" : "waiting");
+            return;
+        }
+        // Handler never wakes a sleeping phone. Check elapsed time when it runs.
+        peerTimer.postDelayed(peerExpiry, peers.remaining(now));
+        if (action == PeerSession.Action.START) {
+            setPeerStatus("starting");
+            try {
+                if (startForegroundService(service) == null) peerServiceFailed();
+            } catch (RuntimeException denied) {
+                peerServiceFailed();
+            }
+        }
     }
 
     private static String serviceState() {
@@ -212,6 +307,8 @@ public final class MainActivity extends Activity {
                 || new java.io.File("/system/xbin/su").exists();
         return new JSONObject().put("system", "Android " + Build.VERSION.RELEASE)
                 .put("uid", android.os.Process.myUid()).put("ram", memory.totalMem)
+                .put("peerStatus", peerStatus)
+                .put("optimized", !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
                 .put("free", getFilesDir().getUsableSpace())
                 .put("battery", getSystemService(BatteryManager.class)
                         .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
@@ -224,6 +321,12 @@ public final class MainActivity extends Activity {
                 || !local(Uri.parse(web.getUrl()))) return;
         try {
             switch (op) {
+                case "enablePeers" -> enablePeers();
+                case "disablePeers" -> disablePeers();
+                case "battery" -> {
+                    try { startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)); }
+                    catch (ActivityNotFoundException unavailable) { action("settings", ""); }
+                }
                 case "settings" -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                         Uri.fromParts("package", getPackageName(), null)));
                 case "downloads" -> startActivity(new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS));
@@ -267,7 +370,12 @@ public final class MainActivity extends Activity {
                     case "download" -> result.put("message", models.enqueue(request.getString("url"),
                             request.getString("sha256"), request.getLong("bytes")));
                     case "cancel" -> result.put("message", models.cancel());
-                    case "service", "capture", "share", "settings", "downloads" ->
+                    case "links" -> {
+                        if (!(request.get("connected") instanceof Integer count) || count < 0 || count > 8)
+                            throw new JSONException("invalid count");
+                        runOnUiThread(() -> reportLinks(count));
+                    }
+                    case "service", "capture", "share", "settings", "downloads", "enablePeers", "disablePeers", "battery" ->
                             runOnUiThread(() -> action(op, text));
                     default -> throw new JSONException("unsupported");
                 }
@@ -426,6 +534,8 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        reconcilePeers();
+        web.evaluateJavascript("window.dispatchEvent(new Event('mygent:peer-resume'))", null);
         if (pendingFrame != null) {
             Bitmap frame = pendingFrame;
             pendingFrame = null;
@@ -443,6 +553,11 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        if (PeerService.owner.get() == this) {
+            PeerService.owner.clear();
+            stopService(new Intent(this, PeerService.class));
+        }
+        peerTimer.removeCallbacks(peerExpiry);
         Shizuku.removeRequestPermissionResultListener(permission);
         pendingFrame = null;
         if (picker != null) picker.onReceiveValue(null);
