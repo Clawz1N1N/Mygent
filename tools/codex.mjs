@@ -1,0 +1,172 @@
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+
+const usage = [
+  'node tools/codex.mjs --status   Перевірити вхід і квоту Codex',
+  'node tools/codex.mjs            Прочитати один запит зі stdin',
+  'Потрібні встановлений Codex CLI і чинний вхід ChatGPT через codex login.',
+].join('\n');
+
+class BridgeError extends Error {}
+
+function windows(bucket) {
+  const result = {};
+  for (const key of ['primary', 'secondary']) {
+    const entry = bucket?.[key];
+    if (entry) {
+      result[key] = {};
+      for (const name of ['usedPercent', 'windowDurationMins', 'resetsAt']) {
+        if (Number.isFinite(entry[name]) && entry[name] >= 0) result[key][name] = entry[name];
+      }
+    }
+  }
+  return result;
+}
+
+function summarize(account, limits) {
+  const bucket = limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits;
+  const result = {
+    login: account?.type === 'chatgpt' ? 'chatgpt' : account ? 'other' : 'none',
+    ordinaryUsageAllowed: limits?.ordinaryUsageAllowed === true ? true
+      : limits?.ordinaryUsageAllowed === false ? false : null,
+    ...windows(bucket),
+  };
+  if (bucket?.spendControlReached || bucket?.rateLimitReachedType) result.ordinaryUsageAllowed = false;
+  const additional = [];
+  for (const [id, limit] of Object.entries(limits?.rateLimitsByLimitId ?? {})) {
+    if (id === 'codex' || id === bucket?.limitId || !(limit?.primary || limit?.secondary)) continue;
+    additional.push({name: /^[\w.-]{1,64}$/.test(id) ? id : 'Codex', ...windows(limit)});
+  }
+  if (additional.length) result.additional = additional;
+  return result;
+}
+
+function tokenCounts(usage) {
+  const counters = {};
+  for (const [key, name] of Object.entries({
+    inputTokens: 'input_tokens', outputTokens: 'output_tokens', totalTokens: 'total_tokens',
+  })) {
+    if (Number.isSafeInteger(usage?.[key]) && usage[key] >= 0) counters[name] = usage[key];
+  }
+  if (Number.isSafeInteger(usage?.cachedInputTokens) && usage.cachedInputTokens >= 0)
+    counters.input_tokens_details = {cached_tokens: usage.cachedInputTokens};
+  if (Number.isSafeInteger(usage?.reasoningOutputTokens) && usage.reasoningOutputTokens >= 0)
+    counters.output_tokens_details = {reasoning_tokens: usage.reasoningOutputTokens};
+  return counters;
+}
+
+/** Use one private stdio connection per invocation. The CLI owns all authentication state. */
+export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetails } = {}) {
+  if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
+  const binary = process.env.MYGENT_CODEX_BIN || (process.platform === 'win32' ? 'codex.exe' : 'codex');
+  const child = launch(binary, [
+    'app-server', '--stdio',
+    '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
+    '--disable', 'shell_tool', '--disable', 'unified_exec',
+    '-c', 'web_search="disabled"', '-c', 'mcp_servers={}',
+  ], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const iterator = lines[Symbol.asyncIterator]();
+  let id = 0;
+  const send = data => child.stdin.write(JSON.stringify(data) + '\n');
+  const stalled = () => {
+    lines.close();
+    child.kill();
+  };
+  child.once('error', stalled);
+  child.stdin.on('error', stalled);
+  const timer = setTimeout(stalled, timeout);
+
+  async function receive() {
+    const { value, done } = await iterator.next();
+    if (done) throw new BridgeError('Codex не відповідає. Перевірте встановлення і версію CLI.');
+    const msg = JSON.parse(value);
+    if (msg.method && msg.id !== undefined) {
+      send({ id: msg.id, error: { code: -32601, message: 'Unsupported request' } });
+      throw new BridgeError('Codex запросив додаткові дозволи. Завдання зупинено.');
+    }
+    return msg;
+  }
+
+  async function request(method, params) {
+    send({ id: ++id, method, params });
+    while (true) {
+      const msg = await receive();
+      if (msg.id !== id) continue;
+      if (msg.error) throw new BridgeError('Codex відхилив ' + method + '. Перевірте вхід і версію CLI.');
+      return msg.result;
+    }
+  }
+
+  try {
+    await request('initialize', {
+      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.1.0' }, capabilities: null,
+    });
+    send({ method: 'initialized' });
+    const { account } = await request('account/read', { refreshToken: false });
+    const status = summarize(account,
+      account?.type === 'chatgpt' ? await request('account/rateLimits/read', {}) : null);
+    if (prompt === undefined) return status;
+    if (status.login !== 'chatgpt') throw new BridgeError('Виконайте codex login через ChatGPT.');
+    if (status.ordinaryUsageAllowed !== true) {
+      throw new BridgeError('Codex не підтвердив доступну квоту підписки. Запит не надіслано.');
+    }
+
+    const { thread, model } = await request('thread/start', {
+      ephemeral: true, modelProvider: 'openai', sandbox: 'read-only', approvalPolicy: 'never',
+      developerInstructions: 'Reply to the supplied text only. Do not use tools or inspect files.',
+    });
+    const { turn } = await request('turn/start', {
+      threadId: thread.id, input: [{ type: 'text', text: prompt, text_elements: [] }],
+    });
+    let final = '';
+    const details = {};
+    if (status.primary || status.secondary || status.additional) details.status = status;
+    if (typeof model === 'string' && /^[\w./:@+-]{1,180}$/.test(model)) details.model = model;
+    while (true) {
+      const { method, params } = await receive();
+      if (method === 'account/rateLimits/updated' && params?.rateLimits) {
+        details.status = summarize(account, params);
+      }
+      if (params?.threadId !== thread.id) continue;
+      if (method === 'thread/tokenUsage/updated' && params.turnId === turn.id) {
+        // One new ephemeral thread per request. Total includes every internal step.
+        const usage = tokenCounts(params.tokenUsage?.total ?? params.tokenUsage?.last);
+        if (Object.keys(usage).length) details.usage = usage;
+      }
+      if (method === 'item/completed' && params.turnId === turn.id) {
+        const item = params.item;
+        if (item.type === 'agentMessage' && (!item.phase || item.phase === 'final_answer')) final = item.text;
+      }
+      if (method !== 'turn/completed' || params.turn?.id !== turn.id) continue;
+      if (params.turn.status !== 'completed' || !final) throw new BridgeError('Codex не завершив відповідь.');
+      onDetails?.(details);
+      return final;
+    }
+  } catch (error) {
+    if (error instanceof BridgeError) throw error;
+    throw new BridgeError('Некоректна відповідь Codex App Server.');
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+    child.stdin.end();
+    child.kill();
+  }
+}
+
+async function main(args) {
+  if (args.length === 1 && args[0] === '--help') return console.log(usage);
+  if (args.length === 1 && args[0] === '--status') return console.log(JSON.stringify(await codex(), null, 2));
+  if (args.length || process.stdin.isTTY) throw new BridgeError(usage);
+  let prompt = '';
+  for await (const chunk of process.stdin.setEncoding('utf8')) prompt += chunk;
+  console.log(await codex({ prompt: prompt.trim() }));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.argv.slice(2)).catch(error => {
+    console.error(error instanceof BridgeError ? error.message : 'Не вдалося запустити Codex CLI.');
+    process.exitCode = 1;
+  });
+}

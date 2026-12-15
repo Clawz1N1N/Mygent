@@ -1,0 +1,10 @@
+[package]
+name = "mygent"
+version = "0.2.0"
+edition = "2024"
+
+[dependencies]
+mygent-kernel = {path="../../crates/kernel"}
+tiny_http = "0.12"
+include_dir = "0.7"
+serde_json.workspace = true

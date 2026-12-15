@@ -1,0 +1,69 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
+import {starters} from "../apps/web/catalog-data.js";
+import {filterModels, getFiles, searchHub} from "../apps/web/catalog.js";
+import {fileURL, limitation, maxBytes, verifiedBlob} from "../apps/web/engine.js";
+
+const [lfm]=starters,file=lfm.files[0];
+
+test("9B is inclusive; unknown counts require explicitly selecting all",()=>{
+  const rows=[{id:"a",params:9e9},{id:"b",params:9e9+1},{id:"c",params:0},{id:"d",params:400e6}];
+  assert.deepEqual(filterModels(rows,{sort:"params"}).map(m=>m.id),["d","a"]);
+  assert.equal(filterModels(rows,{max:0}).length,4);
+  assert.deepEqual(filterModels(starters,{search:"LFM3"}),[lfm]);
+  assert.equal(filterModels(starters,{architecture:"lfm3"})[0].id,lfm.id);
+  assert.equal(filterModels(starters,{sort:"params"})[0].params,134515008);
+  assert.equal(filterModels(rows,{max:0.5}).length,1);
+});
+
+test("pinned starter revisions, SHA-256 and one-file GGUF only",()=>{
+  for(const repo of starters) {
+    for(const item of repo.files) assert.match(fileURL(repo,item),/^https:\/\/huggingface\.co\/.+\/resolve\/[a-f0-9]{40}\/.+\.gguf$/);
+    assert.equal(limitation(repo,repo.files[0]),"");
+  }
+  for(const path of ["../../x.gguf","%2F.gguf","mmproj.gguf","x-00001-of-00003.gguf","x.gguf?token=t","x.js"])
+    assert.throws(()=>fileURL(lfm,{...file,path}));
+  for(const patch of [{sha:"main"},{id:"../x"},{id:"host/x/z"},{id:"link?param/a"}])
+    assert.throws(()=>fileURL({...lfm,...patch},file));
+  assert.throws(()=>fileURL(lfm,{...file,sha256:""}));
+  assert.ok(limitation(lfm,{bytes:maxBytes+1}));
+  assert.ok(limitation({...lfm,architecture:"unsupported"},file));
+});
+
+test("verification rejects wrong byte count, signature, digest and cancellation",async()=>{
+  const body="GGUF"+"0".repeat(32);
+  const meta=data=>({bytes:data.length,sha256:createHash("sha256").update(data).digest("hex")});
+  const verify=(data,info=meta(data),signal)=>verifiedBlob(new Blob([data]).stream(),info,signal);
+  assert.equal(await (await verify(body)).text(),body);
+  await assert.rejects(verify(body,{...meta(body),bytes:12}),/Розмір/);
+  await assert.rejects(verify(body,{...meta(body),bytes:100}),/Розмір/);
+  await assert.rejects(verify(body,meta(body.toLowerCase())),/SHA-256/);
+  await assert.rejects(verify(body.toLowerCase()),/форматі GGUF/);
+  await assert.rejects(verify(body,meta(body),AbortSignal.abort()),{name:"AbortError"});
+});
+
+test("Hub requests omit credentials and filter inaccessible or unverified files",async t=>{
+  const {id,sha}=lfm;
+  const row={id,sha,gguf:{total:lfm.params,architecture:lfm.architecture}};
+  t.mock.method(globalThis,"fetch",async(url,options)=>{
+    const u=new URL(url);
+    assert.equal(u.origin,"https://huggingface.co");
+    assert.equal(options.credentials,"omit");
+    assert.equal(options.referrerPolicy,"no-referrer");
+    assert.equal(options.redirect,"error");
+    if(u.pathname==="/api/models") {
+      assert.equal(u.searchParams.get("search"),"a&token=t");
+      assert.equal(u.searchParams.has("token"),false);
+      return Response.json([row,{...row,gated:"auto"},{...row,private:true}]);
+    }
+    assert.equal(u.pathname,"/api/models/"+id+"/revision/"+sha);
+    return Response.json({id,sha,siblings:[
+      {rfilename:file.path,size:file.bytes,lfs:{sha256:file.sha256}},
+      {rfilename:"readme.md"},{rfilename:"unsafe.gguf",size:file.bytes}
+    ]});
+  });
+  const results=await searchHub("a&token=t");
+  assert.equal(results.length,1);
+  assert.deepEqual(await getFiles(results[0]),[file]);
+});

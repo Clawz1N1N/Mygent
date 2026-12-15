@@ -1,0 +1,54 @@
+name: Mygent
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
+targets:
+  Mygent:
+    type: application
+    platform: iOS
+    info:
+      path: Info.generated.plist
+      properties:
+        CFBundleDisplayName: Mygent
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortraitUpsideDown
+    sources:
+      - path: Sources
+      - path: ../web
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.mygent.app
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+    preBuildScripts:
+      - name: Check web bundle
+        basedOnDependencyAnalysis: false
+        script: |
+          set -eu
+          for asset in index.html app.js kernel.wasm pq.js standard.json hub.js hub.css backup.js mesh.js cloud.js mobile.js mobile.css; do
+            test -s "$SRCROOT/../web/$asset" || { echo "error: missing web/$asset"; exit 1; }
+          done
+        inputFiles:
+          - $(SRCROOT)/../web
+schemes:
+  Mygent:
+    build:
+      targets:
+        Mygent: all
+    run:
+      config: Debug

@@ -1,0 +1,21 @@
+{
+ "name": "mygent",
+ "private": true,
+ "type": "module",
+ "scripts": {
+  "build:kernel": "cargo build --release --target wasm32-unknown-unknown -p mygent-kernel && node -e \"require('node:fs').copyFileSync('target/wasm32-unknown-unknown/release/mygent_kernel.wasm','apps/web/kernel.wasm')\"",
+  "build:pq": "esbuild tools/crypto-entry.js --bundle --minify --format=esm --legal-comments=linked --outfile=apps/web/pq.js",
+  "build:catalog": "node tools/build-catalog.mjs",
+  "build:shell": "node tools/build-shell.mjs",
+  "build": "npm run build:kernel && npm run build:pq && npm run build:catalog && npm run build:shell && cargo build -p mygent --release",
+  "test": "node --test tests/*.mjs"
+ },
+ "dependencies": {
+  "@noble/hashes": "2.5.0",
+  "@noble/post-quantum": "0.8.0",
+  "@wllama/wllama": "4.0.0",
+  "@wllama/wllama-compat": "4.0.0",
+  "esbuild": "0.28.2",
+  "playwright-core": "1.66.0"
+ }
+}

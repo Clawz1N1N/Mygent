@@ -1,0 +1,128 @@
+function platform() {
+  if (typeof window === 'undefined' || window.top !== window) return null
+  const {protocol, host, pathname} = window.location
+  if (pathname !== '/index.html') return null
+  if (protocol === 'https:' && host === 'appassets.androidplatform.net' &&
+      typeof window.MygentAndroid?.device === 'function') return 'Android'
+  if (protocol === 'mygent:' && host === 'localhost' &&
+      typeof window.webkit?.messageHandlers?.mygentDevice?.postMessage === 'function') return 'iOS'
+  return null
+}
+
+async function request(op, args = {}) {
+  const body = {...args, op}
+  const host = platform()
+  if (!host) throw new Error('Потрібен мобільний застосунок Mygent')
+  const result = host === 'Android'
+    ? JSON.parse(window.MygentAndroid.device(JSON.stringify(body)))
+    : await window.webkit.messageHandlers.mygentDevice.postMessage(body)
+  if (!result || result.error) throw new Error(result?.error || 'Пристрій не відповідає')
+  return result
+}
+
+export function supportsNativeModels() { return !!platform() }
+
+export async function downloadNativeModel(url, {sha256, bytes} = {}) {
+  if (typeof url !== 'string' || url.length > 1024 ||
+      !/^https:\/\/huggingface\.co\/[\w-][\w.+-]*\/[\w-][\w.+-]*\/resolve\/[a-f0-9]{40}\/([\w-](?:[\w.-]|%2B)*\/)*[\w-](?:[\w.-]|%2B)*\.[gG][gG][uU][fF]$/.test(url) ||
+      typeof sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(sha256) ||
+      !Number.isSafeInteger(bytes) || bytes < 24) throw new Error('Некоректні дані GGUF')
+  const reply = await request('download', {url, sha256, bytes})
+  window.dispatchEvent(new Event('mygent-transfer'))
+  return reply.message
+}
+
+export function mountMobile(root) {
+  const host = platform()
+  if (!host) return
+  function append(parent, tag, text = '') {
+    const element = document.createElement(tag)
+    element.textContent = text
+    parent.append(element)
+    return element
+  }
+  const section = append(root, 'section')
+  section.className = 'hub-section mobile-device'
+  const title = append(section, 'h3', host)
+  const stats = append(section, 'dl')
+  const details = append(section, 'p')
+  const transfer = append(section, 'p')
+  const tools = append(section, 'div')
+  const status = append(section, 'output')
+  status.setAttribute('aria-live', 'polite')
+  function button(text, perform, parent = tools) {
+    const action = append(parent, 'button', text)
+    action.type = 'button'
+    action.onclick = async () => {
+      status.textContent = ''
+      action.disabled = true
+      try {
+        const result = await perform()
+        status.textContent = result?.message || ''
+      } catch (error) { status.textContent = String(error?.message || error) }
+      finally { action.disabled = false }
+    }
+    return action
+  }
+  let timer
+  async function refresh() {
+    clearTimeout(timer)
+    const info = await request('probe')
+    title.textContent = info.system + ' · Mygent'
+    const gib = n => n > 0 ? (n / 2 ** 30).toFixed(1) + ' ГіБ' : '—'
+    stats.replaceChildren()
+    for (const [name, value] of [
+      ['ОЗП', gib(info.ram)], ['Вільно', gib(info.free)],
+      ['Заряд', info.battery >= 0 && info.battery <= 100 ? info.battery + '%' : '—'],
+      ['UID програми', info.uid]
+    ]) {
+      const row = append(stats, 'div')
+      append(row, 'dt', name)
+      append(row, 'dd', String(value))
+    }
+    details.textContent = [info.environment, info.service && ('Shizuku · ' + info.service)].filter(Boolean).join('. ')
+    transfer.textContent = info.status || ''
+    cancel.hidden = !info.active
+    if (service) service.disabled = info.service !== 'потрібна згода'
+    if (info.active && section.isConnected && !document.hidden) timer = setTimeout(update, 3000)
+  }
+  function update() {
+    if (!section.isConnected) {
+      window.removeEventListener('mygent-transfer', update)
+      window.removeEventListener('focus', update)
+      document.removeEventListener('visibilitychange', update)
+    } else if (!document.hidden) refresh().catch(error => { status.textContent = String(error.message || error) })
+  }
+  button('Оновити', refresh)
+  button('Налаштування програми', () => request('settings'))
+  const service = host === 'Android' ? button('Запитати Shizuku', () => request('service')) : null
+  if (service) {
+    service.disabled = true
+    button('Завантаження', () => request('downloads'))
+  }
+  const cancel = button('Скасувати завантаження', async () => {
+    const result = await request('cancel')
+    await refresh()
+    return result
+  })
+  cancel.hidden = true
+  append(section, 'h4', 'Computer Use')
+  append(section, 'p', (host === 'Android'
+    ? 'Виберіть вікно або екран у системному діалозі.'
+    : 'Знімок охоплює лише видиму частину Mygent.') +
+    ' Сховайте приватні дані. Ви переглянете один кадр перед збереженням. Модель його не отримує.')
+  button('Зробити знімок', () => request('capture'), section)
+  const label = append(section, 'label', 'Текст для системного меню обміну')
+  const input = append(label, 'textarea')
+  input.maxLength = 4000
+  input.autocomplete = 'off'
+  button('Поділитися…', () => {
+    if (!input.value.trim()) throw new Error('Введіть текст для обміну')
+    return request('share', {text: input.value})
+  }, section)
+  section.append(status)
+  window.addEventListener('mygent-transfer', update)
+  window.addEventListener('focus', update)
+  document.addEventListener('visibilitychange', update)
+  update()
+}

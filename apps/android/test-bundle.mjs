@@ -1,0 +1,67 @@
+import { chromium } from "playwright-core"
+import { execFileSync } from "node:child_process"
+import { strict as assert } from "node:assert"
+// Use the signed package as the sole asset source. Native dialogs require a device.
+const assets=JSON.parse(execFileSync(process.env.PYTHON || "python",["-c",[
+"from zipfile import ZipFile",
+"import json,base64",
+"f=ZipFile('apps/android/build/mygent-debug.apk')",
+"print(json.dumps({x[7:]:base64.b64encode(f.read(x)).decode() for x in f.namelist() if x.startswith('assets/')}))"
+].join("\n")],{maxBuffer:64*1024**2}))
+const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+try {
+ const page=await browser.newPage({viewport:{width:390,height:812},isMobile:true,userAgent:"Chrome Android MygentAndroid/1"})
+ page.setDefaultTimeout(4500)
+ const issues=[]
+ const commands=[]
+ await page.exposeFunction("recordCommand",op=>commands.push(op))
+ await page.addInitScript(()=>{
+   window.MygentAndroid={
+     device(raw) {
+       const {op}=JSON.parse(raw)
+       window.recordCommand(op)
+       return JSON.stringify(op==="probe" ? {system:"Android 15",uid:10321,ram:8*2**30,free:6*2**30,
+           battery:70,service:"потрібна згода",environment:"Root не підтверджено",active:false} : {})
+     }
+   }
+ })
+ page.on('pageerror',e=>issues.push(e.message))
+ const origin="https://appassets.androidplatform.net"
+ await page.route("**/*",async route=>{
+   const url = new URL(route.request().url())
+   const path=url.pathname.slice(1)
+   if(url.origin!==origin||!Object.hasOwn(assets,path)){issues.push(url.href);return route.abort()}
+   const type={js:'text/javascript',css:'text/css',wasm:'application/wasm',html:'text/html',json:'application/json',svg:'image/svg+xml',webmanifest:'application/manifest+json'}[path.split('.').at(-1)]
+   await route.fulfill({status:200,headers:{'X-Content-Type-Options':'nosniff','Content-Security-Policy':"frame-src 'none'; frame-ancestors 'none'"},contentType:type,body:Buffer.from(assets[path],'base64')})
+ })
+ await page.goto(origin+"/index.html")
+ await page.locator("#file").setInputFiles({name:"тест.txt", mimeType:"text/plain", buffer:Buffer.from("Раз два три")})
+ await page.locator('#files button').first().waitFor()
+ await page.locator('#prompt').fill("/stats")
+ await page.locator('#send').click()
+ await page.locator('#feed').getByText(/слів 3/).waitFor()
+ await page.locator('#expand').click()
+ await page.locator('#devices').click()
+ await page.locator('#hub').getByText(/Пряме з’єднання/).first().waitFor()
+ const panel=page.locator('.mobile-device')
+ await panel.getByText('Android 15 · Mygent').waitFor()
+ await panel.getByRole('button',{name:'Запитати Shizuku'}).click()
+ await panel.getByRole('button',{name:'Зробити знімок'}).click()
+ await panel.locator('textarea').fill('Привіт')
+ await panel.getByRole('button',{name:'Поділитися…'}).click()
+ assert.deepEqual(commands.filter(x=>x!=='probe'),['service','capture','share'])
+ assert.equal(await panel.evaluate(box=>box.scrollWidth>box.clientWidth),false)
+ // Test only the JS side of the export interface.
+ const report=await page.evaluate(async()=>{
+    const {encrypt,decrypt,download}=await import('./backup.js')
+    const raw=await encrypt({version:1,chats:[]},"this is a test")
+    let sent=false
+    window.MygentAndroid.saveText=(filename,text)=>{sent=filename==="mygent.json"&&text===raw}
+    download("mygent.json",raw)
+    const opened=await decrypt(raw,"this is a test")
+    return {sent,version:opened.version,sw:(await navigator.serviceWorker.getRegistrations()).length,overflow:document.documentElement.scrollWidth-innerWidth}
+ })
+ console.log({report,issues})
+ assert.deepEqual(report,{sent:true,version:1,sw:0,overflow:0})
+ assert.deepEqual(issues,[])
+} finally {await browser.close()}

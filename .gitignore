@@ -1,0 +1,16 @@
+/.serena/
+/target/
+**/node_modules/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+/tmp/
+/dist/
+/playwright-report/
+/test-results/
+*.key
+*.p12
+*.jks
+*.mobileprovision

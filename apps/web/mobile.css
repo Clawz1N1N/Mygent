@@ -1,0 +1,9 @@
+.mobile-device dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:12px;margin:14px 0}
+.mobile-device dl div{padding:10px 12px;background:var(--bg);border-radius:10px}
+.mobile-device dt{color:var(--muted);font-size:13px}
+.mobile-device dd{margin:4px 0 0;font-weight:600;font-variant-numeric:tabular-nums}
+.mobile-device h4{margin:22px 0 6px}
+.mobile-device button{min-height:42px;align-items:center;margin:3px 6px 3px 0}
+.mobile-device button[hidden]{display:none}
+.mobile-device button:disabled{opacity:.55}
+.mobile-device p:empty,.mobile-device output:empty{display:none}

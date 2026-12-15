@@ -1,0 +1,87 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { codex } from '../tools/codex.mjs';
+
+function fixture({ login = 'chatgpt', allowed = true, error, ask, idle } = {}) {
+  const calls = [];
+  const child = new EventEmitter();
+  const launch = (_file, args, options) => {
+    assert.equal(options.shell, false);
+    assert.deepEqual(args.slice(0, 2), ['app-server', '--stdio']);
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.kill = () => { child.killed = true; child.stdout.end(); };
+    const send = msg => child.stdout.write(JSON.stringify(msg) + '\n');
+    child.stdin.on('data', chunk => {
+      const msg = JSON.parse(chunk);
+      calls.push(msg);
+      if (idle || !msg.method || msg.method === 'initialized') return;
+      const id = msg.id;
+      if (msg.method === error) return send({ id, error: { message: 'secret' } });
+      const result = {
+        'initialize': {},
+        'account/read': { account: login ? { type: login, email: 'secret' } : null },
+        'account/rateLimits/read': {
+          ordinaryUsageAllowed: allowed,
+          rateLimits: { primary: { usedPercent: 14 } }, accountId: 'secret',
+        },
+        'thread/start': { thread: { id: 't' } },
+        'turn/start': { turn: { id: 'a' } },
+      }[msg.method];
+      send({ id, result });
+      if (msg.method === 'turn/start') {
+        if (ask) return send({ id: 31, method: 'item/commandExecution/requestApproval', params: {} });
+        for (const [turnId, phase, text] of [
+          ['a', 'commentary', 'private'], ['a', 'final_answer', 'Готово'], ['b', 'final_answer', 'wrong'],
+        ]) send({ method: 'item/completed', params: {
+          threadId: 't', turnId, item: { type: 'agentMessage', text, phase },
+        } });
+        send({ method: 'turn/completed', params: { threadId: 't', turn: { id: 'a', status: 'completed' } } });
+      }
+    });
+    return child;
+  };
+  return { launch, calls, child };
+}
+
+test('Codex status returns a sanitized quota summary without starting a thread', async () => {
+  const mock = fixture();
+  assert.deepEqual(await codex(mock), {
+    login: 'chatgpt', ordinaryUsageAllowed: true, primary: { usedPercent: 14 },
+  });
+  assert.deepEqual(mock.calls.map(m => m.method),
+    ['initialize', 'initialized', 'account/read', 'account/rateLimits/read']);
+  assert.equal(mock.child.killed, true);
+});
+
+test('Codex returns only matching completed text in read-only mode', async () => {
+  const mock = fixture();
+  const prompt = 'Привіт\n"текст"';
+  assert.equal(await codex({ launch: mock.launch, prompt }), 'Готово');
+  assert.equal(mock.calls.at(-2).params.sandbox, 'read-only');
+  assert.equal(mock.calls.at(-2).params.ephemeral, true);
+  assert.equal(mock.calls.at(-1).params.input[0].text, prompt);
+  assert.equal(mock.child.killed, true);
+});
+
+test('Codex stops before prompt if login or included quota is not confirmed', async () => {
+  for (const options of [{ login: null }, { login: 'apiKey' }, { allowed: false },
+    { allowed: null }, { error: 'account/rateLimits/read' }]) {
+    const mock = fixture(options);
+    await assert.rejects(codex({ launch: mock.launch, prompt: 'sensitive' }),
+      err => !err.message.includes('secret'));
+    assert.doesNotMatch(JSON.stringify(mock.calls), /sensitive|thread\/start/);
+    assert.equal(mock.child.killed, true);
+  }
+});
+
+test('Codex refuses server requests and bounds stalled sessions', async () => {
+  const mock = fixture({ ask: true });
+  await assert.rejects(codex({ launch: mock.launch, prompt: 'тест' }), /дозволи/);
+  assert.equal(mock.calls.at(-1).error.code, -32601);
+  const stalled = fixture({ idle: true });
+  await assert.rejects(codex({ launch: stalled.launch, timeout: 20 }), /не відповідає/);
+  assert.equal(stalled.child.killed, true);
+});

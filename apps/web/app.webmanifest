@@ -1,0 +1,19 @@
+{
+  "id": "./",
+  "name": "Mygent",
+  "short_name": "Mygent",
+  "lang": "uk",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "theme_color": "#ec582e",
+  "background_color": "#fffefc",
+  "icons": [
+    {
+      "src": "mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}

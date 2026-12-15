@@ -1,0 +1,390 @@
+package local.mygent.app;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.ActivityManager;
+import android.graphics.Bitmap;
+import android.media.projection.MediaProjectionManager;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.provider.Settings;
+import android.widget.ImageView;
+import org.json.JSONObject;
+import org.json.JSONException;
+import rikka.shizuku.Shizuku;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.Intent;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.WindowInsets;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Map;
+
+public final class MainActivity extends Activity {
+    private static final String HOST = "appassets.androidplatform.net";
+    private static final int OPEN = 1, SAVE = 2, CAPTURE = 3, FRAME = 4;
+    private static final int MAX_EXPORT = 16 * 1024 * 1024;
+    private WebView web;
+    private ValueCallback<Uri[]> picker;
+    private byte[] pendingExport;
+    private ModelDownloads models;
+    private Bitmap pendingFrame;
+    private boolean capturing, resumed;
+    private final Shizuku.OnRequestPermissionResultListener permission = (code, result) ->
+            notice("Shizuku · " + serviceState());
+
+    @Override @SuppressLint("SetJavaScriptEnabled")
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        models = ModelDownloads.get(this);
+        Shizuku.addRequestPermissionResultListener(permission);
+        FrameLayout root = new FrameLayout(this);
+        web = new WebView(this);
+        root.addView(web);
+        getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((view, windowInsets) -> {
+            Insets edges = windowInsets.getInsets(WindowInsets.Type.systemBars()
+                    | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            view.setPadding(edges.left, edges.top, edges.right, edges.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        setContentView(root);
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setAllowContentAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setUserAgentString(settings.getUserAgentString() + " MygentAndroid/1");
+        web.setWebViewClient(new LocalClient());
+        web.setWebChromeClient(new Documents());
+        web.addJavascriptInterface(new Export(), "MygentAndroid");
+        web.loadUrl("https://" + HOST + "/index.html");
+    }
+
+    private static boolean local(Uri uri) {
+        return "https".equals(uri.getScheme()) && HOST.equals(uri.getEncodedAuthority());
+    }
+
+    private class LocalClient extends WebViewClient {
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            return !request.isForMainFrame() || !local(request.getUrl())
+                    || !"/index.html".equals(request.getUrl().getPath());
+        }
+
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri uri = request.getUrl();
+            if (!local(uri)) {
+                // Provider calls are HTTPS subrequests subject to CSP and browser CORS.
+                if (!request.isForMainFrame() && "https".equals(uri.getScheme())) return null;
+                return blocked();
+            }
+            String path = uri.getPath();
+            if (!"GET".equals(request.getMethod()) || path == null
+                    || !path.matches("/[A-Za-z0-9_./-]+") || path.contains("..")) return blocked();
+            String mime = switch (path.substring(path.lastIndexOf('.') + 1)) {
+                case "html" -> "text/html";
+                case "js", "mjs" -> "text/javascript";
+                case "css" -> "text/css";
+                case "wasm" -> "application/wasm";
+                case "json" -> "application/json";
+                case "webmanifest" -> "application/manifest+json";
+                case "svg" -> "image/svg+xml";
+                case "png" -> "image/png";
+                case "woff2" -> "font/woff2";
+                case "txt" -> "text/plain";
+                default -> null;
+            };
+            if (mime == null) return blocked();
+            try {
+                return new WebResourceResponse(mime, mime.startsWith("text/") ? "UTF-8" : null,
+                        200, "OK", Map.of("X-Content-Type-Options", "nosniff",
+                        "Content-Security-Policy", "frame-src 'none'; frame-ancestors 'none'",
+                        "Cache-Control", "no-store"), getAssets().open(path.substring(1)));
+            } catch (IOException missing) {
+                return blocked();
+            }
+        }
+
+        private WebResourceResponse blocked() {
+            return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
+                    Map.of(), new ByteArrayInputStream(new byte[0]));
+        }
+    }
+
+    private class Documents extends WebChromeClient {
+        @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
+                                                    FileChooserParams params) {
+            boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+            if (picker != null || pendingExport != null ||
+                    (!multiple && params.getMode() != FileChooserParams.MODE_OPEN)) return false;
+            picker = callback;
+            Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
+            try {
+                startActivityForResult(open, OPEN);
+            } catch (ActivityNotFoundException e) {
+                picker = null;
+                callback.onReceiveValue(null);
+                notice("Системний вибір файлів недоступний");
+            }
+            return true;
+        }
+    }
+
+    private static String serviceState() {
+        try {
+            if (!Shizuku.pingBinder()) return "служба недоступна";
+            if (Shizuku.isPreV11()) return "потрібна версія 11+";
+            if (Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                return "потрібна згода";
+            int uid = Shizuku.getUid();
+            boolean batteryStats = Shizuku.checkRemotePermission(android.Manifest.permission.BATTERY_STATS)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            return (rikka.sui.Sui.isSui() ? "Sui · " : "") + "API " + Shizuku.getVersion() + " · UID " + uid
+                    + (uid == 0 ? " (root)" : uid == 2000 ? " (shell)" : "")
+                    + " · BATTERY_STATS служби " + (batteryStats ? "доступно" : "обмежено");
+        } catch (RuntimeException error) {
+            return "зв’язок перервано";
+        }
+    }
+
+    private JSONObject probe() throws JSONException {
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        getSystemService(ActivityManager.class).getMemoryInfo(memory);
+        boolean hint = new java.io.File("/system/bin/su").exists()
+                || new java.io.File("/system/xbin/su").exists();
+        return new JSONObject().put("system", "Android " + Build.VERSION.RELEASE)
+                .put("uid", android.os.Process.myUid()).put("ram", memory.totalMem)
+                .put("free", getFilesDir().getUsableSpace())
+                .put("battery", getSystemService(BatteryManager.class)
+                        .getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY))
+                .put("environment", hint ? "Є ознака su · доступ не перевірено" : "Root не підтверджено")
+                .put("service", serviceState()).put("active", models.active()).put("status", models.status());
+    }
+
+    private void action(String op, String text) {
+        if (!resumed || isFinishing() || isDestroyed() || capturing || web.getUrl() == null
+                || !local(Uri.parse(web.getUrl()))) return;
+        try {
+            switch (op) {
+                case "settings" -> startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", getPackageName(), null)));
+                case "downloads" -> startActivity(new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS));
+                case "share" -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND)
+                        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), "Поділитися"));
+                case "capture" -> {
+                    if (pendingFrame != null || FrameService.recipient.get() != null) return;
+                    capturing = true;
+                    startActivityForResult(getSystemService(MediaProjectionManager.class)
+                            .createScreenCaptureIntent(), CAPTURE);
+                }
+                case "service" -> {
+                    if (Shizuku.pingBinder() && !Shizuku.isPreV11()
+                            && Shizuku.checkSelfPermission() != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        new AlertDialog.Builder(this).setTitle("Shizuku")
+                                .setMessage("Дозволити Mygent запитати доступ до служби для перевірки UID, версії API та дозволу BATTERY_STATS?")
+                                .setNegativeButton("Скасувати", null)
+                                .setPositiveButton("Продовжити", (dialog, which) -> {
+                                    try { Shizuku.requestPermission(1); }
+                                    catch (RuntimeException error) { notice(serviceState()); }
+                                }).show();
+                    } else notice(serviceState());
+                }
+            }
+        } catch (RuntimeException error) {
+            capturing = false;
+            notice("Системна дія недоступна");
+        }
+    }
+
+    private class Export {
+        @JavascriptInterface public String device(String payload) {
+            try {
+                if (payload == null || payload.length() > 20000) throw new JSONException("invalid");
+                JSONObject request = new JSONObject(payload);
+                String op = request.getString("op");
+                String text = request.optString("text", "");
+                JSONObject result = new JSONObject();
+                switch (op) {
+                    case "probe" -> result = probe();
+                    case "download" -> result.put("message", models.enqueue(request.getString("url"),
+                            request.getString("sha256"), request.getLong("bytes")));
+                    case "cancel" -> result.put("message", models.cancel());
+                    case "service", "capture", "share", "settings", "downloads" ->
+                            runOnUiThread(() -> action(op, text));
+                    default -> throw new JSONException("unsupported");
+                }
+                return result.toString();
+            } catch (RuntimeException | JSONException invalid) {
+                return "{\"error\":\"Дія недоступна. Перевірте параметри та поточне завантаження.\"}";
+            }
+        }
+
+        @JavascriptInterface public void saveText(String filename, String text) {
+            byte[] bytes = text != null && text.length() <= MAX_EXPORT
+                    ? text.getBytes(StandardCharsets.UTF_8) : null;
+            if (bytes == null || bytes.length > MAX_EXPORT) {
+                notice("Експорт перевищує 16 МіБ");
+                return;
+            }
+            runOnUiThread(() -> {
+                if (isDestroyed() || isFinishing() || pendingExport != null || picker != null) return;
+                String name = filename != null && filename.matches("[\\p{L}\\p{N}_][\\p{L}\\p{N}_ .-]{0,119}")
+                        ? filename : "mygent.json";
+                pendingExport = bytes;
+                Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType(name.endsWith(".json") ? "application/json" : "text/plain")
+                        .putExtra(Intent.EXTRA_TITLE, name);
+                try {
+                    startActivityForResult(save, SAVE);
+                } catch (ActivityNotFoundException e) {
+                    pendingExport = null;
+                    notice("Системне збереження недоступне");
+                }
+            });
+        }
+    }
+
+    private boolean granted(Uri uri, int mode) {
+        return uri != null && "content".equals(uri.getScheme())
+                && checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
+                mode) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        Intent choice = result == RESULT_OK ? data : null;
+        if (code == CAPTURE) {
+            if (choice == null) {
+                capturing = false;
+                return;
+            }
+            FrameService.recipient = new java.lang.ref.WeakReference<>(this);
+            try {
+                startForegroundService(new Intent(this, FrameService.class).putExtra("consent", choice));
+            } catch (RuntimeException error) {
+                FrameService.recipient.clear();
+                showFrame(null);
+            }
+        } else if (code == FRAME && pendingFrame != null) {
+            Bitmap frame = pendingFrame;
+            pendingFrame = null;
+            Uri uri = choice == null ? null : choice.getData();
+            if (!granted(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) return;
+            new Thread(() -> {
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null || !frame.compress(Bitmap.CompressFormat.PNG, 100, out))
+                        throw new IOException();
+                    notice("Знімок збережено");
+                } catch (IOException | RuntimeException error) {
+                    notice("Не вдалося записати знімок");
+                }
+            }, "MygentFrame").start();
+        } else if (code == OPEN && picker != null) {
+            ArrayList<Uri> files = new ArrayList<>();
+            if (choice != null) {
+                ClipData clip = choice.getClipData();
+                if (clip != null) {
+                    for (int i = 0; i < clip.getItemCount(); i++) files.add(clip.getItemAt(i).getUri());
+                } else {
+                    files.add(choice.getData());
+                }
+                files.removeIf(uri -> !granted(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            }
+            ValueCallback<Uri[]> callback = picker;
+            picker = null;
+            callback.onReceiveValue(files.isEmpty() ? null : files.toArray(new Uri[0]));
+        } else if (code == SAVE && pendingExport != null) {
+            byte[] bytes = pendingExport;
+            pendingExport = null;
+            if (choice == null) return;
+            Uri uri = choice.getData();
+            if (!granted(uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) {
+                notice("Немає дозволу на запис");
+                return;
+            }
+            new Thread(() -> {
+                try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new IOException();
+                    out.write(bytes);
+                } catch (IOException | SecurityException e) {
+                    notice("Не вдалося записати файл");
+                    return;
+                }
+                notice("Файл збережено");
+            }, "MygentExport").start();
+        }
+    }
+
+    void showFrame(Bitmap frame) {
+        capturing = false;
+        if (frame == null) { notice("Знімок недоступний"); return; }
+        if (!resumed || isFinishing()) {
+            pendingFrame = frame;
+            web.postDelayed(() -> {
+                if (!resumed && pendingFrame == frame) pendingFrame = null;
+            }, 60000);
+            notice("Поверніться в Mygent для перегляду знімка");
+            return;
+        }
+        ImageView preview = new ImageView(this);
+        preview.setImageBitmap(frame);
+        preview.setAdjustViewBounds(true);
+        new AlertDialog.Builder(this).setTitle("Знімок екрана").setView(preview)
+                .setNegativeButton("Закрити", null)
+                .setPositiveButton("Зберегти PNG", (dialog, which) -> {
+                    pendingFrame = frame;
+                    try {
+                        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("image/png")
+                                .putExtra(Intent.EXTRA_TITLE, "mygent.png"), FRAME);
+                    } catch (ActivityNotFoundException unavailable) {
+                        pendingFrame = null;
+                        notice("Збереження недоступне");
+                    }
+                }).show();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        resumed = true;
+        if (pendingFrame != null) {
+            Bitmap frame = pendingFrame;
+            pendingFrame = null;
+            showFrame(frame);
+        }
+    }
+
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    private void notice(String text) {
+        runOnUiThread(() -> Toast.makeText(getApplicationContext(), text, Toast.LENGTH_LONG).show());
+    }
+
+    @Override protected void onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(permission);
+        pendingFrame = null;
+        if (picker != null) picker.onReceiveValue(null);
+        pendingExport = null;
+        web.removeJavascriptInterface("MygentAndroid");
+        ((FrameLayout) web.getParent()).removeView(web);
+        web.destroy();
+        super.onDestroy();
+    }
+}
