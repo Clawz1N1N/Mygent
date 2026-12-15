@@ -1,6 +1,14 @@
 // Offline labels for the main workspace and settings.
 const keys='new search projects workspace devices plugins backup skills settings memory heading auto chat agent team screen commands analyze models voice general dispatcher limits local add language motion save name placeholder looseChats noModels input output cache send close attach newProject usage'.split(' ')
 const rows={
+  pa:'ਪੰਜਾਬੀ|ਨਵੀਂ ਗੱਲਬਾਤ|ਗੱਲਬਾਤ ਲੱਭੋ|ਪ੍ਰੋਜੈਕਟ|ਕਾਰਜ ਖੇਤਰ|ਡਿਵਾਈਸ|ਪਲੱਗਇਨ|ਬੈਕਅੱਪ|ਹੁਨਰ|ਸੈਟਿੰਗਾਂ|ਮੈਮੋਰੀ|ਮੈਂ ਕਿਵੇਂ ਮਦਦ ਕਰ ਸਕਦਾ ਹਾਂ?|ਆਟੋ|ਗੱਲਬਾਤ|ਏਜੰਟ|ਟੀਮ|ਸਕ੍ਰੀਨ|ਕਮਾਂਡਾਂ|ਫ਼ਾਈਲ ਦਾ ਵਿਸ਼ਲੇਸ਼ਣ|ਮਾਡਲ|ਆਵਾਜ਼ ਰਾਹੀਂ ਇਨਪੁੱਟ|ਆਮ|ਸੰਚਾਲਕ|ਹੱਦਾਂ|ਸਥਾਨਕ|ਮਾਡਲ ਜੋੜੋ|ਭਾਸ਼ਾ|ਸ਼ੁਰੂਆਤੀ ਸਕ੍ਰੀਨ ਉੱਤੇ ਐਨੀਮੇਸ਼ਨ|ਸੰਭਾਲੋ|ਨਾਮ|Mygent ਨੂੰ ਕੁਝ ਵੀ ਪੁੱਛੋ…|ਹੋਰ ਗੱਲਬਾਤ|ਮਾਡਲ ਚੁਣੋ|ਇਨਪੁੱਟ|ਆਉਟਪੁੱਟ|ਕੈਸ਼|ਭੇਜੋ|ਬੰਦ ਕਰੋ|ਫ਼ਾਈਲਾਂ ਜੋੜੋ|ਨਵਾਂ ਪ੍ਰੋਜੈਕਟ|ਵਰਤੋਂ',
+  mr:'मराठी|नवीन चॅट|चॅट शोधा|प्रकल्प|कार्यक्षेत्र|उपकरणे|प्लगइन|बॅकअप|कौशल्ये|सेटिंग्ज|स्मृती|मी कशी मदत करू?|स्वयंचलित|चॅट|एजंट|संघ|स्क्रीन|आदेश|फाइलचे विश्लेषण|मॉडेल|आवाजाद्वारे इनपुट|सामान्य|समन्वयक|मर्यादा|स्थानिक|मॉडेल जोडा|भाषा|प्रारंभ स्क्रीनवर अ‍ॅनिमेशन|जतन करा|नाव|Mygent ला काहीही विचारा…|इतर चॅट|मॉडेल निवडा|इनपुट|आउटपुट|कॅशे|पाठवा|बंद करा|फाइल जोडा|नवीन प्रकल्प|वापर',
+  te:'తెలుగు|కొత్త చాట్|చాట్‌లను వెతకండి|ప్రాజెక్టులు|పని స్థలం|పరికరాలు|ప్లగిన్‌లు|బ్యాకప్‌లు|నైపుణ్యాలు|సెట్టింగ్‌లు|మెమరీ|నేనెలా సహాయం చేయగలను?|ఆటో|చాట్|ఏజెంట్|బృందం|స్క్రీన్|ఆదేశాలు|ఫైల్ విశ్లేషణ|మోడల్‌లు|వాయిస్ ఇన్‌పుట్|సాధారణం|సమన్వయకర్త|పరిమితులు|స్థానికం|మోడల్ జోడించండి|భాష|ప్రారంభ తెరపై యానిమేషన్|సేవ్ చేయండి|పేరు|Mygent ను ఏదైనా అడగండి…|ఇతర చాట్‌లు|మోడల్ ఎంచుకోండి|ఇన్‌పుట్|అవుట్‌పుట్|కాష్|పంపండి|మూసివేయండి|ఫైళ్లను జోడించండి|కొత్త ప్రాజెక్ట్|వినియోగం',
+  ta:'தமிழ்|புதிய உரையாடல்|உரையாடல்களைத் தேடு|திட்டங்கள்|பணியிடம்|சாதனங்கள்|செருகுநிரல்கள்|காப்புப்பிரதிகள்|திறன்கள்|அமைப்புகள்|நினைவகம்|நான் எப்படி உதவலாம்?|தானியங்கி|உரையாடல்|முகவர்|குழு|திரை|கட்டளைகள்|கோப்பைப் பகுப்பாய்வு செய்|மாதிரிகள்|குரல் உள்ளீடு|பொது|ஒருங்கிணைப்பாளர்|வரம்புகள்|உள்ளூர்|மாதிரியைச் சேர்|மொழி|தொடக்கத் திரை அசைவூட்டம்|சேமி|பெயர்|Mygent இடம் எதையும் கேளுங்கள்…|பிற உரையாடல்கள்|மாதிரியைத் தேர்ந்தெடு|உள்ளீடு|வெளியீடு|தற்காலிகச் சேமிப்பு|அனுப்பு|மூடு|கோப்புகளைச் சேர்|புதிய திட்டம்|பயன்பாடு',
+  ur:'اردو|نئی گفتگو|گفتگو تلاش کریں|منصوبے|کام کی جگہ|آلات|پلگ انز|بیک اپ|مہارتیں|ترتیبات|یادداشت|میں کیا مدد کر سکتا ہوں؟|خودکار|گفتگو|ایجنٹ|ٹیم|اسکرین|احکامات|فائل کا تجزیہ|ماڈلز|صوتی ان پٹ|عمومی|رابطہ کار|حدود|مقامی|ماڈل شامل کریں|زبان|ابتدائی اسکرین پر حرکت|محفوظ کریں|نام|Mygent سے کچھ بھی پوچھیں…|دیگر گفتگو|ماڈل منتخب کریں|ان پٹ|آؤٹ پٹ|کیش|بھیجیں|بند کریں|فائلیں شامل کریں|نیا منصوبہ|استعمال',
+  yue:'粵語|開新對話|搵對話|項目|工作區|裝置|外掛程式|備份|技能|設定|記憶|有咩可以幫到你？|自動|對話|代理|團隊|畫面|指令|分析檔案|模型|語音輸入|一般|調度器|上限|本機|加入模型|語言|啟用首頁動畫|儲存|名稱|有咩想問 Mygent？|其他對話|揀個模型|輸入|輸出|快取|傳送|關閉|加入檔案|開新項目|用量',
+  jv:'Basa Jawa|Obrolan anyar|Goleki obrolan|Proyèk|Papan kerja|Piranti|Plugin|Salinan serep|Katrampilan|Setèlan|Memori|Apa sing bisa dakbantu?|Otomatis|Obrolan|Agen|Tim|Layar|Préntah|Analisis berkas|Modhèl|Input swara|Umum|Koordinator|Wates|Lokal|Tambah modhèl|Basa|Animasi layar wiwitan|Simpen|Jeneng|Takon apa waé marang Mygent…|Obrolan liyané|Pilih modhèl|Input|Output|Cache|Kirim|Tutup|Tambah berkas|Proyèk anyar|Panganggoné',
+  wuu:'吴语|新开对话|寻对话|项目|工作区|设备|插件|备份|技能|设置|记忆|有啥事体我好帮侬？|自动|对话|智能体|团队|屏幕|命令|分析文件|模型|语音输入|常规|调度器|限额|本地|添加模型|语言|打开启动画面动画|保存|名称|有啥问题问 Mygent…|别个对话|选只模型|输入|输出|缓存|发送|关闭|添加文件|新开项目|用量',
   en:'English|New chat|Search chats|Projects|Workspace|Devices|Plugins|Backups|Skills|Settings|Memory|What can I help with?|Auto|Chat|Agent|Team|Screen|Commands|Analyze a file|Models|Voice input|General|Dispatcher|Limits|Local|Add model|Language|Animate the start screen|Save|Name|Ask Mygent anything…|Other chats|Choose a model|Input|Output|Cache|Send|Close|Add files|New project|Usage',
   uk:'Українська|Новий чат|Пошук чатів|Проєкти|Робочий простір|Пристрої|Плагіни|Резервні копії|Навички|Налаштування|Пам’ять|Чим можу допомогти?|Авто|Чат|Агент|Команда|Екран|Команди|Аналіз файлу|Моделі|Голосове введення|Загальні|Диспетчер|Ліміти|Локальні|Додати модель|Мова|Анімація початкового екрана|Зберегти|Назва|Запитайте Mygent про будь-що…|Інші чати|Вибрати модель|Вхід|Вихід|Кеш|Надіслати|Закрити|Додати файли|Новий проєкт|Використання',
   es:'Español|Nuevo chat|Buscar chats|Proyectos|Espacio de trabajo|Dispositivos|Complementos|Copias de seguridad|Habilidades|Ajustes|Memoria|¿En qué puedo ayudarte?|Auto|Chat|Agente|Equipo|Pantalla|Comandos|Analizar un archivo|Modelos|Entrada de voz|General|Coordinador|Límites|Local|Añadir modelo|Idioma|Animar la pantalla de inicio|Guardar|Nombre|Pregunta lo que quieras a Mygent…|Otros chats|Elegir modelo|Entrada|Salida|Caché|Enviar|Cerrar|Añadir archivos|Nuevo proyecto|Uso',
@@ -39,10 +47,11 @@ export function initLanguage(){
     if(labels.has(saved))language=saved
   }catch{}
   picker.replaceChildren()
-  for(const [code,{name}] of labels)picker.add(new Option(name,code,false,code===language))
+  for(const code of ['en','uk',...[...labels.keys()].filter(code=>code!=='en'&&code!=='uk')])
+    picker.add(new Option(labels.get(code).name,code,false,code===language))
   function render(){
     document.documentElement.lang=language
-    document.documentElement.dir=['ar','fa','he'].includes(language)?'rtl':'ltr'
+    document.documentElement.dir=['ar','fa','he','ur'].includes(language)?'rtl':'ltr'
     for(const el of document.querySelectorAll('[data-t]')){
       const label=t(el.dataset.t)
       const text=[...el.childNodes].find(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim())
