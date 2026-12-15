@@ -1,0 +1,34 @@
+#controlDialog{width:min(1160px,96vw);max-height:94dvh;overscroll-behavior:contain}
+#controlDialog h2{font-size:21px;margin:0}
+#controlDialog button{border:1px solid var(--border);padding:8px 12px;font-size:14px;line-height:1.4;justify-content:center}
+#controlDialog button.primary{border-color:transparent}
+#controlDialog .ctl-stop{color:var(--accent);margin-left:auto}
+#controlDialog .ctl-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:14px 0}
+#controlDialog .ctl-bar select{width:auto;min-width:0;max-width:100%;flex:1 1 165px}
+.ctl-layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(250px,30%);gap:22px}
+.ctl-side{min-width:0;overflow-wrap:anywhere}
+.ctl-side textarea{resize:vertical;min-height:80px}
+.ctl-side small{line-height:1.5;display:block;margin:7px 0 12px}
+.ctl-preview{position:relative;display:flex;align-items:center;justify-content:center;min-height:250px;background:var(--panel);border-radius:16px;border:1px solid var(--border);padding:14px 12px 36px;overflow:hidden}
+.ctl-intro{max-width:380px;text-align:center;overflow-wrap:anywhere}
+.ctl-intro h3{margin:8px auto;font-size:19px}
+.ctl-intro svg{height:42px;width:42px;color:var(--accent)}
+.ctl-intro p{font-size:14px;color:var(--muted);margin:8px 0}
+.ctl-meta{position:absolute;bottom:8px;left:12px;right:12px;font-variant-numeric:tabular-nums;text-align:center;font-size:12px}
+.ctl-wrap{position:relative;min-width:0;max-width:100%;line-height:0}
+.ctl-wrap canvas{display:block;max-width:100%;max-height:57dvh;width:auto;height:auto;cursor:crosshair;border-radius:4px;touch-action:manipulation}
+.ctl-wrap span{position:absolute;transform:translate(-50%,-50%);width:23px;height:23px;display:grid;place-items:center;color:#fff;background:#ce3e13;border:2px solid #fff;border-radius:50%;pointer-events:none;font:bold 12px/1 system-ui;box-shadow:0 1px 8px #1116}
+.ctl-side ol{list-style:decimal inside;padding:0;max-height:215px;overflow:auto}
+.ctl-side li{padding:6px 0;border-bottom:1px solid var(--border);font-size:14px;min-height:32px}
+.ctl-side li::marker{color:var(--accent);font-weight:bold}
+#controlDialog .ctl-side li button{float:right;border:none;padding:0 7px}
+#controlDialog output{display:block;overflow-wrap:anywhere;margin-top:14px;color:var(--muted);font-size:14px}
+#controlDialog>div:first-child{position:sticky;top:-22px;background:var(--bg);z-index:2;padding:6px 0}
+@media(max-width:780px){
+ .ctl-layout{grid-template-columns:minmax(0,1fr);gap:14px}
+ .ctl-preview{min-height:170px}
+ .ctl-wrap canvas{max-height:40dvh}
+ #controlDialog h2{font-size:17px}
+ #controlDialog>div:first-child{top:-16px}
+}
+@media(max-height:720px){#rail{overflow-y:auto}#history{min-height:76px;flex-shrink:0}}

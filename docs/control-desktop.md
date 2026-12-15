@@ -24,6 +24,22 @@ node tools/control-host.mjs
 
 Keep the environment variable set when restarting the host. Only the first run needs the virtual environment and installation.
 
+## Use the preview
+
+Select **Computer use** by the message box. **Open screenshot** accepts a local PNG, JPEG or WebP up to 24 MiB and 40 megapixels. Screenshots and ordinary browser screen sharing support preview and planning only. Stop the preview before connecting a live window. With the Mygent browser extension you can also select a target tab using the extension icon, return to Mygent and choose **Connect tab**.
+
+Select **On device · manual commands** for local planning. Clicking a point in the preview adds it to the numbered action list. Alternatively, type one command per line and choose **Plan actions**. This example clicks a text field, enters a greeting and advances focus.
+
+```text
+click 150 80
+text Hello
+key tab
+```
+
+Coordinates are pixels on the preview, measured from the top left. For example, `scroll 100 120 3` scrolls down three steps at that point. Negative values scroll up. Use the × button next to a step to remove it. A vision model can suggest a plan after you approve sharing the current frame and task with the named provider. Treat on-screen instructions as untrusted. Check the target, text and coordinates in the separate **Run** confirmation.
+
+## Connect a desktop window
+
 1. Open the local address and the screen control dialog. Choose a window and approve the native prompt within 60 seconds. Approval reveals up to 128 visible window titles to the local UI.
 2. Select the exact window before requesting a frame. The first frame request locks that choice until you stop. If activation fails, switch to the window yourself within three seconds.
 3. Review the image and prepare actions. For example, click the preview or enter `click 150 80`, `text Hello`, and `key tab` on separate lines. Inspect every action before confirming. A selected external vision provider receives the frame and task only after the UI prompts you.
@@ -37,3 +53,4 @@ Keep the environment variable set when restarting the host. Only the first run n
 - macOS requires Screen Recording and Accessibility permissions for the Python host. Quartz window capture must be available. If multiple windows share an app, bring the selected window forward manually.
 - Linux requires X11, an EWMH window manager, XTEST, a standard 24/32-bit little-endian display and Tkinter (often packaged as python3-tk). Text is limited to characters in the base keyboard layout. Wayland is unsupported.
 - Run `node --test tests/control-host.mjs` for the HTTP tests. Set `MYGENT_TEST_CONTROL_PYTHON=1` to also exercise the Python protocol against a synthetic image and a simulated input recorder.
+- Set `CHROMIUM_PATH` and run `node --test tests/control-ui.mjs` to check screenshot preview, declining and approving a batch, coordinate scaling and stop with an in-memory test window. The test cannot send operating system input.
