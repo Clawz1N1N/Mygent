@@ -31,7 +31,7 @@ test('Installed GGUF chooses allowed stages and recovery with the browser offlin
   t.after(()=>browser.close())
   const page=await browser.newPage()
   const external=[]
-  await page.route('https://**',route=>{external.push(route.request().url());return route.abort()})
+  await page.route(/^https:/,route=>{external.push(route.request().url());return route.abort()})
   await page.goto('http://127.0.0.1:'+server.address().port)
   const id=await page.evaluate(async()=>{
     const {downloadModel}=await import('./engine.js')
