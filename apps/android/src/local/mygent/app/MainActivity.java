@@ -35,10 +35,11 @@ import java.util.Map;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int OPEN = 1, SAVE = 2, CAPTURE = 3, FRAME = 4;
+    private static final int OPEN = 1, SAVE = 2, CAPTURE = 3, FRAME = 4, MICROPHONE = 5;
     private static final int MAX_EXPORT = 16 * 1024 * 1024;
     private WebView web;
     private ValueCallback<Uri[]> picker;
+    private PermissionRequest microphone;
     private byte[] pendingExport;
     private ModelDownloads models;
     private Bitmap pendingFrame;
@@ -126,6 +127,26 @@ public final class MainActivity extends Activity {
     }
 
     private class Documents extends WebChromeClient {
+        @Override public void onPermissionRequest(PermissionRequest request) {
+            String[] resources = request.getResources();
+            if (microphone != null || !resumed || !local(request.getOrigin()) || resources.length != 1
+                    || !PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resources[0])) {
+                request.deny();
+                return;
+            }
+            microphone = request;
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                finishMicrophoneRequest();
+            } else {
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, MICROPHONE);
+            }
+        }
+
+        @Override public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (request == microphone) microphone = null;
+        }
+
         @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback,
                                                     FileChooserParams params) {
             boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
@@ -147,6 +168,24 @@ public final class MainActivity extends Activity {
             }
             return true;
         }
+    }
+
+    private void finishMicrophoneRequest() {
+        PermissionRequest request = microphone;
+        microphone = null;
+        if (request == null) return;
+        if (!isFinishing() && !isDestroyed() && web.getUrl() != null && local(Uri.parse(web.getUrl()))
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        } else {
+            request.deny();
+        }
+    }
+
+    @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
+        super.onRequestPermissionsResult(code, names, grants);
+        if (code == MICROPHONE) finishMicrophoneRequest();
     }
 
     private static String serviceState() {
@@ -407,6 +446,8 @@ public final class MainActivity extends Activity {
         Shizuku.removeRequestPermissionResultListener(permission);
         pendingFrame = null;
         if (picker != null) picker.onReceiveValue(null);
+        if (microphone != null) microphone.deny();
+        microphone = null;
         pendingExport = null;
         web.removeJavascriptInterface("MygentAndroid");
         ((FrameLayout) web.getParent()).removeView(web);

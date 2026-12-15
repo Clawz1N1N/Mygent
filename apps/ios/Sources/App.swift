@@ -91,6 +91,18 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
         webView.load(URLRequest(url: LocalAssets.start))
     }
 
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard type == .microphone, frame.isMainFrame, let page = frame.request.url,
+              LocalAssets.local(page), page.path == LocalAssets.start.path,
+              UIApplication.shared.applicationState == .active else {
+            decisionHandler(.deny)
+            return
+        }
+        decisionHandler(.prompt)
+    }
+
     fileprivate func device(_ fields: [String: Any]) -> [String: Any] {
         guard let op = fields["op"] as? String, UIApplication.shared.applicationState == .active
         else { return ["error": "Поверніться до Mygent"] }

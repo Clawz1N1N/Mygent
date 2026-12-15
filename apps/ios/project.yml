@@ -17,6 +17,7 @@ targets:
         CFBundleDisplayName: Mygent
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSMicrophoneUsageDescription: "Dictate a message. Mygent transcribes up to 30 seconds on this device."
         UILaunchScreen: {}
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

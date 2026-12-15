@@ -1,0 +1,9 @@
+#voiceSettings h3 {margin:0;font-size:18px}
+#voiceSettings progress {display:block;max-width:100%;width:100%;accent-color:var(--accent);margin-top:12px}
+#voiceSettings small {margin:8px 0;overflow-wrap:anywhere}
+#voiceSettings select {margin:7px 0 15px}
+#voiceSettings button:not(.primary) {border:1px solid var(--border)}
+#mic[data-recording=true] {color:#fff;background:#c83824}
+.speechStatus {margin:8px 0;padding:6px 10px;background:var(--panel);border-radius:12px;font-size:13px}
+.speechStatus span {overflow-wrap:anywhere;max-height:8em;overflow:auto}
+.speechStatus button {flex:none;color:var(--accent)}
