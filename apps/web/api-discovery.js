@@ -1,8 +1,8 @@
-import {endpoint, presets, reasoningOptions} from './providers.js';
+import {endpoint, presets, reasoningOptions, isSubscription} from './providers.js';
 
 const levels = reasoningOptions({});
 const media = ['image','video','audio'];
-const isAPI = id => !['browser','local-hf','codex'].includes(id);
+const isAPI = id => !isSubscription(id) && !['browser','local-hf'].includes(id);
 const count = (...candidates) => candidates.find(n => Number.isSafeInteger(n) && n > 0 && n <= 1e9) ?? 0;
 const list = values => Array.isArray(values) ? values.filter(v => typeof v === 'string').map(v => v.toLowerCase()) : [];
 
@@ -45,6 +45,29 @@ function descriptor({provider, baseUrl, key}) {
   } else if (token) headers.Authorization = 'Bearer ' + token;
   const url = new URL(provider === 'github' ? '/catalog/models' : base + '/models', base);
   return {url, headers, token};
+}
+
+// One metadata request at most. No pagination, inference, or API error bodies in UI.
+export async function checkAPI(account) {
+  if (!account.key && !['custom','ollama'].includes(account.provider))
+    return {state:'unknown',message:account.oauth?'Sign in again for this tab':'Enter a key for this tab'};
+  try {
+    const {url,headers} = descriptor(account);
+    const router = account.provider === 'openrouter';
+    if (router) url.pathname = '/api/v1/key'; // /models is public.
+    const response = await fetch(url.href, {headers,signal:AbortSignal.timeout(9000),
+      credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
+    if (!response.ok) {
+      const state = [401,403].includes(response.status) ? 'error' : 'unknown';
+      return {state,message:'HTTP ' + response.status + (state==='error'?' · Access denied':' · Check unavailable')};
+    }
+    const body = await response.json();
+    if (router ? !body?.data || typeof body.data.label !== 'string' :
+      !Array.isArray(Array.isArray(body) ? body : body?.models ?? body?.data)) throw Error();
+    return {state:'ok',message:router?'Key verified':'Model list reachable · generation untested'};
+  } catch {
+    return {state:'unknown',message:'Check failed · verify network, endpoint and CORS'};
+  }
 }
 
 export async function fetchModels(account, signal) {

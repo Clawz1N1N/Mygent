@@ -18,8 +18,32 @@ export const presets = Object.freeze([
   ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4.1-mini'],
   ['custom', 'OpenAI-compatible API', 'http://127.0.0.1:8080/v1', 'local-model'],
   ['codex', 'ChatGPT · Codex CLI', '', 'ChatGPT subscription'],
+  ['antigravity', 'Google Antigravity', '', 'Antigravity CLI'],
   ['local-hf', 'Hugging Face · local', '', ''],
 ].map(([id, label, baseUrl, model]) => Object.freeze({ id, label, baseUrl, model })));
+
+export const isSubscription = provider => provider === 'codex' || provider === 'antigravity';
+
+// A local CLI can process one operation at a time. If the user sends while
+// the startup check is running, wait before reserving or submitting a turn.
+const checking=new Map();
+const profileKey=(provider,profile)=>provider+'/'+(profile||'');
+export function readSubscription(provider,profile) {
+  if(!isSubscription(provider)||(profile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(profile)))throw Error();
+  const url=provider==='antigravity'?'/bridge/agy-status':'/bridge/status'+(profile?'/'+profile:'');
+  const key=profileKey(provider,profile);
+  if(!checking.has(key)) {
+    const check=fetch(url,{
+      method:'POST',headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
+      body:'{}',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000),
+    }).then(async response=>({
+      busy:response.status===409,
+      status:response.ok&&(await response.json()).result,
+    })).finally(()=>checking.delete(key));
+    checking.set(key,check);
+  }
+  return checking.get(key);
+}
 
 class ProviderError extends Error {
   constructor(message, retryable = false, category = 'provider') {
@@ -205,12 +229,15 @@ async function attempt({account, history, image, media, extraInput, input, signa
   const maxOutput = Number.isSafeInteger(account.maxOutput) && account.maxOutput > 0 ? account.maxOutput : undefined;
   let model = account.model?.trim() || preset.model;
   let request, path;
-  if (provider === 'codex') {
+  if (isSubscription(provider)) {
     if (globalThis.location?.hostname !== '127.0.0.1' || location.protocol !== 'http:')
-      throw new ProviderError('Use the Mygent desktop Codex host.');
+      throw new ProviderError('Use the Mygent subscription host on this computer.');
     if (account.cliProfile && !/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))
       throw new ProviderError('Invalid CLI profile ID.');
-    path = account.cliProfile ? '/bridge/codex/' + account.cliProfile : '/bridge/codex';
+    path = provider === 'antigravity' ? '/bridge/agy-chat' :
+      account.cliProfile ? '/bridge/codex/' + account.cliProfile : '/bridge/codex';
+    const check=checking.get(profileKey(provider,account.cliProfile));
+    if(check)await check.catch(()=>{});
   } else if (!['browser', 'local-hf'].includes(provider)) {
     request = requestFor(account, preset, history);
   }
@@ -249,7 +276,7 @@ async function attempt({account, history, image, media, extraInput, input, signa
   };
   try {
     signal?.throwIfAborted();
-    if (provider === 'codex') {
+    if (isSubscription(provider)) {
       const response = await fetch(path, {method:'POST', redirect:'error', credentials:'omit',
         headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
         body:JSON.stringify(history), signal, cache:'no-store'});
@@ -259,10 +286,13 @@ async function attempt({account, history, image, media, extraInput, input, signa
           until = resetTime(response.headers, readLimits(response.headers), Date.now(), true);
           throw httpError(429);
         }
-        throw new ProviderError(response.status === 409 ? 'A previous Codex request is still running.' : 'Start mygent codex. Request limit is 512 KiB.');
+        throw new ProviderError(response.status === 409 ? 'The CLI is busy. Try again shortly.' :
+          provider === 'antigravity' ? 'Start node tools/subscriptions.mjs and open port 17349. Request limit is 512 KiB.' :
+          'Start mygent codex. Request limit is 512 KiB.');
       }
       const body = await response.json();
-      if (body.status) onLimits?.(account.id, {codex: body.status});
+      if (provider === 'antigravity') onLimits?.(account.id, {refresh:true});
+      else if (body.status) onLimits?.(account.id, {codex: body.status});
       if (body.status?.ordinaryUsageAllowed === false && (!body.error || body.exhausted === true)) {
         for (const w of [body.status.primary, body.status.secondary]) {
           if (w?.usedPercent >= 100 && Number.isSafeInteger(w.resetsAt) && w.resetsAt < 8640000000000) {
@@ -297,7 +327,7 @@ async function attempt({account, history, image, media, extraInput, input, signa
         redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
       });
       const api = readLimits(response.headers);
-      onLimits?.(account.id, {api});
+      onLimits?.(account.id, {api, httpStatus:response.status});
       if (!response.ok) {
         rejected = true;
         await response.body?.cancel().catch(() => {});

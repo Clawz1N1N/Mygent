@@ -43,6 +43,11 @@ test('Usage dialog, subscription windows, private archive metadata, local model 
     await page.fill('#nickname','Nickname 123');
     await page.click('#account .primary');
     await page.click('#settings [data-close]');
+    const chip=page.locator('.providerChip[data-provider=codex]');
+    await chip.filter({hasText:'5h 74% · Week 55% used'}).waitFor();
+    await chip.hover();
+    assert.match(await page.innerText('#providerDetails'),/Nickname 123[\s\S]*Requests permitted/);
+    await page.keyboard.press('Escape');
     await page.fill('#prompt','Привіт');
     await page.click('#send');
     await page.waitForSelector('.assistant .turn-info');
@@ -77,7 +82,7 @@ test('Usage dialog, subscription windows, private archive metadata, local model 
     await page.click('#send');
     await page.locator('.assistant .turn-info').filter({hasText:'Тест GGUF'}).waitFor();
     assert.equal(await page.locator('.assistant .content').last().innerText(),'Локально');
-    assert.deepEqual(calls,['/bridge/codex','/bridge/status']);
+    assert.deepEqual(calls,['/bridge/status','/bridge/codex']);
     assert.deepEqual(errors,[]);
   } finally {await browser.close()}
 });

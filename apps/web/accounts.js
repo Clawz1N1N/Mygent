@@ -1,22 +1,58 @@
 import {$, node, button} from "./ui.js";
 import {uid} from "./store.js";
-import {presets, reasoningOptions} from "./providers.js";
+import {presets, reasoningOptions, isSubscription} from "./providers.js";
 import {attachDiscovery, populateCapabilities, readCapabilities} from "./api-discovery.js";
 import {initOAuth} from "./oauth.js";
 import {t} from "./lang.js";
+import {registerKeyShare} from "./key-share.js";
 
 const local = ["browser", "ollama", "local-hf"];
-const tabFor = a => local.includes(a.provider) ? "local" : a.provider==="codex" || a.oauth ? "oauth" : "api";
+const tabFor = a => local.includes(a.provider) ? "local" : isSubscription(a.provider) || a.oauth ? "oauth" : "api";
 
 function defaultAccount(preset) {
-  const model=["browser","codex"].includes(preset.id)?preset.model:"";
+  const model=preset.id==="browser"||isSubscription(preset.id)?preset.model:"";
   return {...preset, model, provider:preset.id,id:uid(),enabled:true,fallback:false};
 }
 export function initAccounts(saved, persist) {
   const secrets = new Map();
+  const typedKeys = new Set(), receivedKeys = new Set();
+  let enteredInApi = false;
+  const forgetLabel=node("label",null,"row"), forget=node("input");
+  forget.type="checkbox";
+  forgetLabel.append(forget,"Forget this API key when saving");
+  $("keyLabel").after(forgetLabel);
   const accounts = saved?.accounts ?? [];
+  // Only retire the exact unchanged v0.2 pair. Keep edited and additional accounts.
+  if(accounts.length===2&&accounts.every((a,i)=>a.enabled&&!a.fallback&&
+    a.provider===["browser","ollama"][i]&&a.label===["Модель браузера","Ollama"][i]&&
+    a.baseUrl===["","http://127.0.0.1:11434/v1"][i]&&a.model===["LanguageModel","llama3.2"][i]&&
+    Object.keys(a).length===7))accounts.length=0;
   let selected = saved?.selected ?? accounts[0]?.id;
   let editing, tab="api";
+  const currentProfile=target=>accounts.find(a=>a.id===target.id&&tabFor(a)==="api"&&
+    ["provider","baseUrl","model","label","enabled"].every(k=>a[k]===target[k]));
+  registerKeyShare({
+    list:()=>accounts.filter(a=>tabFor(a)==="api").map(({id,label,provider,model,baseUrl,enabled})=>({
+      id,label,provider,model,baseUrl,enabled,typed:typedKeys.has(id),hasKey:secrets.has(id)
+    })),
+    send:(source,deliver)=>{
+      if(!currentProfile(source)||!typedKeys.has(source.id)||!secrets.has(source.id))throw Error();
+      return deliver(secrets.get(source.id));
+    },
+    accept:(target,key)=>{
+      const a=currentProfile(target);
+      if(!a||a.enabled!==false||secrets.has(a.id)!==target.hasKey||$("edit").open)return false;
+      secrets.set(a.id,key);
+      typedKeys.delete(a.id);
+      receivedKeys.add(a.id);
+      draw();
+      window.dispatchEvent(new Event("mygent:accounts-changed"));
+      return true;
+    }
+  });
+  $("secret").addEventListener("input",()=>{
+    enteredInApi=tab==="api"&&!editing?.oauth&&!!$("secret").value.trim();
+  });
   const tabs=[...document.querySelectorAll("#settings [data-tab]")];
   const pages=[...document.querySelectorAll("#settings [data-page]")];
   function page(name) {
@@ -57,7 +93,7 @@ export function initAccounts(saved, persist) {
     if (!chosen()) picker.add(new Option(t("noModels"),""));
     picker.add(new Option("＋ "+t("add"),"settings"));
     $("choice").textContent=picker.selectedOptions[0].text;
-    const targets=route().map(a=>a.provider==="codex"?"ChatGPT (Codex CLI)":a.baseUrl?new URL(a.baseUrl).host:"on device");
+    const targets=route().map(a=>a.provider==="codex"?"ChatGPT (Codex CLI)":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device");
     $("destination").textContent=targets.length?"Destination → "+targets.join(" → "):"Add or enable a model";
     $("destination").classList.toggle("remote",targets.length>1 || !!chosen()?.baseUrl);
     $("picker").title=$("destination").textContent;
@@ -70,7 +106,7 @@ export function initAccounts(saved, persist) {
     $("localOptions").hidden=tab!=="local";
     $("oauthOptions").hidden=tab!=="oauth";
     const effort=$("effort"), current=chosen();
-    effort.hidden=!current||["browser","local-hf","codex"].includes(current.provider);
+    effort.hidden=!current||isSubscription(current.provider)||["browser","local-hf"].includes(current.provider);
     effort.replaceChildren();
     if (!effort.hidden) for(const level of reasoningOptions(current)) {
       effort.add(new Option(level==="auto"?"Auto":level,level,false,level===(current.reasoning||"auto")));
@@ -174,7 +210,7 @@ export function initAccounts(saved, persist) {
     $("cliLabel").hidden=a.provider!=="codex";
     $("cliProfile").value=a.cliProfile||"";
     $("modelName").value=a.model;
-    $("modelName").readOnly=local||["browser","codex"].includes(a.provider);
+    $("modelName").readOnly=local||a.provider==="browser"||isSubscription(a.provider);
     $("modelName").parentElement.hidden=local;
     $("localModelLabel").hidden=!local;
     const picker=$("localModel");
@@ -190,8 +226,12 @@ export function initAccounts(saved, persist) {
     }
     $("base").value=a.baseUrl;
     $("base").readOnly=a.provider!=="custom";
-    $("baseLabel").hidden=$("keyLabel").hidden=local||["browser","codex"].includes(a.provider);
+    $("baseLabel").hidden=$("keyLabel").hidden=$("modelName").readOnly;
     $("secret").value="";
+    $("secret").placeholder="";
+    forgetLabel.hidden=true;
+    forget.checked=false;
+    enteredInApi=false;
     $("fallback").checked=a.fallback;
     $("enabled").checked=a.enabled;
     populateCapabilities(a);
@@ -199,7 +239,10 @@ export function initAccounts(saved, persist) {
   function editor(a) {
     editing=a;
     populate(a);
-    $("secret").value=secrets.get(a.id)||"";
+    if((receivedKeys.has(a.id)||typedKeys.has(a.id))&&secrets.has(a.id)){
+      $("secret").placeholder="Key in memory · re-enter to discover models or replace";
+      forgetLabel.hidden=false;
+    }else $("secret").value=secrets.get(a.id)||"";
     populateCapabilities(a);
     $("remove").hidden=!accounts.includes(a);
     $("edit").showModal();
@@ -210,6 +253,7 @@ export function initAccounts(saved, persist) {
     for (const {key,...model} of models) {
       const a={...model,id:uid(),oauth:editing.oauth===true && model.provider==="openrouter"};
       if(key)secrets.set(a.id,key);
+      if(key&&enteredInApi&&tabFor(a)==="api")typedKeys.add(a.id);
       added.push(a);
     }
     accounts.push(...added);
@@ -219,10 +263,12 @@ export function initAccounts(saved, persist) {
     update();
   }});
   $("provider").onchange=()=>populate(defaultAccount(presets.find(p=>p.id===$("provider").value)));
-  $("base").oninput=()=>$("secret").value="";
+  $("base").oninput=()=>{$("secret").value="";enteredInApi=false};
   $("remove").onclick=()=>{
     if(!confirm("Remove this account?")) return;
     secrets.delete(editing.id);
+    typedKeys.delete(editing.id);
+    receivedKeys.delete(editing.id);
     accounts.splice(accounts.indexOf(editing),1);
     $("edit").close();
     update();
@@ -244,10 +290,15 @@ export function initAccounts(saved, persist) {
     if (!label || !model) return alert("Enter a name and model ID.");
     const cliProfile=provider==="codex"?$("cliProfile").value.trim():"";
     if(cliProfile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile))return alert("Use letters, digits, hyphens or underscores for the profile ID.");
-    const key=$("keyLabel").hidden?"":$("secret").value.trim();
+    const keepKey=!forgetLabel.hidden&&!forget.checked&&!$("secret").value.trim()&&
+      editing.provider===provider&&editing.baseUrl===baseUrl&&
+      (typedKeys.has(editing.id)||(receivedKeys.has(editing.id)&&editing.model===model&&editing.label===label));
+    const key=keepKey?secrets.get(editing.id):$("keyLabel").hidden||forget.checked?"":$("secret").value.trim();
     if(editing.provider!==provider||editing.baseUrl!==baseUrl||(editing.cliProfile||"")!==cliProfile||
       (secrets.has(editing.id)&&secrets.get(editing.id)!==key)) {
       secrets.delete(editing.id);
+      typedKeys.delete(editing.id);
+      receivedKeys.delete(editing.id);
       const nextId=uid();
       if(selected===editing.id)selected=nextId;
       editing.id=nextId;
@@ -255,6 +306,7 @@ export function initAccounts(saved, persist) {
     if(key) secrets.set(editing.id,key);
     else secrets.delete(editing.id);
     if(provider!=="openrouter")delete editing.oauth;
+    if(enteredInApi&&key&&!keepKey&&!editing.oauth)typedKeys.add(editing.id);
     if(editing.provider!==provider||editing.model!==model) {
       delete editing.reasoningLevels;
       delete editing.supportsReasoning;
@@ -271,6 +323,7 @@ export function initAccounts(saved, persist) {
     update();
   };
   initOAuth({
+    addAPI:provider=>editor(create(provider)),
     show:()=>{
       page("models");
       tab="oauth";
@@ -278,12 +331,12 @@ export function initAccounts(saved, persist) {
       draw();
     },
     connect:(provider,key)=>{
-      const matches=accounts.filter(a=>a.provider===provider&&(provider==="codex"?!a.cliProfile:a.oauth));
+      const matches=accounts.filter(a=>a.provider===provider&&(isSubscription(provider)?!a.cliProfile:a.oauth));
       if(matches.length) {
         if(key)for(const a of matches)secrets.set(a.id,key);
         if(matches[0].enabled)selected=matches[0].id;
         update();
-      } else if(provider==="codex") {
+      } else if(isSubscription(provider)) {
         const profile=create(provider);
         accounts.push(profile);
         selected=profile.id;
@@ -297,6 +350,14 @@ export function initAccounts(saved, persist) {
     },
   });
   draw();
+  route.edit=id=>{
+    const a=accounts.find(item=>item.id===id);
+    page("models");
+    tab=a?tabFor(a):"oauth";
+    draw();
+    if(!$("settings").open)$("settings").showModal();
+    if(a)editor(a);
+  };
   route.accounts=()=>accounts.map(({id,label,model,modelLabel,provider,enabled,cliProfile})=>({id,label,model:modelLabel||model,provider,enabled,cliProfile}));
   route.profiles=()=>accounts.filter(a=>a.enabled).map(a=>({...a,key:secrets.get(a.id)||""}));
   return route;

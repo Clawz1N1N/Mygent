@@ -1,0 +1,31 @@
+#providerStrip{display:flex;position:relative;flex:none;align-items:center;gap:5px;padding:5px 14px;border-top:1px solid var(--border);font-size:12px;min-width:0}
+#providerStrip button{padding:4px 8px;font-size:12px}
+#providerStrip>button{flex:none;font-size:19px;line-height:1.15;color:var(--muted)}
+.providerList{display:flex;gap:7px;overflow:auto;scrollbar-width:thin;padding:3px;min-width:0}
+.providerChip{border:1px solid var(--border);border-radius:20px;flex:none;white-space:nowrap;gap:8px;background:var(--card);font-variant-numeric:tabular-nums}
+.providerChip[aria-expanded=true]{background:var(--hover)}
+.providerLabel{display:none}
+#providerStrip.expanded .providerLabel,.providerChip[aria-expanded=true] .providerLabel{display:inline}
+.providerMark{display:inline-grid;place-items:center;font-weight:700;font-size:12px;width:18px;height:18px}
+.providerMark svg{width:100%;height:100%}
+.providerIndicator{display:inline-flex;align-items:center;gap:6px}
+.providerIndicator+.providerIndicator{border-inline-start:1px solid var(--border);padding-inline-start:8px}
+.providerDot{display:inline-block;width:8px;height:8px;background:var(--muted);border-radius:50%}
+.providerDot[data-state=ok]{background:light-dark(#138354,#41d599)}
+.providerDot[data-state=error]{background:light-dark(#c92c26,#ff766b)}
+.providerDot[data-state=unknown]{background:light-dark(#b77207,#ffbe55)}
+.providerPanel{position:absolute;bottom:100%;z-index:2;background:var(--card);border-radius:15px;border:1px solid var(--border);box-shadow:0 7px 28px #18120220;max-height:50dvh;overflow:auto;overflow-wrap:anywhere;width:min(320px,100%);padding:12px 15px;font-size:13px}
+.providerDetail{display:grid;grid-template-columns:minmax(0,1fr) auto;border-top:1px solid var(--border);margin-top:8px;padding-top:5px}
+.providerDetail small{grid-column:1/-1}
+#providerStrip .providerDetail button:first-child{font-weight:600;padding-inline-start:0;overflow-wrap:anywhere}
+.providerDetail button+button,.oauthCard a{color:var(--accent)}
+.oauthCard{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid var(--border)}
+.oauthCard button{border:1px solid var(--border);border-radius:22px;justify-content:center;font-size:13px;padding:6px 14px}
+.oauthCard .providerMark{width:28px;height:28px;align-self:start}
+.oauthCard a,.oauthCard small{font-size:12px}
+#oauthOptions>[role=status]:not(:empty){padding:12px 0;color:var(--text)}
+@media(max-width:520px){
+  .oauthCard{grid-template-columns:auto minmax(0,1fr);gap:6px 12px}
+  .oauthCard button{grid-column:2;justify-self:start}
+  #providerStrip{padding-inline:5px}
+}

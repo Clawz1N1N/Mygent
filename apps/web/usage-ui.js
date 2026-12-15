@@ -1,7 +1,7 @@
 import {t} from './lang.js';
 import {$, node} from './ui.js';
 import {estimate, totals} from './usage.js';
-import {presets} from './providers.js';
+import {presets,isSubscription,readSubscription} from './providers.js';
 
 const number = new Intl.NumberFormat('en-US');
 const compact = new Intl.NumberFormat('en-US', {notation:'compact', maximumFractionDigits:1});
@@ -83,6 +83,7 @@ export function metadata(m, accounts) {
 }
 
 function windowName(w, key) {
+  if (w.description) return w.description;
   const mins = w.windowDurationMins;
   if (!mins) return key === 'primary' ? 'Primary window' : 'Secondary window';
   if (mins === 10080) return 'Week';
@@ -95,17 +96,17 @@ function used(w) {
 const windows = item => ['primary','secondary'].filter(k => item?.[k]).map(k => ({
   ...item[k], name:windowName(item[k], k),
 }));
-function subscription(box, state, refresh, label) {
+function subscription(box, state, refresh, label, provider) {
   const row = node('div', null, 'row');
   const button = node('button', state.checking ? 'Checking…' : 'Refresh', 'push');
   button.disabled = state.checking;
   button.onclick = refresh;
-  row.append(node('strong', 'ChatGPT · '+label), button);
+  row.append(node('strong', provider==='codex'?'ChatGPT · '+label:label), button);
   box.append(row);
   const status = state.status;
   if (state.error) box.append(node('small', state.error));
   if (!status) return;
-  const access = status.login !== 'chatgpt' ? 'Signed out of ChatGPT' :
+  const access = status.login === 'antigravity' ? 'Quota checked' : status.login !== 'chatgpt' ? 'Signed out of ChatGPT' :
     status.ordinaryUsageAllowed === false ? 'Requests blocked' :
     status.ordinaryUsageAllowed ? 'Requests permitted' : 'Access unconfirmed';
   box.append(node('small', join([access, 'Checked ' + full.format(state.at)])));
@@ -135,7 +136,7 @@ function accountDetails(a, records, limits) {
   const heading = node('summary', join([alias(a), a.enabled === false && 'disabled']));
   heading.append(node('small', records.length ? breakdown(totals(records)) : 'No requests · ' + a.model));
   section.append(heading);
-  if (a.provider === 'codex') {
+  if (isSubscription(a.provider)) {
     section.append(node('small', 'CLI profile · '+(a.cliProfile||'default login')));
   } else if (limits?.api.length) {
     section.append(node('strong', 'API limits remaining · ' + full.format(limits.at)));
@@ -259,10 +260,10 @@ export function initUsage(chats, current, route) {
   const connected = () => {
     const list = new Map();
     for (const a of route.accounts()) {
-      if (!a.enabled || a.provider !== 'codex') continue;
-      const key = a.cliProfile || '';
+      if (!a.enabled || !isSubscription(a.provider)) continue;
+      const key = a.provider==='antigravity'?'agy:':a.cliProfile || '';
       if (!sessions.has(key)) sessions.set(key, {});
-      if (!list.has(key)) list.set(key, {key, label:a.label, state:sessions.get(key)});
+      if (!list.has(key)) list.set(key, {key,provider:a.provider,label:a.label,state:sessions.get(key)});
     }
     return [...list.values()];
   };
@@ -275,7 +276,7 @@ export function initUsage(chats, current, route) {
     }
     const t = totals(records);
     const subscriptions = connected();
-    const summary = subscriptions.map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + used(w)).join(' · ')||'limits')).join(' | ');
+    const summary = subscriptions.filter(s=>s.provider==='codex').map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + used(w)).join(' · ')||'limits')).join(' | ');
     open.replaceChildren(node('span', breakdown(t, true), 'usage-wide'),
       node('span', '↓' + value(t,'input',compact) + ' ↑' + value(t,'output',compact) + ' C ' + value(t,'cached',compact), 'usage-narrow'));
     if (summary) open.append(node('small', 'Codex · ' + summary));
@@ -287,7 +288,7 @@ export function initUsage(chats, current, route) {
     if (active.length) body.append(node('small', 'This chat · ' + breakdown(totals(active))));
     body.append(chart(chats, chartState));
     body.append(node('p', 'Input includes cached tokens. ≈ marks estimates, ≥ marks partial cache counts and a dash marks missing data. Commands, imports and messages without statistics are excluded.'));
-    for(const entry of subscriptions)subscription(body,entry.state,()=>refresh(entry),entry.label);
+    for(const entry of subscriptions)subscription(body,entry.state,()=>refresh(entry),entry.label,entry.provider);
     body.append(node('h3', 'Accounts and models'));
     const groups = new Map(route.accounts().map(a => [a.id,{a, records:[]}]));
     for (const r of records) {
@@ -301,50 +302,62 @@ export function initUsage(chats, current, route) {
       body.append(el);
     }
   }
-  async function refresh({key, state:codex}) {
+  async function refresh({key, provider, state:codex}) {
     if (codex.checking) return;
+    const agy=provider==='antigravity';
+    const help=agy?'Open the local subscription host (node tools/subscriptions.mjs) and check agy login.':
+      'Start mygent codex and check your Codex CLI login.';
     if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') {
-      codex.error = 'Start mygent codex on your computer to check the subscription.';
+      codex.error = help;
+      route.healthChanged?.();
       return draw();
     }
     codex.error = '';
     codex.checking = true;
+    route.healthChanged?.();
     draw();
     try {
-      if (key&&!/^[a-zA-Z0-9_-]{1,40}$/.test(key)) throw Error();
-      const response = await fetch('/bridge/status'+(key?'/'+key:''), {
-        method:'POST', headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
-        body:'{}', redirect:'error', credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(15000),
-      });
-      if (response.status === 409) {
-        codex.error = 'Codex is busy. Refresh after the response.';
+      const {busy,status}=await readSubscription(provider,agy?'':key);
+      if (busy) {
+        codex.error = 'CLI busy. Refresh after the response.';
         return;
       }
-      const status = response.ok && (await response.json()).result;
       if (!status?.login) throw Error();
       codex.status = status;
       codex.at = Date.now();
     } catch {
-      codex.error = 'Could not refresh limits. Check that mygent codex is running and you are signed in to the CLI.';
+      codex.error = help;
     } finally {
       codex.checking = false;
+      if(codex.error)delete codex.status;
+      route.healthChanged?.();
       draw();
     }
   }
-  function onLimits(id, {codex:status, api}) {
+  route.subscription = (a,recheck=false) => {
+    const key=a.provider==='antigravity'?'agy:':a.cliProfile||'';
+    const entry=connected().find(item=>item.key===key);
+    if(entry&&recheck)refresh(entry);
+    return entry?.state;
+  };
+  function onLimits(id, {codex:status, api, httpStatus, refresh:recheck}) {
     const account=route.accounts().find(a=>a.id===id);
+    if(recheck&&account)route.subscription(account,true);
     if (status && account) {
       const profile=connected().find(item=>item.key===(account.cliProfile||''));
       if(profile) Object.assign(profile.state, {status,at:Date.now(),error:''});
+      route.healthChanged?.();
     }
+    if(httpStatus)route.httpStatus?.(id,httpStatus);
     if (api) rates.set(id, {api,at:Date.now()});
   }
   open.onclick = () => {
     dialog.showModal();
     draw();
-    for(const entry of connected())refresh(entry);
+    for(const entry of connected())if(!entry.state.at||Date.now()-entry.state.at>30000)refresh(entry);
   };
   window.addEventListener('mygent:accounts-changed', draw);
+  window.addEventListener('mygent:language', draw);
   draw();
   return {draw, onLimits};
 }
