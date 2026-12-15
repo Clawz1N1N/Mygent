@@ -92,12 +92,12 @@ function used(w) {
 const windows = item => ['primary','secondary'].filter(k => item?.[k]).map(k => ({
   ...item[k], name:windowName(item[k], k),
 }));
-function subscription(box, state, refresh) {
+function subscription(box, state, refresh, label) {
   const row = node('div', null, 'row');
   const button = node('button', state.checking ? 'Перевіряю…' : 'Оновити', 'push');
   button.disabled = state.checking;
   button.onclick = refresh;
-  row.append(node('strong', 'Підписка ChatGPT'), button);
+  row.append(node('strong', 'ChatGPT · '+label), button);
   box.append(row);
   const status = state.status;
   if (state.error) box.append(node('small', state.error));
@@ -133,7 +133,7 @@ function accountDetails(a, records, limits) {
   heading.append(node('small', records.length ? breakdown(totals(records)) : 'Без запитів · ' + a.model));
   section.append(heading);
   if (a.provider === 'codex') {
-    section.append(node('small', 'Профілі Codex використовують одну активну сесію CLI.'));
+    section.append(node('small', 'Профіль CLI · '+(a.cliProfile||'типовий вхід')));
   } else if (limits?.api.length) {
     section.append(node('strong', 'Залишок за лімітами API · ' + full.format(limits.at)));
     for (const l of limits.api) section.append(node('small', join([
@@ -156,8 +156,17 @@ function accountDetails(a, records, limits) {
 
 export function initUsage(chats, current, route) {
   const open = $('usageOpen'), dialog = $('usageDialog'), body = $('usageBody');
-  const codex = {}, rates = new Map();
-  const connected = () => route.accounts().some(a => a.enabled && a.provider === 'codex');
+  const sessions = new Map(), rates = new Map();
+  const connected = () => {
+    const list = new Map();
+    for (const a of route.accounts()) {
+      if (!a.enabled || a.provider !== 'codex') continue;
+      const key = a.cliProfile || '';
+      if (!sessions.has(key)) sessions.set(key, {});
+      if (!list.has(key)) list.set(key, {key, label:a.label, state:sessions.get(key)});
+    }
+    return [...list.values()];
+  };
   function draw() {
     const records = [], active = [];
     for (const chat of chats) for (const message of chat.messages) {
@@ -166,11 +175,11 @@ export function initUsage(chats, current, route) {
       if (chat === current()) active.push(...message.usage);
     }
     const t = totals(records);
-    const sub = connected();
-    const summary = sub && windows(codex.status).map(w => w.name + ' ' + used(w)).join(' · ');
+    const subscriptions = connected();
+    const summary = subscriptions.map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + used(w)).join(' · ')||'ліміти')).join(' | ');
     open.replaceChildren(node('span', breakdown(t, true), 'usage-wide'),
       node('span', '↓' + value(t,'input',compact) + ' ↑' + value(t,'output',compact) + ' К ' + value(t,'cached',compact), 'usage-narrow'));
-    if (sub) open.append(node('small', 'Codex · ' + (summary || 'ліміти')));
+    if (summary) open.append(node('small', 'Codex · ' + summary));
     open.title = join(['Використання токенів у збережених чатах', breakdown(t), summary && 'Використано ' + summary]);
     open.setAttribute('aria-label', open.title);
     if (!dialog.open) return;
@@ -178,7 +187,7 @@ export function initUsage(chats, current, route) {
     body.replaceChildren(node('strong','Усі збережені чати · Запитів ' + records.length), table(records));
     if (active.length) body.append(node('small', 'Цей чат · ' + breakdown(totals(active))));
     body.append(node('p', 'Кеш уже входить у вхід. ≈ позначає оцінку за довжиною тексту, ≥ — відому частину кешу, риска — відсутність даних. Команди, імпортовані повідомлення та повідомлення без статистики не враховано.'));
-    if (sub) subscription(body, codex, refresh);
+    for(const entry of subscriptions)subscription(body,entry.state,()=>refresh(entry),entry.label);
     body.append(node('h3', 'Акаунти й моделі'));
     const groups = new Map(route.accounts().map(a => [a.id,{a, records:[]}]));
     for (const r of records) {
@@ -192,8 +201,8 @@ export function initUsage(chats, current, route) {
       body.append(el);
     }
   }
-  async function refresh() {
-    if (codex.checking || !connected()) return;
+  async function refresh({key, state:codex}) {
+    if (codex.checking) return;
     if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') {
       codex.error = 'Для перевірки підписки запустіть mygent codex на комп’ютері.';
       return draw();
@@ -202,7 +211,8 @@ export function initUsage(chats, current, route) {
     codex.checking = true;
     draw();
     try {
-      const response = await fetch('/bridge/status', {
+      if (key&&!/^[a-zA-Z0-9_-]{1,40}$/.test(key)) throw Error();
+      const response = await fetch('/bridge/status'+(key?'/'+key:''), {
         method:'POST', headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
         body:'{}', redirect:'error', credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(15000),
       });
@@ -222,13 +232,17 @@ export function initUsage(chats, current, route) {
     }
   }
   function onLimits(id, {codex:status, api}) {
-    if (status) Object.assign(codex, {status,at:Date.now(),error:''});
+    const account=route.accounts().find(a=>a.id===id);
+    if (status && account) {
+      const profile=connected().find(item=>item.key===(account.cliProfile||''));
+      if(profile) Object.assign(profile.state, {status,at:Date.now(),error:''});
+    }
     if (api) rates.set(id, {api,at:Date.now()});
   }
   open.onclick = () => {
     dialog.showModal();
     draw();
-    refresh();
+    for(const entry of connected())refresh(entry);
   };
   window.addEventListener('mygent:accounts-changed', draw);
   draw();

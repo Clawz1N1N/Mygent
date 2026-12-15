@@ -7,6 +7,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import time
 
 
 ROOT = Path(__file__).resolve().parent
@@ -28,8 +29,18 @@ SHIZUKU = {
 def dependency(filename, url, expected):
     cached = BUILD / filename
     if not cached.exists():
-        with urlopen(url, timeout=60) as response:
-            data = response.read(2**20)
+        # Identical content-addressed artifacts on Maven Central and its Google mirror.
+        mirror = url.replace("https://repo.maven.apache.org/maven2/",
+                             "https://maven-central.storage-download.googleapis.com/maven2/")
+        for retry, source in enumerate([url, mirror, url, mirror]):
+            try:
+                with urlopen(source, timeout=60) as response:
+                    data = response.read(2**20)
+                break
+            except OSError:
+                if retry == 3:
+                    raise
+                time.sleep(2 ** retry)
         if hashlib.sha256(data).hexdigest() != expected:
             raise SystemExit(f"Unexpected download digest: {url}")
         cached.write_bytes(data)

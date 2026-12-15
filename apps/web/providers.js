@@ -211,7 +211,9 @@ export async function generate({ accounts, messages, signal, onStatus, onToken, 
       if (preset.id === 'codex') {
         if (globalThis.location?.hostname!=='127.0.0.1'||location.protocol!=='http:')
           throw new ProviderError('Доступно через настільний Mygent у режимі codex.')
-        const response=await fetch('/bridge/codex',{method:'POST',redirect:'error',credentials:'omit',
+        if(account.cliProfile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))throw new ProviderError('Некоректний ID профілю CLI.')
+        const path=account.cliProfile?'/bridge/codex/'+account.cliProfile:'/bridge/codex'
+        const response=await fetch(path,{method:'POST',redirect:'error',credentials:'omit',
           headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
           body:JSON.stringify(history),signal,cache:'no-store'})
         if(!response.ok)throw new ProviderError(response.status===409?'Попередній запит Codex ще триває.':'Запустіть mygent codex. Ліміт запиту 512 KiB.')

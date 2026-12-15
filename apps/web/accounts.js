@@ -108,6 +108,8 @@ export function initAccounts(saved, persist) {
     const current=++revision, local=a.provider==="local-hf";
     $("provider").value=a.provider;
     $("nickname").value=a.label;
+    $("cliLabel").hidden=a.provider!=="codex";
+    $("cliProfile").value=a.cliProfile||"";
     $("modelName").value=a.model;
     $("modelName").readOnly=local||["browser","codex"].includes(a.provider);
     $("modelName").parentElement.hidden=local;
@@ -162,8 +164,10 @@ export function initAccounts(saved, persist) {
     }
     const label=$("nickname").value.trim(), model=provider==="local-hf"?$("localModel").value:$("modelName").value.trim();
     if (!label || !model) return alert("Вкажіть назву й модель.");
+    const cliProfile=provider==="codex"?$("cliProfile").value.trim():"";
+    if(cliProfile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile))return alert("Вкажіть ідентифікатор профілю з латиниці, цифр, - або _.");
     const key=$("keyLabel").hidden?"":$("secret").value.trim();
-    if(editing.provider!==provider||editing.baseUrl!==baseUrl||
+    if(editing.provider!==provider||editing.baseUrl!==baseUrl||(editing.cliProfile||"")!==cliProfile||
       (secrets.has(editing.id)&&secrets.get(editing.id)!==key)) {
       secrets.delete(editing.id);
       const nextId=uid();
@@ -172,7 +176,7 @@ export function initAccounts(saved, persist) {
     }
     if(key) secrets.set(editing.id,key);
     else secrets.delete(editing.id);
-    Object.assign(editing,{provider,label,model,baseUrl,enabled:$("enabled").checked,fallback:$("fallback").checked});
+    Object.assign(editing,{provider,label,model,baseUrl,cliProfile,enabled:$("enabled").checked,fallback:$("fallback").checked});
     if(provider==="local-hf")editing.modelLabel=$("localModel").selectedOptions[0].text;
     else delete editing.modelLabel;
     if(!accounts.includes(editing)) {
@@ -183,7 +187,7 @@ export function initAccounts(saved, persist) {
     update();
   };
   draw();
-  route.accounts=()=>accounts.map(({id,label,model,modelLabel,provider,enabled})=>({id,label,model:modelLabel||model,provider,enabled}));
+  route.accounts=()=>accounts.map(({id,label,model,modelLabel,provider,enabled,cliProfile})=>({id,label,model:modelLabel||model,provider,enabled,cliProfile}));
   route.profiles=()=>accounts.filter(a=>a.enabled).map(a=>({...a,key:secrets.get(a.id)||""}));
   return route;
 }

@@ -8,7 +8,7 @@ const usage = [
   'Потрібні встановлений Codex CLI і чинний вхід ChatGPT через codex login.',
 ].join('\n');
 
-class BridgeError extends Error {}
+export class BridgeError extends Error {}
 
 function windows(bucket) {
   const result = {};
@@ -101,7 +101,7 @@ export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetai
 
   try {
     await request('initialize', {
-      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.1.0' }, capabilities: null,
+      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.2.0' }, capabilities: null,
     });
     send({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
