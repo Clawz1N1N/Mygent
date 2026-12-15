@@ -32,8 +32,29 @@ try{
     }
   }
   page.setDefaultTimeout(20000)
-  await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
-  await page.waitForSelector('#offlineState[data-ready=true]',{timeout:120000})
+  // Distinguish a browser navigation stall from an offline installation error.
+  // Log only static asset paths, never provider URLs, headers or query strings.
+  const pending=new Set()
+  const track=r=>{
+    const asset=new URL(r.url())
+    if(asset.origin===origin)pending.add(r)
+  }
+  const finish=r=>pending.delete(r)
+  context.on('request',track)
+  context.on('requestfinished',finish)
+  context.on('requestfailed',finish)
+  try{
+    await page.goto(url,{waitUntil:'domcontentloaded',timeout:60000})
+    await page.waitForSelector('#offlineState[data-ready=true]',{timeout:120000})
+  }catch(error){
+    console.error('Pending shell requests',Array.from(pending,r=>new URL(r.url()).pathname))
+    console.error('Shell state',await page.evaluate(()=>[document.readyState,document.querySelector('#offlineState')?.textContent]).catch(()=>'unavailable'))
+    throw error
+  }finally{
+    context.off('request',track)
+    context.off('requestfinished',finish)
+    context.off('requestfailed',finish)
+  }
   const version=(await readFile('apps/web/sw.js','utf8')).match(/version=prefix\+'([a-f0-9]+)'/)[1]
   const cached=await page.evaluate(async()=>Promise.all((await caches.keys()).map(async key=>[key,(await (await caches.open(key)).keys()).length])))
   console.log(url,cached)
