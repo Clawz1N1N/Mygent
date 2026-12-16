@@ -38,7 +38,7 @@ test('An opted-in backup sends only encrypted profiles, stops on request and def
   await page.click('#devices')
   const box=page.locator('[data-hub=backups]')
   await box.getByText('Workspace backup and schedule',{exact:true}).click()
-  await box.getByLabel('Service',{exact:true}).selectOption('custom')
+  await box.getByRole('combobox',{name:'Service',exact:true}).selectOption('custom')
   const passphrase='archive-fixture-phrase'
   await box.getByLabel('File URL or ID').fill(endpoint)
   await box.getByLabel('Archive password').fill(passphrase)

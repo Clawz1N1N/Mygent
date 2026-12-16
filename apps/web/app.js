@@ -1,3 +1,4 @@
+import {actionLabels} from './action-labels.js'
 import {initUpdates} from './updates.js'
 import {initQuotes,withQuotes} from './quotes.js'
 import {initParticipants} from './participants.js'
@@ -63,7 +64,7 @@ const quotes=initQuotes({
     if(files.length||composerTools.attached()||workspaceAccess()){
       if(!confirm("Opening a side chat will detach local files and folder access. Continue?"))return false;
     }
-    const chat={id:uid(),title:document.documentElement.lang==="uk"?"Бічний чат":"Side chat",
+    const chat={id:uid(),title:actionLabels().side,
       projectId:current.projectId||"",parentReply:{chat:q.chat,index:q.index},messages:[],updated:Date.now()};
     chats.push(chat);
     persist(chat);

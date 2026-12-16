@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {fileURLToPath} from 'node:url'
 import {chromium} from 'playwright-core'
+import {plannerPrompt,plannerPromptFor} from '../apps/web/device-plan.js'
 
 const url=process.env.MYGENT_TEST_URL
 const shell=new URL(url||'http://127.0.0.1:19931/')
@@ -194,11 +195,13 @@ test('Verified WebRTC clients can continue a named coordinator chat after an app
         return route.abort()
       }
       const {messages,model}=request.postDataJSON()
-      const planning=messages[0].content.includes('read-only step')
+      const planning=messages[0].content.startsWith(plannerPrompt)
       let content
       if(planning){
-        plans.push(JSON.parse(messages.at(-1).content))
-        content=JSON.stringify(plans.length===1?{device:1,tool:'device'}:{device:0})
+        const input=JSON.parse(messages.at(-1).content)
+        assert.equal(messages[0].content,plannerPromptFor(input.devices))
+        plans.push(input)
+        content=JSON.stringify({steps:plans.length===1?[{device:1,tool:'device'}]:[]})
       }else{
         calls.push({messages,model})
         content=calls.length===1?answer:summary

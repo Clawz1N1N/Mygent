@@ -50,7 +50,7 @@ function features(kernelReady){
   add('android-control','Android app testing','mobile.js','Reviewed testing on selected Android development apps.',native&&device==='Android'?'Android host':'Android required')
   add('strip','Provider status','provider-strip.js','Availability and subscription quota checks.')
   add('kernel','WebAssembly kernel','kernel.js, kernel.wasm, standard.json','Resolves dependencies and checks module permissions.',kernelReady?'Loaded':'Not ready')
-  add('workspace','Workspace and navigation','app.js, workspace.js, ui.js, panels.js, lang.js','Workspace preferences and local language settings.')
+  add('workspace','Workspace and navigation','app.js, workspace.js, ui.js, panels.js, lang.js, action-labels.js','Workspace preferences and local language settings.')
   add('drafts','Unsent messages','drafts.js, quotes.js','Local drafts for each chat and project. No file contents or mesh uploads.')
   add('plugin-studio','Plugin Studio','plugin-studio.js','Draft and review plugin packages before installing them.')
   add('activity','Live task activity','activity.js','Local stop controls and opt-in status notifications.')

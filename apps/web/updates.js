@@ -1,3 +1,4 @@
+import {actionLabels} from './action-labels.js'
 import {$} from './ui.js'
 
 const msg=(en,uk)=>document.documentElement.lang==='uk'?uk:en
@@ -38,7 +39,7 @@ export function initUpdates({idle,save}){
   const current=()=>msg('You have the current version.','Установлено актуальну версію.')
   const releasesLabel=()=>msg('Open releases','Відкрити випуски')
   function label(){
-    check.textContent=ios?releasesLabel():msg('Check for updates','Перевірити оновлення')
+    check.textContent=ios?releasesLabel():actionLabels().update
   }
   label()
   window.addEventListener('mygent:language',label)

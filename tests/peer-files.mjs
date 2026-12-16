@@ -56,7 +56,7 @@ test('Project tree and binary over the legacy 5 MiB limit survive windowed trans
   const files=[source('app/src/é.txt','🐞'),source('app/out/build.apk',binary),source('other/empty','')]
   await sender.offer(there,files)
   await receiver.accept()
-  await t.waitFor(()=>tx.at(-1)?.state===null,{timeout:15000})
+  await t.waitFor(()=>assert.equal(tx.at(-1)?.state,null),{timeout:15000})
   assert.match(tx.at(-1).text,/verified 3 files/)
   assert.ok(sent.filter(p=>p.op==='data').length>320)
   const {state}=rx.at(-1)
@@ -89,7 +89,7 @@ test('Corrupt and out-of-order blocks never appear as verified downloads',async 
     const {sender,receiver,rx,there}=peers(t,p=>p.op==='data'?{...p,...patch}:p)
     await sender.offer(there,[source('main','abc')])
     await receiver.accept()
-    await t.waitFor(()=>rx.at(-1)?.state===null)
+    await t.waitFor(()=>assert.equal(rx.at(-1)?.state,null))
     assert.match(rx.at(-1).text,/digest mismatch|Invalid transfer/)
   }
 })
@@ -104,6 +104,6 @@ test('Disconnect cancels a pending offer and releases the slot',async t=>{
   assert.equal(tx.at(-1).state,null)
   await sender.offer(there,batch)
   await receiver.accept()
-  await t.waitFor(()=>rx.at(-1)?.state?.phase==='saved')
+  await t.waitFor(()=>assert.equal(rx.at(-1)?.state?.phase,'saved'))
   assert.equal(rx.at(-1).state.files[0].size,0)
 })

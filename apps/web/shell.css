@@ -207,7 +207,7 @@ button{text-align:start}
 .deviceJourney small{display:block;margin-top:2px}
 
 #quoteActions{position:fixed;z-index:80;display:flex;flex-wrap:wrap;padding:3px;border:1px solid var(--border);border-radius:12px;background:var(--card);box-shadow:0 5px 25px #0004;user-select:none}
-#quoteActions button{font-size:13px;padding:8px 10px;white-space:nowrap}
+#quoteActions button{font-size:13px;padding:8px 10px;white-space:normal;overflow-wrap:anywhere}
 #quoteActions button+button{border-inline-start:1px solid var(--border)}
 #quoteBack{font-size:13px;color:var(--accent);flex:none}
 #quoteTray{max-height:min(19dvh,150px);overflow:auto}

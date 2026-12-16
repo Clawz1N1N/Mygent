@@ -53,8 +53,8 @@ final class ActivityPlugin: NSObject, UNUserNotificationCenterDelegate {
             let ids = notifications.map { $0.request.identifier }
             Task { @MainActor in
                 guard let self else { return }
-                let current = Set(tasks.values.map { Self.prefix + $0.token })
-                center.removeDeliveredNotifications(withIdentifiers: ids.filter {
+                let current = Set(self.tasks.values.map { Self.prefix + $0.token })
+                self.center.removeDeliveredNotifications(withIdentifiers: ids.filter {
                     $0.hasPrefix(Self.prefix) && !current.contains($0)
                 })
             }

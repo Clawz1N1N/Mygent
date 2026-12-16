@@ -146,6 +146,7 @@ dependencies = [
  "include_dir",
  "mygent-kernel",
  "serde_json",
+ "sha2",
  "tiny_http",
 ]
 

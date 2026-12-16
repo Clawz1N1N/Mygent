@@ -1,3 +1,4 @@
+import {actionLabels} from './action-labels.js'
 import {$,node} from './ui.js'
 
 const label=(en,uk)=>document.documentElement.lang==='uk'?uk:en
@@ -69,9 +70,9 @@ export function initQuotes({chat,openSide,jump,notify,idle}){
     input.focus()
   }
   function draw(){
-    add.textContent=label('Add to chat','Додати в чат')
-    side.textContent=label('Ask in side chat','Запитати в окремому чаті')
-    back.textContent=label('↩ Source','↩ Джерело')
+    add.textContent=actionLabels().add
+    side.textContent=actionLabels().ask
+    back.textContent='↩ '+actionLabels().source
     back.hidden=!chat()?.parentReply
     tray.replaceChildren()
     for(const [i,q] of items.entries()){
@@ -81,7 +82,7 @@ export function initQuotes({chat,openSide,jump,notify,idle}){
       excerpt.dir='auto'
       excerpt.title=q.text
       excerpt.onclick=()=>{if(idle())jump(q)}
-      remove.setAttribute('aria-label',label('Remove quote','Видалити цитату'))
+      remove.setAttribute('aria-label',actionLabels().remove)
       remove.onclick=()=>{if(idle()){items.splice(i,1);changed();input.focus()}}
       row.append(excerpt,remove)
       tray.append(row)
@@ -116,7 +117,7 @@ export function initQuotes({chat,openSide,jump,notify,idle}){
       for(const q of cleanQuotes(list)){
         const quote=node('blockquote',q.text,'replyQuote')
         quote.dir='auto'
-        const source=node('button',label('View source','Переглянути джерело'))
+        const source=node('button',actionLabels().source)
         source.onclick=()=>{if(idle())jump(q)}
         quote.append(source)
         el.append(quote)
