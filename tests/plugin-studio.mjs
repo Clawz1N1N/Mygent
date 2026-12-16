@@ -35,7 +35,7 @@ test('Studio emits ABI 1 modules that transform only ASCII within page 31',async
   const memory=new WebAssembly.Memory({initial:32,maximum:32})
   const {exports}=await WebAssembly.instantiate(module,{env:{memory}})
   const data=new Uint8Array(memory.buffer,31*65536)
-  for(const [input,expected] of [['',''],['a b Київ 😀','A-B Київ 😀'],['a'.repeat(65536),'A'.repeat(65536)]]){
+  for(const [input,expected] of [['',''],['a b Київ 😀','A-B-Київ-😀'],['a'.repeat(65536),'A'.repeat(65536)]]){
     const bytes=new TextEncoder().encode(input)
     data.set(bytes)
     assert.equal(exports.transform(bytes.length),bytes.length)

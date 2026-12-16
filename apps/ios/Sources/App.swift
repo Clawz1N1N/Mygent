@@ -151,6 +151,10 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
             return ["message": "Downloading to Files → On My Device → Mygent. Keep the app open."]
         case "cancel":
             models.cancel()
+        case "update":
+            guard let url = URL(string: "https://github.com/Clawz1N1N/Mygent/releases/latest")
+            else { return ["error": "Release address unavailable"] }
+            UIApplication.shared.open(url)
         case "settings":
             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
         case "share":

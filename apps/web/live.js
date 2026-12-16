@@ -1,5 +1,5 @@
 import {quickReply,enqueue,discardIncoming,initReceipts} from './live-inbox.js'
-import {checks,plannerPrompt,parsePlan,platform} from './device-plan.js'
+import {checks,plannerPromptFor,parsePlan,platform} from './device-plan.js'
 import {initRemoteConsole,setControls} from './remote-console.js'
 import {canRunDesktopCheck,runDesktopCheck} from './desktop-test.js'
 import {canRunAndroidCheck,runAndroidCheck} from './mobile.js'
@@ -803,7 +803,7 @@ export async function chooseStep({messages,signal,invoke,onStep}){
   if(!devices.length)return
   report('plan','Choosing devices on '+options.name)
   const context=messages.filter(m=>m.role!=='system').slice(-5).map(m=>({...m,content:m.content.slice(0,1500)}))
-  const response=await invoke([{role:'system',content:plannerPrompt},{role:'user',content:JSON.stringify({devices,context})}])
+  const response=await invoke([{role:'system',content:plannerPromptFor(devices)},{role:'user',content:JSON.stringify({devices,context})}])
   signal.throwIfAborted()
   const plan=parsePlan(response.text,devices)
   const instruction=note=>{messages[0].content+='\n'+note}

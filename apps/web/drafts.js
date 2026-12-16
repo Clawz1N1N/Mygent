@@ -28,8 +28,8 @@ export function removeDraft(key){
   memory.delete(key)
   try{localStorage.removeItem(key)}catch{}
 }
-export function hasDraft(key){return !!read(key)?.text}
-export function initDrafts(input,mode,notify){
+export function hasDraft(key){const item=read(key);return !!(item?.text||item?.quotes?.length)}
+export function initDrafts(input,mode,notify,quotes){
   let key=newKey(),failed=false
   const enabled=document.getElementById('keepDrafts'),clear=document.getElementById('clearDrafts')
   const uk=()=>document.documentElement.lang==='uk'
@@ -37,7 +37,7 @@ export function initDrafts(input,mode,notify){
   function settings(){
     enabled.checked=persistent()
     enabled.nextElementSibling.textContent=say('Save unsent messages on this device','Зберігати ненадіслані повідомлення на цьому пристрої')
-    document.getElementById('draftNote').textContent=say('Drafts use unencrypted local storage. Only text and mode are retained.','Локально зберігаються лише текст і режим. Чернетки не шифруються.')
+    document.getElementById('draftNote').textContent=say('Drafts use unencrypted local storage. Text, selected excerpts and mode are retained.','Локально зберігаються текст, цитати й режим. Чернетки не шифруються.')
     clear.textContent=say('Clear message drafts','Видалити чернетки повідомлень')
   }
   enabled.onchange=()=>{
@@ -55,15 +55,15 @@ export function initDrafts(input,mode,notify){
     if(!confirm(say('Delete all unsent message drafts on this device, including this one?','Видалити всі чернетки на цьому пристрої разом із поточною?')))return
     memory.clear()
     if(!clearStorage())notify(say('Storage unavailable. Check site data.','Сховище недоступне. Перевірте дані сайту.'))
-    if(!input.readOnly){input.value='';input.dispatchEvent(new Event('input'))}
+    if(!input.readOnly){quotes.set([]);input.value='';input.dispatchEvent(new Event('input'))}
     window.dispatchEvent(new Event('mygent:drafts'))
   }
   settings()
   window.addEventListener('mygent:language',settings)
   function save(){
     if(input.readOnly)return
-    if(!input.value){removeDraft(key);return}
-    const data={text:input.value,mode:mode.value,at:Date.now()}
+    if(!input.value&&!quotes.get().length){removeDraft(key);return}
+    const data={text:input.value,quotes:quotes.get(),mode:mode.value,at:Date.now()}
     if(!persistent()){memory.set(key,data);return}
     try{
       localStorage.setItem(key,JSON.stringify(data))
@@ -79,6 +79,7 @@ export function initDrafts(input,mode,notify){
   function open(chat,project){
     key=chat?chatKey(chat.id):newKey(project)
     const item=read(key)
+    quotes.set(item?.quotes)
     input.value=item?.text||''
     if(item&&[...mode.options].some(o=>o.value===item.mode)){
       mode.value=item.mode
@@ -86,7 +87,7 @@ export function initDrafts(input,mode,notify){
     }
   }
   input.addEventListener('input',save)
-  mode.addEventListener('change',()=>{if(input.value)save()})
+  mode.addEventListener('change',()=>{if(input.value||quotes.get().length)save()})
   return {
     open,save,
     resume(entries){
@@ -100,10 +101,10 @@ export function initDrafts(input,mode,notify){
       if(project)return [null,project.id]
       return null
     },
-    erase(){removeDraft(key)},
-    sent(chat){removeDraft(key);if(chat)key=chatKey(chat.id)},
+    erase(){removeDraft(key);quotes.set([])},
+    sent(chat){removeDraft(key);quotes.set([]);if(chat)key=chatKey(chat.id)},
     resetProject(project){
-      if(key===newKey(project)){key=newKey();input.value=read(key)?.text||''}
+      if(key===newKey(project))open(null)
     }
   }
 }

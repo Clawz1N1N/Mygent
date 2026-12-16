@@ -26,8 +26,33 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26
+      - run: cargo build --locked --release -p mygent
+      - name: Preserve Unix executable permissions
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          name=$(printf '%s-%s' "$RUNNER_OS" "$RUNNER_ARCH" | tr '[:upper:]' '[:lower:]')
+          tar -czf "mygent-$name.tar.gz" -C target/release mygent
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mygent-${{ runner.os }}-${{ runner.arch }}
+          path: ${{ runner.os == 'Windows' && 'target/release/mygent.exe' || 'mygent-*.tar.gz' }}
+          if-no-files-found: error
+      - run: npm ci --ignore-scripts
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: node node_modules/playwright-core/cli.js install chromium --only-shell
+      - run: node tools/verify.mjs
+      - run: node tools/smoke.mjs
+  ios:
+    runs-on: macos-26-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Verify and extract XcodeGen 2.49.1
-        if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}
         run: |
           curl --proto '=https' --proto-redir '=https' --fail --location --retry 3 --max-time 90 \
@@ -36,20 +61,38 @@ jobs:
           unzip -q xcodegen.zip
           ./xcodegen/bin/xcodegen --version
       - name: Compile the native iOS application for Simulator
-        if: runner.os == 'macOS'
         working-directory: apps/ios
         run: |
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate --spec project.yml
-          xcodebuild -quiet -project Mygent.xcodeproj -scheme Mygent -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-          test -s build/Build/Products/Debug-iphonesimulator/Mygent.app/web/kernel.wasm
-      - run: npm ci --ignore-scripts
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace
-      - run: cargo build --locked --release -p mygent
-      - run: node node_modules/playwright-core/cli.js install chromium --only-shell
-      - run: node tools/verify.mjs
-      - run: node tools/smoke.mjs
+          xcodebuild -quiet -project Mygent.xcodeproj -scheme Mygent -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO build
+          app=build/Build/Products/Debug-iphonesimulator/Mygent.app
+          test -s "$app/web/kernel.wasm"
+          test -x "$app/PlugIns/MygentActivity.appex/MygentActivity"
+          ditto -c -k --keepParent "$app" Mygent-simulator-unsigned.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mygent-ios-simulator-unsigned
+          path: apps/ios/Mygent-simulator-unsigned.zip
+          if-no-files-found: error
+          compression-level: 0
+      - name: Archive iOS device application and widget for local signing
+        working-directory: apps/ios
+        run: |
+          xcodebuild -quiet -project Mygent.xcodeproj -scheme Mygent -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build -archivePath "$PWD/build/Mygent.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+          app=build/Mygent.xcarchive/Products/Applications/Mygent.app
+          test -s "$app/web/kernel.wasm"
+          xcrun lipo "$app/Mygent" -verify_arch arm64
+          xcrun lipo "$app/PlugIns/MygentActivity.appex/MygentActivity" -verify_arch arm64
+          ditto -c -k --keepParent build/Mygent.xcarchive Mygent-device-unsigned.xcarchive.zip
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mygent-ios-device-unsigned
+          path: apps/ios/Mygent-device-unsigned.xcarchive.zip
+          if-no-files-found: error
+          compression-level: 0
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 18
@@ -61,4 +104,10 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           python3 apps/android/build.py
-          python3 apps/ios/test_lab.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mygent-android-debug
+          path: apps/android/build/mygent-debug.apk
+          if-no-files-found: error
+          compression-level: 0
+      - run: python3 apps/ios/test_lab.py

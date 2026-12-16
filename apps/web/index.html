@@ -214,7 +214,11 @@
         <div id="activitySettings"></div>
         <details><summary>Prompt extensions</summary><p>Enable instructions or tools from trusted installed plugins. Each version requires separate approval.</p><div id="promptAddons"></div></details>
         <button id="policyLink" data-icon="shield">Privacy and controls</button>
-        <small>Mygent 0.3.0</small>
+        <section id="updates">
+          <div class="row"><strong>Mygent 0.4.0</strong><button id="checkUpdate" type="button" class="push">Check for updates</button></div>
+          <output id="updateStatus" aria-live="polite"></output>
+          <button id="applyUpdate" type="button" class="primary" hidden></button>
+        </section>
       </section>
     </div>
   </div>

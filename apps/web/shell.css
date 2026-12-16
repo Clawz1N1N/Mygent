@@ -205,3 +205,21 @@ button{text-align:start}
 .deviceJourney ol{padding-inline-start:24px}
 .deviceJourney li{margin-block:7px;overflow-wrap:anywhere}
 .deviceJourney small{display:block;margin-top:2px}
+
+#quoteActions{position:fixed;z-index:80;display:flex;flex-wrap:wrap;padding:3px;border:1px solid var(--border);border-radius:12px;background:var(--card);box-shadow:0 5px 25px #0004;user-select:none}
+#quoteActions button{font-size:13px;padding:8px 10px;white-space:nowrap}
+#quoteActions button+button{border-inline-start:1px solid var(--border)}
+#quoteBack{font-size:13px;color:var(--accent);flex:none}
+#quoteTray{max-height:min(19dvh,150px);overflow:auto}
+.quoteChip,.replyQuote{border-inline-start:3px solid var(--accent);background:var(--panel);border-radius:6px;margin:5px 0;padding:4px 8px;font-size:13px}
+.quoteChip{display:flex;gap:4px;align-items:center}
+.quoteChip button:first-child{min-width:0;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:start;flex:1}
+.quoteChip button:last-child{font-size:18px}
+.replyQuote{white-space:pre-wrap;overflow-wrap:anywhere;max-height:12rem;overflow:auto;color:var(--muted)}
+.replyQuote button{color:var(--accent);font-size:12px;display:block}
+.sourceHighlight{outline:2px solid var(--accent);outline-offset:3px;border-radius:12px}
+@media(pointer:coarse){#quoteActions button{min-height:42px}}
+
+#updates{border-top:1px solid var(--border);padding-block:12px;margin-top:12px}
+#updates output{display:block;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere;margin:6px 0}
+#updates .row{flex-wrap:wrap}

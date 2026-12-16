@@ -111,7 +111,9 @@ pub fn handle(mut req: Request, addr: &str) {
         if selection.as_ref().is_some_and(|id| {
             id.len() > 120
                 || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
-                || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/+-".contains(&b))
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._:/+-".contains(&b))
         }) {
             let _ = req.respond(Response::empty(400));
             return;

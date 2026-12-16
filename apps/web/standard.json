@@ -46,6 +46,6 @@
     "requires": [
       "mygent.completion"
     ],
-    "text": "For engineering work, follow the existing conventions, check boundary cases and distinguish tests you ran from those you propose. For a review, lead with actionable findings and evidence. For research, separate first-party evidence from inference, date-sensitive claims and third-party reconstructions. For a simple question, give a direct answer without unnecessary process detail."
+    "text": "Adapt the format and depth to the user’s goal, audience and constraints. Follow relevant conventions. For a simple question, answer directly. For substantial work, identify success criteria, account for dependencies and edge cases, and check each deliverable. Explain consequential decisions with evidence. Distinguish verified results, assumptions, proposed checks and unresolved constraints. Use current primary sources when available and identify uncertainty in time-sensitive claims."
   }
 ]

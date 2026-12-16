@@ -182,7 +182,7 @@ export async function connectMcp(address,token,request=fetch){
       }
     }finally{await reader.cancel().catch(()=>{})}
   }
-  const init=await send('initialize',{protocolVersion:version,clientInfo:{name:'Mygent',version:'0.3.0'},capabilities:{}})
+  const init=await send('initialize',{protocolVersion:version,clientInfo:{name:'Mygent',version:'0.4.0'},capabilities:{}})
   if(!['2025-03-26','2025-06-18','2025-11-25'].includes(init.protocolVersion))throw Error('Unsupported MCP version')
   version=init.protocolVersion
   await send('notifications/initialized',{},true)

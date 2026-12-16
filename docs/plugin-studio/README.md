@@ -2,7 +2,7 @@
 
 Choose **Plugin Studio** in the chat mode selector to ask a connected model to draft one plugin. A text-only model is enough. Include the trigger, expected input, result, one example and a condition under which the plugin should stop. The authoring instructions come from the bundled [creator skill](SKILL.md). Existing chat history, enabled instructions and selected model routing still apply.
 
-For example, ask “Create a command that turns a supplied product issue into reproducible steps, actual behavior and missing evidence. Never guess the version.” Then choose **Review plugin** under the reply.
+Describe the intended behavior in your own terms. Specify any required environment or integration explicitly. Keep variable details as inputs so the plugin can be reused. Choose **Review plugin** under the reply.
 
 **+ → Plugin Studio** also works without a provider. Start with a built-in example or load an exported JSON recipe. Edit the source, choose **Review package** and read the exact generated instructions or character map recipe. The preview reports the package size and SHA-256. Editing invalidates the preview. A malformed model response can be opened in the editor for repair.
 

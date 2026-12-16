@@ -49,3 +49,8 @@ self.addEventListener('notificationclick',event=>{
 self.addEventListener('notificationclose',event=>{
   if(event.notification.data?.role==='observer')event.waitUntil(activityAction(event,'dismiss-activity'))
 })
+
+self.addEventListener('message',event=>{
+  if(event.data?.type!=='mygent-activate-update'||!event.source?.url?.startsWith(scope))return
+  event.waitUntil(self.skipWaiting())
+})

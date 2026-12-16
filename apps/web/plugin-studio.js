@@ -28,13 +28,9 @@ In Agent mode, current tool instructions describe authorized attachments, projec
 
 Return exactly one JSON object in plain text. No Markdown wrapper or commentary. Use a stable lowercase ASCII id starting with a letter, then letters, digits or hyphens, up to 64 characters. Use one descriptive line under 240 characters. Write user-facing content in the user's language. Keep the entire recipe below 32 KiB in UTF-8.
 
-For skill, command or agent include exactly id, kind, description, body. The body is Markdown without YAML front matter. Write when to use it, expected inputs, numbered actions, expected output, checks, an example and what to do when blocked. Prefer specific steps that can be followed without assumed access. Keep the body under 16 KiB. Example structure:
+For skill, command or agent include exactly id, kind, description, body. The body is Markdown without YAML front matter, up to 16 KiB. Specify activation, inputs, ordered actions, output, checks and what to do when blocked. Derive requirements from the request. Use input placeholders for details that can vary. Avoid assuming any particular scenario, language, account, platform, path or tool unless explicitly required. Escape line breaks in JSON strings.
 
-{"id":"issue-review","kind":"command","description":"Triage a supplied issue","body":"Review $ARGUMENTS using only supplied evidence.\n1. State the observed failure and expected behavior.\n2. Give reproduction steps and cite the evidence.\n3. Separate hypotheses from confirmed facts.\nReturn a short checklist. Verify each claim against the report. For a blank report, request the missing symptoms."}
-
-For transform include exactly id, kind, description, steps, examples. Give 1–16 ordered steps. Use strings upper, lower or rot13 for ASCII letters, or an object {"from":"a","to":"b"} for one printable ASCII character substitution. All other characters, including non-ASCII text, pass through unchanged. Give 1–8 exact examples including an edge case. Each input and output is at most 1,024 UTF-8 bytes.
-
-{"id":"code-label","kind":"transform","description":"Normalize short code labels","steps":["upper",{"from":" ","to":"-"}],"examples":[{"input":"hello One","output":"HELLO-ONE"},{"input":"Київ","output":"Київ"}]}
+For transform include exactly id, kind, description, steps, examples. Give 1–16 ordered steps. Each step is the string upper, lower or rot13 for ASCII letters, or an object with exactly from and to, each a single printable ASCII character. Unmatched characters and non-ASCII text pass through unchanged. Give 1–8 examples derived from the requested mapping, including a boundary case. Each example has exactly input and output, both strings up to 1,024 UTF-8 bytes. Apply every step in order to every matching character.
 
 If an action needs unsupported platform hooks, deliver a skill that describes the supported portion, lists the missing capability explicitly and tells the user where to stop. Never impersonate an unavailable integration. Review the recipe for clarity, valid JSON, safe defaults and the requested outcome before returning it.`
 
@@ -159,10 +155,10 @@ export async function prepareRecipe(raw){
 }
 
 const samples={
-  skill:{kind:'skill',id:'meeting-notes',description:'Turn supplied meeting notes into decisions and open questions.',body:'Use when the user shares meeting notes.\n1. List confirmed decisions and owners.\n2. Separate pending questions.\n3. Check each name and due date against the notes. Mark missing values as unknown.\nReturn a short action list. If no notes were supplied, request them.'},
-  command:{kind:'command',id:'rewrite',description:'Rewrite a short passage in plain language.',body:'Rewrite $ARGUMENTS for a general audience. Preserve dates and names. Return the revised passage and flag any ambiguous terms.'},
-  agent:{kind:'agent',id:'reviewer',description:'Review supplied changes for reliability.',body:'Work as a reviewer. Read the supplied changes, identify what could break, and prioritize concrete evidence. Return findings and verification steps to the project owner. Stop if the relevant source is missing.'},
-  transform:{kind:'transform',id:'code-label',description:'Normalize short ASCII labels.',steps:['upper',{from:' ',to:'-'}],examples:[{input:'city hall',output:'CITY-HALL'},{input:'Київ',output:'Київ'}]}
+  skill:{kind:'skill',id:'task-guide',description:'Carry out a request against its stated success criteria.',body:'Use for a task with a defined outcome.\n1. Identify the requested result and constraints.\n2. Use relevant evidence and authorized tools.\n3. Check the result against each requirement.\nReturn the deliverable and any limitations. Ask only for information essential to proceed.'},
+  command:{kind:'command',id:'summarize',description:'Extract the essential information from supplied content.',body:'Summarize $ARGUMENTS in the requested format. Preserve material facts, constraints and uncertainties. If the input is missing, ask for it.'},
+  agent:{kind:'agent',id:'reviewer',description:'Evaluate a result against the original requirements.',body:'Compare the supplied result with the stated goal. Identify discrepancies, explain their impact and recommend corrections. Distinguish evidence from assumptions. Flag any requirements you cannot assess.'},
+  transform:{kind:'transform',id:'ascii-uppercase',description:'Uppercase ASCII letters while preserving other characters.',steps:['upper'],examples:[{input:'aZ1',output:'AZ1'},{input:'',output:''}]}
 }
 
 const key='mygent.studio.drafts.v1'

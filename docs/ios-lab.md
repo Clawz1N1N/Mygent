@@ -2,6 +2,15 @@
 
 Mygent includes two Swift plugins. [WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated local XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects an installed guest. The plugins compile into Mygent. The signed WebDriverAgent (WDA) runner and LiveContainer itself are independent, optional programs. WDA can test an ordinary development build with **no LiveContainer installed**.
 
+## Download an iOS build
+
+Open [Cross-platform tests](https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml) and choose the run for your commit. Each iOS artifact has a second ZIP inside the download to preserve executable permissions and the bundle structure. Expand both on macOS. Both products include the MygentActivity extension and bundled web client.
+
+* **mygent-ios-simulator-unsigned** contains a Debug `Mygent.app`. With an iOS 18 or newer compatible simulator booted, run `xcrun simctl install booted Mygent.app`, then `xcrun simctl launch booted local.mygent.app`.
+* **mygent-ios-device-unsigned** contains a Release `Mygent.xcarchive` for arm64. Installation on an iPhone or iPad requires signing the extension and containing application with valid provisioning profiles. For a personal development build, generate the Xcode project from this commit, select your team on both targets, assign unique bundle IDs with the widget ID prefixed by the app ID, and use Xcode to run on your paired device.
+
+These artifacts are produced after compilation and may be available while other tests are still running. Check the complete workflow result before you use a build. WebDriverAgent still requires its own signed runner.
+
 ## Review a paired agent’s test request
 
 1. Set up the dedicated signed runner following one of the workflows below. On the iPhone, enter the bundle ID of your own development build **before** choosing **Check runner**. On the Mac, use the helper's pairing code, check the target and select **Start test**. The Mac helper owns that session until you end it.

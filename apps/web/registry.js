@@ -51,7 +51,7 @@ function features(kernelReady){
   add('strip','Provider status','provider-strip.js','Availability and subscription quota checks.')
   add('kernel','WebAssembly kernel','kernel.js, kernel.wasm, standard.json','Resolves dependencies and checks module permissions.',kernelReady?'Loaded':'Not ready')
   add('workspace','Workspace and navigation','app.js, workspace.js, ui.js, panels.js, lang.js','Workspace preferences and local language settings.')
-  add('drafts','Unsent messages','drafts.js','Local drafts for each chat and project. No file contents or mesh uploads.')
+  add('drafts','Unsent messages','drafts.js, quotes.js','Local drafts for each chat and project. No file contents or mesh uploads.')
   add('plugin-studio','Plugin Studio','plugin-studio.js','Draft and review plugin packages before installing them.')
   add('activity','Live task activity','activity.js','Local stop controls and opt-in status notifications.')
   add('store','Chat history','store.js','Stores conversations in this browser.',ready(globalThis.indexedDB))
@@ -96,7 +96,7 @@ function features(kernelReady){
     nav?.onLine===false?'Offline':'Bundled',{integrations:cloudTargets.map(t=>t.id)})
   add('alerts','Notifications and recovery','alerts.js','Optional system and Telegram notifications, local recovery advice.',
     globalThis.Notification?'OS permission · '+Notification.permission:'No OS notifications')
-  add('offline','Offline shell','sw.js','Caches bundled application files.',
+  add('offline','Offline shell','sw.js, updates.js','Caches bundled application files.',
     desktop?'Online host required':native?'App assets':nav?.serviceWorker?.controller?'Controlled by worker':'No active controller')
   return rows
 }

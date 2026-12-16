@@ -18,7 +18,7 @@ class LayoutTest(unittest.TestCase):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"fixture")
         self.info = {"CFBundleSupportedPlatforms": ["iPhoneOS"], "CFBundleExecutable": "Mygent",
-                     "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.3.0"}
+                     "CFBundlePackageType": "APPL", "CFBundleShortVersionString": "0.4.0"}
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
 
     def test_layouts(self):
@@ -30,6 +30,7 @@ class LayoutTest(unittest.TestCase):
             self.assertEqual((target / "Mygent").read_bytes(), b"fixture")
             self.assertEqual([p.name for p in (root / "DEBIAN").iterdir()], ["control"])
             self.assertIn(f"Architecture: {arch}\n", (root / "DEBIAN/control").read_text())
+            self.assertIn("Version: 0.4.0\n", (root / "DEBIAN/control").read_text())
 
     def test_reject_simulator(self):
         self.info["CFBundleSupportedPlatforms"] = ["iPhoneSimulator"]
