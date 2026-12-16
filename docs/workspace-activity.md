@@ -1,10 +1,10 @@
 # Workspace and device controls
 
-This document covers the development sources. Release 0.3.0 predates these changes. The generated offline cache and platform packages require a later build. No test run accompanies this branch.
+These controls are available in 0.4.0. See [platform limits and updates](coverage-0.4.md).
 
 ## Messages and commands
 
-**Settings → General → Save unsent messages** keeps text and mode for each chat, for each project's next chat and for the main new-chat composer. The browser stores drafts as plaintext. Turning storage off removes the saved drafts and leaves new drafts in the open tab. Clear message drafts removes composer drafts. Plugin Studio has its own local drafts. Neither kind is in the portable profile, automatic cloud backup or live transcript. Files, permissions, keys and peer destinations are never restored from composer drafts.
+**Settings → General → Save unsent messages** keeps text, selected quotations and mode for each chat, for each project's next chat and for the main new-chat composer. The browser stores drafts as plaintext. Turning storage off removes the saved drafts and leaves new drafts in the open tab. Clear message drafts removes composer drafts. Plugin Studio has its own local drafts. Neither kind is in the portable profile, automatic cloud backup or live transcript. Files, permissions, keys and peer destinations are never restored from composer drafts.
 
 Use **+** to select files, attach a folder for read-only access, open an editable folder where supported, invoke Computer use, open the editor, review the context summary, start Plugin Studio or manage tools. A folder remains local. Agent mode offers reviewed actions. The browser command interpreter supports its own [limited command set](browser-workspace.md). It cannot run a system shell or install native software. A user-approved summary affects subsequent model requests. Select **Use full history** to undo it.
 

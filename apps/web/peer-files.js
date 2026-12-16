@@ -277,7 +277,7 @@ export function fileChannel(notify){
 }
 
 function download(name,blob){
-  const link=node('a')
+  const link=document.createElement('a')
   link.download=name
   link.href=URL.createObjectURL(blob)
   document.body.append(link)

@@ -11,7 +11,16 @@ import android.os.IBinder;
 /** Keeps an already-running, user-visible WebView turn in the foreground.
  * Does not accept tasks, start work, or restart after process death. */
 public final class RunService extends Service {
+    // Service callbacks and card mutations run on the same main looper.
+    private static RunService running;
     private int current;
+
+    static boolean handoff(int from, int to, Notification note) {
+        if (running == null || running.current != from) return false;
+        running.startForeground(to, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        running.current = to;
+        return true;
+    }
 
     @Override public IBinder onBind(Intent intent) { return null; }
 
@@ -24,6 +33,7 @@ public final class RunService extends Service {
                 if (note != null) {
                     startForeground(number, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
                     current = number;
+                    running = this;
                     return START_NOT_STICKY;
                 }
             } catch (RuntimeException restricted) {
@@ -36,6 +46,7 @@ public final class RunService extends Service {
     }
 
     @Override public void onDestroy() {
+        if (running == this) running = null;
         MainActivity owner = PeerService.owner.get();
         if (owner != null) owner.runAlerts.foregroundEnded(current);
         stopForeground(STOP_FOREGROUND_REMOVE);

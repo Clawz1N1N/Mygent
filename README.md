@@ -3,7 +3,7 @@
 <p align="center"><strong>A personal AI agent that runs on your devices</strong><br>Rust · WebAssembly · Offline models · Direct device links</p>
 <p align="center">
 <a href="https://clawz1n1n.github.io/Mygent/"><img alt="Open Mygent" src="https://img.shields.io/badge/Open_Mygent-e65329?style=for-the-badge"></a>
-<a href="https://github.com/Clawz1N1N/Mygent/releases/tag/v0.3.0"><img alt="Downloads" src="https://img.shields.io/badge/Downloads-0.3.0-252524?style=for-the-badge"></a>
+<a href="https://github.com/Clawz1N1N/Mygent/releases/tag/v0.4.0"><img alt="Downloads" src="https://img.shields.io/badge/Downloads-0.4.0-252524?style=for-the-badge"></a>
 </p>
 <p align="center">
 <a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml"><img alt="Cross-platform tests" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml/badge.svg"></a>
@@ -17,11 +17,15 @@
 
 Mygent keeps the chat interface, project data and orchestration on your device. Run a downloaded model offline, connect your own API, or ask multiple models to work together. A second device can follow a task, send a follow-up to its coordinator or perform an approved step.
 
-**0.3.0 preview** · 29 languages for the main controls · 7 composer modes · 6 cloud backup targets · [Verification and limits](docs/verification-0.3.md)
+**0.4.0** · 29 languages for the main controls · 8 composer modes · 6 cloud backup targets · [Verification and limits](docs/coverage-0.4.md)
 
-## Development branch
+## What’s new
 
-The changes below are source only. The download links, screenshots and verification report describe the 0.3.0 preview. The development branch has no new release build or test results.
+Select part of a reply to **Add to chat** or **Ask in side chat**. The second option opens a separate conversation in the same project. Follow **Source** to jump back to the original reply. Only the selected text is copied. Your unsent question stays in the original chat.
+
+![Quoting part of a reply](media/quotes.png)
+
+Use **Settings → General → Check for updates**. The web app can refresh its offline files. Desktop and Android builds check the official GitHub release. iOS opens the release for installation through your signing method. [Updates and platform limits](docs/coverage-0.4.md)
 
 - [Coordinate devices](docs/live-workspace.md) from any approved client. During a handoff, **Stop on [device]** interrupts one worker. **Stop on main** cancels the whole turn.
 - [Move project files and binaries](docs/peer-files.md) directly between peers. Local models and voice weights stay on their original device.
@@ -85,7 +89,7 @@ Pair trusted devices in **Devices**, compare verification codes and enable live 
 
 ## Downloads
 
-Get [all artifacts and SHA-256 checksums](https://github.com/Clawz1N1N/Mygent/releases/tag/v0.3.0). The preview includes unsigned desktop binaries, an Android debug APK, a buildable iOS project, the static web bundle, local companions and source. Browser storage is isolated per origin. A different host or port has its own data.
+Get [all artifacts and SHA-256 checksums](https://github.com/Clawz1N1N/Mygent/releases/tag/v0.4.0). The release includes unsigned desktop binaries, an Android debug APK, a buildable iOS project, the static web bundle, local companions and source. Browser storage is isolated per origin. A different host or port has its own data.
 
 | Platform | Entry point |
 |---|---|

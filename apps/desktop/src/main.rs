@@ -1,10 +1,12 @@
 mod codex;
+mod update;
 use include_dir::{Dir, include_dir};
 use std::io::{Read, Write};
 use std::process::Command;
 use tiny_http::{Header, Method, Response, Server};
 
 static WEB: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../web");
+static INDEX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 fn mime(path: &str) -> Option<&'static str> {
     match path.rsplit('.').next()? {
         "html" => Some("text/html; charset=utf-8"),
@@ -78,6 +80,10 @@ fn respond(server: &Server, addr: &str, bridge: bool) {
             codex::handle(req, addr);
             continue;
         }
+        if local && path == "update" {
+            update::handle(req, addr);
+            continue;
+        }
         if !local
             || !matches!(req.method(), Method::Get | Method::Head)
             || path.contains(['/', '\\'])
@@ -88,19 +94,27 @@ fn respond(server: &Server, addr: &str, bridge: bool) {
         if let (Some(file), Some(content_type)) = (WEB.get_file(path), mime(path)) {
             let header =
                 |name: &'static str, val: &'static str| Header::from_bytes(name, val).unwrap();
-            let response = Response::new(
-                200.into(),
-                vec![],
-                file.contents(),
-                Some(file.contents().len()),
-                None,
-            )
-            .with_header(header("Content-Type", content_type))
-            .with_header(header("Cache-Control", "no-cache"))
-            .with_header(header("X-Content-Type-Options", "nosniff"))
-            .with_header(header("X-Frame-Options", "DENY"))
-            .with_header(header("Cross-Origin-Resource-Policy", "same-origin"))
-            .with_header(header("Referrer-Policy", "no-referrer"));
+            // Apply the host marker to both navigation and offline cache requests.
+            let data = if path == "index.html" {
+                INDEX
+                    .get_or_init(|| {
+                        file.contents_utf8().expect("UTF-8 index").replacen(
+                            "<html ",
+                            "<html data-desktop-host ",
+                            1,
+                        )
+                    })
+                    .as_bytes()
+            } else {
+                file.contents()
+            };
+            let response = Response::new(200.into(), vec![], data, Some(data.len()), None)
+                .with_header(header("Content-Type", content_type))
+                .with_header(header("Cache-Control", "no-cache"))
+                .with_header(header("X-Content-Type-Options", "nosniff"))
+                .with_header(header("X-Frame-Options", "DENY"))
+                .with_header(header("Cross-Origin-Resource-Policy", "same-origin"))
+                .with_header(header("Referrer-Policy", "no-referrer"));
             let _ = req.respond(response);
         } else {
             let _ = req.respond(Response::empty(404));

@@ -56,7 +56,7 @@ try {
  await panel.getByText('Android 15 · Mygent').waitFor()
  await panel.getByRole('button',{name:'Request Shizuku access'}).click()
  await panel.getByRole('button',{name:'Take screenshot'}).click()
- await panel.locator('textarea').fill('Привіт')
+ await panel.getByRole('textbox',{name:/Text to share via the system/}).fill('Привіт')
  await panel.getByRole('button',{name:'Share…'}).click()
  assert.deepEqual(commands.filter(x=>x!=='probe'),['service','capture','share'])
  await panel.getByRole('button',{name:'Enable in background'}).click()
@@ -87,6 +87,45 @@ try {
  await panel.getByRole('button',{name:'Enable in background'}).waitFor()
  assert.deepEqual(commands.filter(x=>x!=='probe').slice(3),[
    'enablePeers','battery',['links',1],['links',1],['links',1],'enablePeers',['links',0],'disablePeers'])
+ // The signed assets must treat remote task descriptions as text, preserve
+ // session IDs on cancellation, and route native Stop to a single local task.
+ const bridge=await page.evaluate(async()=>{
+   const {runAndroidCheck,canRunAndroidCheck}=await import('./mobile.js')
+   const {activity,endActivity}=await import('./activity.js')
+   const previous=window.MygentAndroid.device
+   const calls=[]
+   window.MygentAndroid.device=raw=>{
+     const payload=JSON.parse(raw)
+     if(payload.op==='checkAvailable')return '{"available":true}'
+     if(['checkAndroid','cancelCheck'].includes(payload.op)){
+       calls.push(payload)
+       return '{}'
+     }
+     return previous(raw)
+   }
+   try{
+     const capable=canRunAndroidCheck()
+     const stop=new AbortController()
+     const pending=runAndroidCheck({goal:'Verify a test control',signal:stop.signal})
+     stop.abort()
+     const aborted=await pending.catch(error=>error.name)
+     const second=runAndroidCheck({goal:'Check again'})
+     for(const call of [calls[0],calls[2]])window.dispatchEvent(new CustomEvent('mygent:android-result',
+         {detail:{id:call.id,outcome:call===calls[2]?'pass':'fail'}}))
+     const report=await second
+     const stopped=[]
+     for(const id of ['worker:one','worker:two','observer'])
+       activity(id,{title:'Check',status:'Working',stop:id==='observer'?null:()=>stopped.push(id)})
+     for(const id of ['worker:two','observer','missing'])window.dispatchEvent(
+       new CustomEvent('mygent:activity-stop',{detail:{id}}))
+     for(const id of ['worker:one','worker:two','observer'])endActivity(id)
+     return {capable,aborted,stopped,passed:report.startsWith('PASS'),
+       scoped:calls[0].id===calls[1].id && calls[1].op==='cancelCheck' && calls[2].id!==calls[0].id,
+       fields:Object.keys(calls[0]).sort()}
+   }finally{window.MygentAndroid.device=previous}
+ })
+ assert.deepEqual(bridge,{capable:true,aborted:'AbortError',stopped:['worker:two'],passed:true,
+   scoped:true,fields:['goal','id','op']})
  assert.equal(await panel.evaluate(box=>box.scrollWidth>box.clientWidth),false)
  // Simulate the one-frame handoff after native consent. It must stay local.
  assert.equal(await page.locator('#controlDialog').count(),0)

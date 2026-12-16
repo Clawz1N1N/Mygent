@@ -68,7 +68,7 @@ final class RunNotifications {
         final long when = System.currentTimeMillis();
         final Runnable draw = () -> show(this);
         final Runnable expire;
-        boolean silent, queued;
+        boolean silent, queued, stopRequested;
         long lastShown;
         String title = "", body = "";
         Card(String id, boolean local) {
@@ -97,7 +97,7 @@ final class RunNotifications {
         }
         ui.removeCallbacks(current.expire);
         ui.postDelayed(current.expire, LEASE);
-        if (current.silent) return;
+        if (current.silent || current.stopRequested) return;
         String heading = clean(title, 100), text = clean(body, 360);
         if (current.lastShown != 0 && heading.equals(current.title) && text.equals(current.body)) return;
         current.title = heading;
@@ -183,6 +183,14 @@ final class RunNotifications {
         if (foreground == number) foreground = 0;
     }
 
+    // The OS can defer JavaScript while a different app is in front. Replay
+    // only live unacknowledged Stop requests, never an unrelated run.
+    void resume() {
+        for (Card card : new ArrayList<>(cards.values())) {
+            if (card.stopRequested && cards.get(card.id) == card) activity.stopRun(card.id);
+        }
+    }
+
     void control(int number, String verb) {
         for (Card card : cards.values()) {
             if (card.number != number) continue;
@@ -191,6 +199,12 @@ final class RunNotifications {
                 card.silent = true;
                 ui.removeCallbacks(card.draw);
             } else if ("stop".equals(verb) && card.local) {
+                card.stopRequested = true;
+                card.body = uk ? "Запит на зупинку надіслано" : "Stop requested";
+                ui.removeCallbacks(card.draw);
+                // A Stop pressed while a WebView is suspended should not
+                // leave a stale reply preview visible during cancellation.
+                if (!card.silent) show(card);
                 activity.stopRun(card.id);
             }
             return;
@@ -203,12 +217,27 @@ final class RunNotifications {
         ui.removeCallbacks(card.expire);
         if (foreground == card.number) {
             foreground = 0;
-            activity.stopService(new Intent(activity, RunService.class));
+            // Keep other approved, in-progress turns alive when this turn
+            // completes. Do not launch or revive a service in the background.
+            for (Card next : cards.values()) {
+                if (!next.local || next.silent || next.stopRequested || next.lastShown == 0) continue;
+                try {
+                    if (permitted(true) && RunService.handoff(card.number, next.number, build(next))) {
+                        foreground = next.number;
+                        break;
+                    }
+                } catch (RuntimeException restricted) { break; }
+            }
+            if (foreground == 0) activity.stopService(new Intent(activity, RunService.class));
         }
         manager.cancel(card.number);
     }
 
     void clear() {
+        if (foreground != 0) {
+            foreground = 0;
+            activity.stopService(new Intent(activity, RunService.class));
+        }
         for (Card card : new ArrayList<>(cards.values())) remove(card);
     }
 }

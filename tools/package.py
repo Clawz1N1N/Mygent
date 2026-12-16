@@ -26,7 +26,7 @@ def archive(name, paths):
     artifacts.append(dst)
 
 archive('Mygent-web.zip', [(a,a.name) for a in assets])
-companions=['tools/control-host.mjs','tools/control-worker.py','tools/control-requirements.txt',
+companions=['docs/coverage-0.4.md','tools/control-host.mjs','tools/control-worker.py','tools/control-requirements.txt',
             'tools/subscriptions.mjs','tools/copilot/package.json','tools/copilot/package-lock.json','tools/copilot/index.mjs','tools/antigravity.mjs','tools/codex.mjs','tools/mesh-host.mjs','tools/mcp.mjs',
             'apps/ios/lab.mjs','apps/ios/prepare_wda.py','docs/control-desktop.md','docs/ios-lab.md',
             'docs/runtime-providers.md','docs/direct.md','docs/live-workspace.md','docs/workspace-activity.md','docs/desktop-test.md','docs/android-test-actions.md','docs/peer-files.md','docs/agent-import.md','docs/plugin-studio/SKILL.md','README.md','package.json']

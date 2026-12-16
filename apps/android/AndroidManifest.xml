@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="local.mygent.app" android:versionCode="3" android:versionName="0.3.0">
+    package="local.mygent.app" android:versionCode="4" android:versionName="0.4.0">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="36" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
@@ -36,6 +37,8 @@
                 android:value="Continue an explicitly approved, in-progress agent turn in the app WebView while showing its live action and an immediate local Stop button." />
         </service>
         <receiver android:name=".RunService$Control" android:exported="false" />
+        <provider android:name=".UpdateProvider" android:authorities="local.mygent.app.updates"
+            android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".TestActionService" android:label="Mygent test actions"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
             <intent-filter>

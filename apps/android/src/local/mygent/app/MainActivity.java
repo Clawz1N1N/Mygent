@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
     private static final int NOTIFICATIONS = 6, RUN_ALERTS = 73;
     RunNotifications runAlerts;
     private FolderBridge folders;
+    private final AppUpdate updates = new AppUpdate(this);
     private boolean pendingRunPermission;
     private String checkSession, checkOutcome;
     private final PeerSession peers = new PeerSession();
@@ -412,6 +413,7 @@ public final class MainActivity extends Activity {
                 || !local(Uri.parse(web.getUrl()))) return;
         try {
             switch (op) {
+                case "update" -> updates.check();
                 case "testSettings" -> new AlertDialog.Builder(this)
                         .setTitle("Optional debug app testing")
                         .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent uses it for a single named view in a selected debug build after you approve. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
@@ -502,6 +504,10 @@ public final class MainActivity extends Activity {
                         });
                     }
                     case "probe" -> result = probe();
+                    case "update" -> {
+                        result.put("ok", true);
+                        runOnUiThread(() -> action("update", ""));
+                    }
                     case "download" -> result.put("message", models.enqueue(request.getString("url"),
                             request.getString("sha256"), request.getLong("bytes")));
                     case "cancel" -> result.put("message", models.cancel());
@@ -698,6 +704,7 @@ public final class MainActivity extends Activity {
         super.onResume();
         TestActionService.cancel();
         resumed = true;
+        runAlerts.resume();
         checkAvailabilityChanged();
         showCheckResult();
         reconcilePeers();
@@ -719,6 +726,7 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        updates.close();
         clearCheck();
         folders.destroy();
         runAlerts.clear();

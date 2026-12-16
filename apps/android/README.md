@@ -30,3 +30,11 @@ The suggested action is an editable draft. Only one of the exact IDs you supplie
 
 - [Background device connections](../../docs/android-presence.md)
 - [Testing your own development apps](../../docs/android-test-actions.md)
+
+## Updating this Android installation
+
+Use **Settings → General** to check for updates on demand. The Android client reads the latest stable release from the official Clawz1N1N/Mygent repository. Pre-releases and drafts are excluded. The app shows the installed and available versions and the download size before downloading.
+
+The updater requires the exact Android release asset, its announced byte count and SHA-256 digest. It also checks the archived package ID, version name, increasing version code and the signing certificate against this installation. A local APK built with another key, including a one-off CI signing key, cannot replace an existing installation. Keep the original signing key private and back up user data before changing distribution channels.
+
+After verification, finish pending tasks, choose **Open installer**, and confirm the Android system prompt. Android may require **Allow from this source** for Mygent. You can disable this permission again after installation. Device policy can prevent this installation method. Mygent shares only the verified APK with the system installer through a temporary read grant. It never accepts an APK URL or package path from a model or a paired device.

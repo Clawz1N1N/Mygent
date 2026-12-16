@@ -139,6 +139,18 @@ try{
   if(model)assert.ok((await page.locator('article.assistant .turn-info').innerText()).includes('Smol'))
   if(photos)await page.evaluate(()=>document.getElementById('feed').scrollTop=0)
   await photo('chat')
+  if(photos){
+    await page.locator('article.assistant .content').first().evaluate(el=>{
+      const range=document.createRange()
+      range.setStart(el.firstChild,0)
+      range.setEnd(el.firstChild,Math.min(el.firstChild.length,178))
+      getSelection().removeAllRanges()
+      getSelection().addRange(range)
+    })
+    await page.waitForSelector('#quoteActions:visible')
+    await photo('quotes')
+    await page.evaluate(()=>getSelection().removeAllRanges())
+  }
   await page.click('#usageOpen')
   await page.waitForSelector('#usageDialog[open]')
   await photo('usage')
