@@ -52,6 +52,8 @@ test('Persistent project folders isolate chat, project and profile notes, move a
    await p.waitForSelector('#history .chatRow')
    assert.equal(await p.locator('.chatRow.nested').count(),2)
    const item=p.locator('.chatRow:not(.nested)')
+   await item.locator('button').first().click()
+   assert.equal(await p.locator('article.assistant .content').last().textContent(),'[all] global')
    await item.hover()
    await item.locator('select').selectOption({label:'Design'})
    await p.locator('.chatRow.nested').nth(2).waitFor()

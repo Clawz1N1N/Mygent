@@ -661,15 +661,19 @@ $("composer").onsubmit=async e=>{
     if(reply.content) {
       reply.time??=Date.now();
       reply.elapsed??=Math.round(performance.now()-started);
+      current.messages.push(reply);
+    }
+    // A reload immediately after seeing the completion metadata must see
+    // the same turn. IndexedDB can abort pending writes during navigation.
+    await persist(current);
+    if(reply.content) {
       renderReply(body,reply);
       body.parentNode.append(metadata(reply,route.accounts()));
       learning.attach(body.parentNode,user,reply);
-      current.messages.push(reply);
     }
     if(local)endActivity(current.id);
     finishTurn(succeeded,reply.content);
     if(pinned||succeeded&&local) feed.scrollTop=feed.scrollHeight;
-    persist(current);
     usage.draw();
     busy(null);
     if(prompt.value)drafts.save();
