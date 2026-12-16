@@ -1,4 +1,4 @@
-import {enqueue,discardIncoming,initReceipts} from './live-inbox.js'
+import {quickReply,enqueue,discardIncoming,initReceipts} from './live-inbox.js'
 import {checks,plannerPrompt,parsePlan,platform} from './device-plan.js'
 import {initRemoteConsole,setControls} from './remote-console.js'
 import {canRunDesktopCheck,runDesktopCheck} from './desktop-test.js'
@@ -43,8 +43,13 @@ function remoteControls(l,packet){
   }
   setControls(l.id,{id,chat,step,remote:true,main:l.remote,worker:step?cleanName(packet.worker):'',
     stopMain:request('main'),stopWorker:step?request('worker'):null,
-    reply:l.prompts?()=>{
-      if($('coordinator').disabled)return say('Finish the local request first.')
+    reply:l.prompts?insideDialog=>{
+      if(insideDialog||$('coordinator').disabled||$('prompt').value.trim()){
+        return quickReply(l,title(l),chat,async text=>{
+          if(l.chat!==chat)throw Error('The live conversation changed. Choose the current conversation.')
+          return relay(text,l.id)
+        })
+      }
       if(!$('chat').hidden||!$('back').hidden){
         if($('chat').hidden)$('back').click()
         $('coordinator').value=l.id
@@ -156,6 +161,7 @@ async function resumePacket(l,p){
     if(run?.id===item.last.id){
       if(!run.links.includes(l))run.links.push(l)
       run.handles.set(l,chat)
+      offerCurrentTurn()
     }
     previousTurns.delete(p.id)
     await send(l,'sync',{kind:'viewRestored',id:p.id,chat})
@@ -284,7 +290,34 @@ async function projectRead(l,tool,query,signal){
     tool==='projectRead'&&!grant.paths.has(query))return 'Sharing declined.'
   return text
 }
+// A newly paired client does not silently inherit an in-progress chat.
+function offerCurrentTurn(){
+  const box=$('admitControllers')
+  if(!box)return
+  box.replaceChildren()
+  if(!run?.controller||!run.latest||run.latest.done||run.controller.signal.aborted)return
+  const owner=run
+  for(const l of peers()){
+    if(owner.links.includes(l))continue
+    const admit=node('button',(uk()?'Додати пульт · ':'Add controller · ')+title(l))
+    admit.type='button'
+    admit.onclick=()=>{
+      if(run!==owner||!links.has(l.id)||owner.links.includes(l)||owner.controller.signal.aborted)return
+      if(!confirm('Allow '+title(l)+' to follow this turn, see future answers and stop the main task or current worker? Future replies may quote private information.'))return
+      const chat=uid()
+      l.chats??=new Map()
+      l.chats.set(chat,owner.chatId)
+      owner.handles.set(l,chat)
+      owner.links.push(l)
+      l.last={...owner.latest,text:'',chat,executingHere:false}
+      send(l,'progress',l.last).catch(()=>say('Progress delivery failed. Check the connection.'))
+      offerCurrentTurn()
+    }
+    box.append(admit)
+  }
+}
 function redraw(){
+  offerCurrentTurn()
   const field=$('coordinator'),previous=field.value
   field.replaceChildren(new Option(options.name,''))
   for(const l of peers())if(l.prompts)field.add(new Option(title(l),l.id))
@@ -309,6 +342,9 @@ function hello(l){
 export function initLive(callback){
   acceptPrompt=callback
   initRemoteConsole()
+  const admit=node('div')
+  admit.id='admitControllers'
+  $('liveStatus').after(admit)
   const update=()=>{for(const l of peers())hello(l)}
   for(const event of ['mygent:android-check','mygent:ios-check'])window.addEventListener(event,update)
   window.addEventListener('focus',()=>{if(options.allowChecks)update()})
@@ -402,6 +438,7 @@ export function attachLink({name,send:transmit}){
       l.tools=allowed.filter(t=>packet.tools.includes(t))
       l.prompts=packet.prompts===true
       l.hasReceipts=packet.receipts===true
+      if(l.view&&Date.now()-l.lastViewAt<180000)remoteControls(l,l.view)
       if(first){
         hello(l)
         announce(connection(l))
@@ -432,6 +469,8 @@ export function attachLink({name,send:transmit}){
       if(packet.done===true||packet.executingHere===true)endActivity(l.observer)
       else activity(l.observer,{title:l.remote,status:packet.status,preview:packet.phase==='answer'?packet.text:''})
       l.chat=packet.chat
+      l.view=packet.done?null:packet
+      l.lastViewAt=Date.now()
       remoteControls(l,packet)
       const status=(packet.executingHere?here()+' · ':title(l)+' · ')+packet.status
       say(status)
@@ -553,6 +592,7 @@ export function attachLink({name,send:transmit}){
     if(!links.has(l.id))return
     clearInterval(retry)
     l.receipts.close()
+    l.replyBox?.close()
     discardIncoming(l)
     l.work?.stop(false)
     endActivity(l.observer)
@@ -570,8 +610,8 @@ export function attachLink({name,send:transmit}){
   return {remoteName:()=>l.online?l.remote:null,receive:packet=>receive(packet).catch(()=>say('Live link interrupted')),close}
 }
 
-export async function relay(text){
-  const l=links.get($('coordinator').value)
+export async function relay(text,recipient=$('coordinator').value){
+  const l=links.get(recipient)
   if(!l?.online||!l.prompts)throw Error('Choose an available coordinator.')
   if(text.startsWith('/')||text.length>4000)throw Error('Remote prompts accept up to 4,000 characters of plain text.')
   if(!confirm('Send this prompt to '+title(l)+' for execution with its active model?'))return false
@@ -600,12 +640,13 @@ function report(phase,status,text=''){
   say((remoteStep?there(run.worker):here())+' · '+status)
   $('execution').textContent=remoteStep?there(run.worker):here()
   $('execution').hidden=false
-  activity(run.id,{title:remoteStep?there(run.worker):here(),status,preview:phase==='answer'?text.slice(-170):'',stop:()=>run?.controller?.abort()})
   const {id,controller,step}=run
+  activity(id,{title:remoteStep?there(run.worker):here(),status,preview:phase==='answer'?text.slice(-170):'',stop:()=>controller?.abort(),controlsVisible:remoteStep})
   const working=remoteStep&&handle(step)
   setControls('local',working?{id,step,main:options.name,worker:run.worker,
     stopMain:()=>controller?.abort(),stopWorker:()=>pending.get(step)?.stop()}:null)
   const packet={phase,control:!!controller,step:working?step:null,worker:working?run.worker:'',done:phase==='done',status:status.slice(0,180),text:text.slice(-4000),id:run.id}
+  run.latest=packet
   for(const l of run.links){
     const chat=run.handles.get(l)
     const update={...packet,chat,executingHere:remoteStep&&l===run.workerLink}
@@ -632,7 +673,7 @@ export function beginTurn({audience,planning},chat,text,controller){
     if(!handle){handle=uid();l.chats.set(handle,chat.id)}
     handles.set(l,handle)
   }
-  run={id:uid(),links:audience,handles,planning,controller}
+  run={id:uid(),chatId:chat.id,links:[...audience],handles,planning,controller}
   run.pulse=setInterval(()=>{
     if(!run||Date.now()-run.updated<60000)return
     for(const l of run.links){
@@ -640,6 +681,7 @@ export function beginTurn({audience,planning},chat,text,controller){
     }
   },60000)
   report('prompt','Coordinating on '+options.name,text)
+  offerCurrentTurn()
 }
 export function taskStatus(status){
   if(!run||!status||run.controller?.signal.aborted)return
@@ -664,6 +706,7 @@ export function finishTurn(success,text){
   setControls('local',null)
   if(run){clearInterval(run.pulse);endActivity(run.id)}
   run=null
+  offerCurrentTurn()
 }
 function requestStep(link,tool,query,signal,position){
   return new Promise(resolve=>{

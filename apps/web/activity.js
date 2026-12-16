@@ -76,7 +76,7 @@ function schedule(entry){
   const delay=Math.max(0,1200-(Date.now()-entry.last))
   entry.timer=setTimeout(()=>publish(entry),delay)
 }
-export function activity(id,{title,status,preview='',stop:abort}){
+export function activity(id,{title,status,preview='',stop:abort,controlsVisible=false}){
   if(!id||!$('taskDock'))return
   const role=abort?'active':'observer'
   let entry=active.get(id)
@@ -94,6 +94,7 @@ export function activity(id,{title,status,preview='',stop:abort}){
   entry.row.classList.toggle('worker',role==='active')
   entry.text.textContent=entry.title+' · '+(entry.preview||entry.status)
   entry.text.title=entry.text.textContent
+  entry.button.hidden=controlsVisible&&!!abort
   entry.button.textContent=abort?lang('Stop here','Зупинити тут'):lang('Dismiss','Закрити')
   if(role==='observer'){
     clearTimeout(entry.expiry)

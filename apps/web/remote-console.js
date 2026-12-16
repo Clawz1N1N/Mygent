@@ -27,7 +27,7 @@ function render(host){
       }
       row.append(button)
     }
-    if(host===dock)add('reply',label('Message','Написати'),reply)
+    if(reply)add('reply',label('Message','Написати'),()=>reply(host!==dock))
     add('worker',label('Stop on ','Зупинити на ')+worker,stopWorker)
     add('main',label('Stop on main','Зупинити на головному'),stopMain)
     rows.push(row)

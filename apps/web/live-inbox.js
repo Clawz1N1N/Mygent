@@ -56,3 +56,49 @@ export function initReceipts(){
     }
   }
 }
+
+// The full composer can be occupied by a local turn, a draft or a test
+// dialog. A quick reply is scoped to this verified connection and chat.
+export function quickReply(link,title,chat,send){
+  if(link.replyBox?.open)return link.replyBox.querySelector('textarea').focus()
+  const box=node('dialog'),field=node('textarea'),info=node('output')
+  const controls=node('div'),actions=node('div',null,'row')
+  controls.dataset.liveControls=''
+  field.maxLength=4000
+  field.rows=4
+  field.setAttribute('aria-label',uk()?'Повідомлення':'Message')
+  const close=node('button',uk()?'Закрити':'Close')
+  const submit=node('button',uk()?'Надіслати':'Send','primary push')
+  const drafts=link.replyDrafts??=new Map()
+  field.value=drafts.get(chat)||''
+  field.oninput=()=>{
+    if(!field.value)drafts.delete(chat)
+    else drafts.set(chat,field.value)
+    if(drafts.size>10)drafts.delete(drafts.keys().next().value)
+  }
+  const hint=uk()?'Чернетка доступна до від’єднання.':'This draft lasts until disconnection.'
+  actions.append(close,submit)
+  box.append(node('h2',title),controls,field,node('small',hint),info,actions)
+  document.body.append(box)
+  link.replyBox=box
+  close.onclick=()=>box.close()
+  box.onclose=()=>{
+    if(link.replyBox===box)link.replyBox=null
+    box.remove()
+  }
+  submit.onclick=async()=>{
+    if(!field.value.trim()||field.readOnly)return
+    field.readOnly=submit.disabled=true
+    info.textContent=uk()?'Очікування підтвердження…':'Waiting for receipt…'
+    const sent=field.value
+    try{
+      if(await send(sent.trim())){
+        if(drafts.get(chat)===sent)drafts.delete(chat)
+        if(box.open)box.close()
+      }else info.textContent=uk()?'Повідомлення не прийнято.':'Message not accepted.'
+    }catch(error){info.textContent=error.message}
+    finally{field.readOnly=submit.disabled=false}
+  }
+  box.showModal()
+  field.focus()
+}
