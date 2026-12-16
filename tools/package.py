@@ -8,7 +8,7 @@ import json
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-out = root / 'dist' / '0.4.0'
+out = root / 'dist' / '0.5.0'
 out.mkdir(parents=True,exist_ok=True)
 web = root / 'apps/web'
 assets = [p for p in web.iterdir() if p.is_file() and p.suffix not in ('.md',)]
@@ -27,7 +27,7 @@ def archive(name, paths):
 
 archive('Mygent-web.zip', [(a,a.name) for a in assets])
 companions=['docs/coverage-0.4.md','tools/control-host.mjs','tools/control-worker.py','tools/control-requirements.txt',
-            'tools/subscriptions.mjs','tools/copilot/package.json','tools/copilot/package-lock.json','tools/copilot/index.mjs','tools/antigravity.mjs','tools/codex.mjs','tools/mesh-host.mjs','tools/mcp.mjs',
+            'tools/subscriptions.mjs','tools/claude.mjs','tools/copilot/package.json','tools/copilot/package-lock.json','tools/copilot/index.mjs','tools/antigravity.mjs','tools/codex.mjs','tools/mesh-host.mjs','tools/mcp.mjs',
             'apps/ios/lab.mjs','apps/ios/prepare_wda.py','docs/control-desktop.md','docs/ios-lab.md',
             'docs/runtime-providers.md','docs/direct.md','docs/live-workspace.md','docs/workspace-activity.md','docs/desktop-test.md','docs/android-test-actions.md','docs/peer-files.md','docs/agent-import.md','docs/plugin-studio/SKILL.md','README.md','package.json']
 archive('Mygent-companions.zip', [(a,'apps/web/'+a.name) for a in assets]+[(root/name,name) for name in companions])
@@ -77,7 +77,7 @@ for target,label in [('x86_64-unknown-linux-musl','linux-x64'),
 if (root/'README.md').exists():
     artifacts.append(Path(shutil.copyfile(root/'README.md',out/'README.md')))
 notices=out/'NOTICE.txt'
-lines=['Mygent 0.4.0 · Third party materials',
+lines=['Mygent 0.5.0 · Third party materials',
        'wllama / wllama-compat 4.0.0 · Xuan Son NGUYEN · llama.cpp · The ggml authors · MIT',
        (root/'node_modules/@wllama/wllama/LICENCE').read_text(encoding='utf8'),
        (root/'apps/android/Shizuku-LICENSE.txt').read_text(encoding='utf8'),

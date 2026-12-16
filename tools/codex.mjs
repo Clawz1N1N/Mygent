@@ -93,7 +93,7 @@ export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
 }
 
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
-export async function codex({ prompt, selection, launch = spawn, timeout = 180_000, onDetails } = {}) {
+export async function codex({ prompt, selection, listModels=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
   const child = launch(codexBinary(), [
     'app-server', '--stdio',
@@ -136,10 +136,28 @@ export async function codex({ prompt, selection, launch = spawn, timeout = 180_0
 
   try {
     await request('initialize', {
-      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.4.0' }, capabilities: null,
+      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.5.0' }, capabilities: null,
     });
     send({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
+    if(listModels){
+      if(account?.type!=='chatgpt')throw new BridgeError('Sign in to ChatGPT first.');
+      const ids=new Set(),seen=new Set();
+      let cursor;
+      do{
+        if(seen.has(cursor)||seen.size>=20)throw new BridgeError('Incomplete model list.');
+        seen.add(cursor);
+        const page=await request('model/list',{limit:100,includeHidden:false,...(cursor?{cursor}:{})});
+        if(!Array.isArray(page.data))throw new BridgeError('Invalid model list.');
+        for(const m of page.data){
+          const id=m?.model||m?.id;
+          if(!m?.hidden&&typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id))ids.add(id);
+        }
+        cursor=page.nextCursor;
+        if(ids.size>500||(cursor&&(typeof cursor!=='string'||cursor.length>2048)))throw new BridgeError('Invalid model list.');
+      }while(cursor);
+      return {models:[...ids]};
+    }
     const limits = account?.type === 'chatgpt' ? await request('account/rateLimits/read', {}) : null;
     const status = summarize(account, limits);
     if (prompt === undefined) return status;

@@ -68,6 +68,7 @@ test('User sees the exact role recipients before sending and can cancel without 
   await page.setViewportSize({width:360,height:760})
   await page.click('#expand')
   await page.click('#models')
+  await page.click('[data-tab=local]')
   await page.click('#openDispatcher')
   const panel=page.locator('#dispatcherDialog')
   assert.equal(await panel.isVisible(),true)

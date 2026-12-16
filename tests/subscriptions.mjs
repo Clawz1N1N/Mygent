@@ -48,6 +48,7 @@ test('Two named profiles show separate subscription windows and route to an enab
   await p.waitForFunction(()=>!!document.querySelector('#models').onclick)
   await p.click('#models')
   for(const name of ['one','two']){
+    await p.click('[data-tab=api]')
     await p.click('#add')
     await p.selectOption('#provider','codex')
     await p.fill('#cliProfile',name)

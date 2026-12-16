@@ -15,6 +15,7 @@
 <link rel="stylesheet" href="catalog.css">
 <link rel="stylesheet" href="mobile.css">
 <link rel="stylesheet" href="dispatcher.css">
+<link rel="stylesheet" href="workboard.css">
 <link rel="stylesheet" href="budgets.css">
 <link rel="stylesheet" href="control.css">
 <link rel="stylesheet" href="speech.css">
@@ -39,7 +40,7 @@
   <div class="row history-title"><span data-t="projects">Projects</span><button id="newProject" class="icon push" data-icon="folderPlus" title="New project"></button></div>
   <div id="history"></div>
   <section id="connections">
-    <div class="row history-title" data-t="workspace">Workspace</div>
+
     <div data-panel="devices"><button id="devices" data-icon="devices"><span data-t="devices">Devices</span><small id="directBadge" hidden></small></button></div>
     <div data-panel="mcp"><button id="mcp" data-icon="mcp">MCP</button></div>
     <div data-panel="plugins"><button id="plugins" data-icon="box"><span data-t="plugins">Plugins</span></button></div>
@@ -116,7 +117,7 @@
     </div>
   </section>
   <div id="hubWrap" hidden><div id="hub"></div></div>
-  <div id="providerStrip"></div>
+  <div id="providerStrip"><button id="limitsLink" type="button">Limits</button><span id="budgetClock" hidden></span></div>
 </main>
 <div id="composerMenu" hidden role="group" aria-label="Attachments and tools">
   <button id="pickFiles" data-icon="file">Add files</button>
@@ -183,8 +184,12 @@
       <button data-page="models" data-icon="box" class="active"><span data-t="models">Models</span></button>
       <button data-page="voice" data-icon="mic"><span data-t="voice">Voice input</span></button>
       <button data-page="general" data-icon="settings"><span data-t="general">General</span></button>
-      <button id="openDispatcher" data-icon="route"><span data-t="dispatcher">Dispatcher</span></button>
-      <button id="limitsLink" data-icon="graph"><span data-t="limits">Limits</span></button>
+      <hr>
+      <button data-manage="devices" data-icon="devices"><span data-t="devices">Devices</span></button>
+      <button data-manage="mcp" data-icon="route">MCP</button>
+      <button data-manage="plugins" data-icon="box"><span data-t="plugins">Plugins</span></button>
+      <button data-manage="backups" data-icon="cloud"><span data-t="backup">Backups</span></button>
+      <button data-manage="profile" data-icon="spark"><span data-t="skills">Skills</span></button>
     </div>
     <div class="settingsContent">
       <section data-screen="models">
@@ -194,6 +199,7 @@
           <button role="tab" data-tab="oauth">OAuth</button>
         </div>
         <div id="localOptions" hidden>
+          <div class="row localTools"><button id="openDispatcher" data-icon="route">Assistant model</button><button id="loadLocal">Import GGUF</button></div>
           <div id="installedModels"></div>
           <div class="row"><button class="primary" id="openCatalog" data-icon="download">Hugging Face</button><button id="addRuntime">Ollama</button><button id="addBrowser">Browser AI</button></div>
         </div>
@@ -215,7 +221,7 @@
         <details><summary>Prompt extensions</summary><p>Enable instructions or tools from trusted installed plugins. Each version requires separate approval.</p><div id="promptAddons"></div></details>
         <button id="policyLink" data-icon="shield">Privacy and controls</button>
         <section id="updates">
-          <div class="row"><strong>Mygent 0.4.0</strong><button id="checkUpdate" type="button" class="push">Check for updates</button></div>
+          <div class="row"><strong>Mygent 0.5.0</strong><button id="checkUpdate" type="button" class="push">Check for updates</button></div>
           <output id="updateStatus" aria-live="polite"></output>
           <button id="applyUpdate" type="button" class="primary" hidden></button>
         </section>

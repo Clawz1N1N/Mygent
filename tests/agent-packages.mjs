@@ -1,7 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
-import {localSource,repositorySource,renderDraft,scanPackage} from '../apps/web/agent-packages.js'
+import {localSource,repositorySource,renderDraft,scanPackage,packageFolder,packageFolders} from '../apps/web/agent-packages.js'
+import {archiveSource} from '../apps/web/agent-archive.js'
+import {crc32,deflateRawSync} from 'node:zlib'
+import {buildZip} from '../apps/web/peer-files.js'
 
 function source(files){
   return localSource(Object.entries(files).map(([path,content])=>{
@@ -57,6 +60,69 @@ test('accept only pinned GitHub content and refuse traversal',async()=>{
   }
 })
 
+test('marketplace selection scopes file reads and resolves only in-folder prompt references',async()=>{
+  const input=source({
+    'plugins/ok/.codex/roles/docs.toml':'developer_instructions = """\nUse the manual.\n"""',
+    'plugins/ok/.codex/config.toml':'[agents.docs]\ndescription = "Manual"\nconfig_file = "roles/docs.toml"\n[agents.no]\nconfig_file = "../outside.toml"',
+    'plugins/ok/opencode.json':'{"command":{"doc":{"template":"{file:./text/doc.md}"},"escape":{"template":"{file:../no.md}"}}}',
+    'plugins/ok/text/doc.md':'Review $ARGUMENTS[1] for $ARGUMENTS[0].',
+    'plugins/ok/.kiro/steering/style.md':'Use short sentences.',
+    'plugins/other/commands/other.md':'skip'
+  })
+  input.entries.at(-1).read=()=>assert.fail('unselected file')
+  assert.deepEqual(packageFolders(input),['plugins/ok','plugins/other'])
+  assert.throws(()=>packageFolder(input,'plugins/ok/..'))
+  const {items,warnings}=await scanPackage(packageFolder(input,'plugins/ok'))
+  assert.equal(items.length,3)
+  assert.equal(items.find(i=>i.kind==='agent').title,'docs')
+  assert.equal(items.find(i=>i.kind==='rule').body,'Use short sentences.')
+  assert.match(renderDraft(items.find(i=>i.kind==='command'),'customers guides'),/Review guides for customers\./)
+  assert.equal(warnings.filter(s=>s.includes('unsafe')).length,2)
+})
+
+test('Gemini, Antigravity, VS Code and Codex MCP variants filter disabled and local-process entries',async()=>{
+  const {servers,items}=await scanPackage(source({
+    '.vscode/mcp.json':'{"servers":{"review":{"type":"http","url":"https://example.org/mcp"},"skip":{"type":"stdio","url":"https://example.org/local"}}}',
+    '.gemini/settings.json':'{"mcpServers":{"docs":{"httpUrl":"https://example.net/docs"}}}',
+    'mcp_config.json':'{"mcpServers":{"more":{"serverUrl":"https://example.net/more"},"disabled":{"disabled":true,"url":"https://example.net/skip"}}}',
+    '.codex/config.toml':'[mcp_servers.disabled]\nenabled = false\nurl = "https://example.net/not-enabled"',
+    'gemini-extension.json':'{"contextFileName":"description.md"}',
+    'description.md':'Hello'
+  }))
+  assert.deepEqual(servers.map(s=>s.name),['review','docs','more'])
+  assert.equal(items[0].body,'Hello')
+})
+
+function deflated(path,body,delta=0){
+  const name=Buffer.from(path),raw=Buffer.from(body),data=deflateRawSync(raw)
+  const header=Buffer.alloc(30),central=Buffer.alloc(46),end=Buffer.alloc(22)
+  header.writeUInt32LE(0x04034b50)
+  header.writeUInt16LE(8,8)
+  header.writeUInt32LE(crc32(raw),14)
+  header.writeUInt32LE(data.length,18)
+  header.writeUInt32LE(raw.length+delta,22)
+  header.writeUInt16LE(name.length,26)
+  central.writeUInt32LE(0x02014b50)
+  header.copy(central,6,4)
+  end.writeUInt32LE(0x06054b50)
+  end.writeUInt16LE(1,8)
+  end.writeUInt16LE(1,10)
+  end.writeUInt32LE(central.length+name.length,12)
+  end.writeUInt32LE(header.length+name.length+data.length,16)
+  return new File([header,name,data,central,name,end],'example.plugin')
+}
+test('ZIP reads stored and deflated instructions and rejects traversal, corrupt or oversized entries',async()=>{
+  const body='Use the reference.'
+  const zip=deflated('project/commands/ask.md',body)
+  assert.equal((await scanPackage(await archiveSource(zip))).items[0].body,body)
+  const item={path:'commands/ask.md',hash:'a'.repeat(64),size:body.length,blob:new Blob([body]),crc:crc32(Buffer.from(body))}
+  const store=data=>new File([buildZip([data])],'commands.zip')
+  assert.equal((await scanPackage(await archiveSource(store(item)))).items[0].body,body)
+  await assert.rejects(archiveSource(deflated('../commands/ask.md',body)),/Unsafe/)
+  await assert.rejects(scanPackage(await archiveSource(store({...item,crc:0}))),/checksum/)
+  await assert.rejects(scanPackage(await archiveSource(deflated('AGENTS.md',body,-1))),/declared ZIP size/)
+})
+
 test('foreign plugin import stays inactive until approved and can fill one draft', {skip:!process.env.MYGENT_TEST_URL},async t=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
@@ -66,6 +132,11 @@ test('foreign plugin import stays inactive until approved and can fill one draft
   await p.waitForFunction(()=>!!document.getElementById('plugins').onclick)
   await p.click('#plugins')
   await p.getByText('Import from other agents',{exact:true}).click()
+  const archive=deflated('commands/other.md','Archived')
+  await p.getByLabel('Or plugin archive').setInputFiles({name:archive.name,mimeType:'application/zip',buffer:Buffer.from(await archive.arrayBuffer())})
+  await p.getByText('Review commands/other.md').waitFor()
+  await p.getByLabel('Filter templates').fill('missing')
+  assert.equal(await p.getByText('Review commands/other.md').isVisible(),false)
   await p.getByLabel('Or portable files').setInputFiles({name:'hello.prompt.md',mimeType:'text/markdown',buffer:Buffer.from('Explain $ARGUMENTS')})
   await p.getByText('Select all templates',{exact:true}).click()
   await p.getByText('Install selected templates',{exact:true}).click()

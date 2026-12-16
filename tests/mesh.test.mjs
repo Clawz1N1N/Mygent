@@ -40,7 +40,7 @@ test('Two independent profiles: WebRTC without STUN/TURN and a real Wasm plugin'
     await b.waitForFunction(()=>window.received)
     assert.deepEqual(await b.evaluate(()=>window.received),['проєкт.bin',50001,237])
     await assert.rejects(a.evaluate(()=>peer.sendFile(new File([new Uint8Array(5242881)],'big'))))
-    await a.click('#devices')
+    await a.click('#plugins')
     a.on('dialog',d=>d.accept())
     await a.locator('#hub input[accept=".md,.wasm"]').setInputFiles('examples/upper.wasm')
     await a.getByText('From file',{exact:true}).click()

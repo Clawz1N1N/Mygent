@@ -6,7 +6,7 @@ import {initOAuth} from "./oauth.js";
 import {t} from "./lang.js";
 import {registerKeyShare} from "./key-share.js";
 
-const local = ["browser", "ollama", "local-hf"];
+const local = ["browser", "local-hf"];
 const tabFor = a => local.includes(a.provider) ? "local" : isSubscription(a.provider) || a.oauth ? "oauth" : "api";
 
 function defaultAccount(preset) {
@@ -105,13 +105,19 @@ export function initAccounts(saved, persist) {
     }
     $("localOptions").hidden=tab!=="local";
     $("oauthOptions").hidden=tab!=="oauth";
+    $("add").hidden=tab!=="api";
+    $("addRuntime").hidden=tab!=="api";
     const effort=$("effort"), current=chosen();
     effort.hidden=!current||isSubscription(current.provider)||["browser","local-hf"].includes(current.provider);
     effort.replaceChildren();
     if (!effort.hidden) for(const level of reasoningOptions(current)) {
       effort.add(new Option(level==="auto"?"Auto":level,level,false,level===(current.reasoning||"auto")));
     }
-    $("accounts").replaceChildren();
+    const host=$("oauthOptions");
+    $("accounts").replaceChildren(...(tab==="oauth"?[host]:[]));
+    if(tab!=="oauth")$("accounts").before(host);
+    for(const box of host.querySelectorAll(".linkedAccounts"))box.replaceChildren();
+    const groups=new Map();
     accounts.forEach((a,i)=>{
       if(tabFor(a)!==tab)return;
       const row=node("div",null,"row");
@@ -131,7 +137,26 @@ export function initAccounts(saved, persist) {
         move.disabled=!accounts[i+offset];
         row.append(move);
       }
-      $("accounts").append(row);
+      const box=tab==="oauth"&&[...host.querySelectorAll("[data-oauth-provider]")].find(c=>c.dataset.oauthProvider===a.provider)?.querySelector(".linkedAccounts");
+      if(!box){$("accounts").append(row);return}
+      const key=a.provider+"@"+(a.cliProfile||"");
+      if(!groups.has(key)){
+        const group=node("section",null,"linkedProfile"), heading=node("div",null,"row");
+        heading.append(node("b",a.cliProfile||a.label));
+        const add=node("button","＋ Model");
+        add.type="button";
+        add.onclick=()=>{
+          if(a.oauth&&!secrets.has(a.id))return alert("Sign in again before adding another model.");
+          const next={...create(a.provider),label:a.label,cliProfile:a.cliProfile||"",oauth:!!a.oauth};
+          if(a.oauth)secrets.set(next.id,secrets.get(a.id));
+          editor(next);
+        };
+        heading.append(add);
+        group.append(heading);
+        groups.set(key,group);
+        box.append(group);
+      }
+      groups.get(key).append(row);
     });
   }
   function update() {
@@ -198,10 +223,16 @@ export function initAccounts(saved, persist) {
     const a=chosen();
     if(a) {a.reasoning=$("effort").value;update()}
   };
-  $("add").onclick=()=>editor(create(tab==="local"?"ollama":tab==="oauth"?"codex":"openai"));
+  $("addRuntime").title="Connect a local Ollama API";
+  $("add").after($("addRuntime"));
+  $("add").onclick=()=>editor(create("openai"));
   $("addRuntime").onclick=()=>editor(create("ollama"));
   $("addBrowser").onclick=()=>editor(create("browser"));
-  presets.forEach(p=>$("provider").add(new Option(p.label,p.id)));
+  presets.forEach(p=>{
+    const option=new Option(p.label,p.id);
+    if(p.id==="anthropic")option.hidden=true;
+    $("provider").add(option);
+  });
   let revision=0;
   function populate(a) {
     const current=++revision, local=a.provider==="local-hf";
@@ -240,7 +271,10 @@ export function initAccounts(saved, persist) {
   function editor(a) {
     editing=a;
     populate(a);
-    if((receivedKeys.has(a.id)||typedKeys.has(a.id))&&secrets.has(a.id)){
+    $("provider").disabled=a.oauth===true||isSubscription(a.provider);
+    $("cliProfile").readOnly=isSubscription(a.provider);
+    if(a.oauth) $("keyLabel").hidden=true;
+    else if((receivedKeys.has(a.id)||typedKeys.has(a.id))&&secrets.has(a.id)){
       $("secret").placeholder="Key in memory · re-enter to discover models or replace";
       forgetLabel.hidden=false;
     }else $("secret").value=secrets.get(a.id)||"";
@@ -248,11 +282,12 @@ export function initAccounts(saved, persist) {
     $("remove").hidden=!accounts.includes(a);
     $("edit").showModal();
   }
-  $("edit").onclose=()=>$("secret").value="";
-  attachDiscovery({addModels:async models=>{
+  $("edit").onclose=()=>{ $("secret").value=""; if(editing?.oauth&&!accounts.includes(editing))secrets.delete(editing.id); };
+  const oauthKey=provider=>editing?.oauth&&provider===editing.provider?secrets.get(editing.id):undefined;
+  attachDiscovery({oauthKey,addModels:async models=>{
     const added=[];
     for (const {key,...model} of models) {
-      const a={...model,id:uid(),oauth:editing.oauth===true && model.provider==="openrouter"};
+      const a={...model,id:uid(),oauth:editing.oauth===true && model.provider===editing.provider};
       if(key)secrets.set(a.id,key);
       if(key&&enteredInApi&&tabFor(a)==="api")typedKeys.add(a.id);
       added.push(a);
@@ -295,7 +330,7 @@ export function initAccounts(saved, persist) {
     const keepKey=!forgetLabel.hidden&&!forget.checked&&!$("secret").value.trim()&&
       editing.provider===provider&&editing.baseUrl===baseUrl&&
       (typedKeys.has(editing.id)||(receivedKeys.has(editing.id)&&editing.model===model&&editing.label===label));
-    const key=keepKey?secrets.get(editing.id):$("keyLabel").hidden||forget.checked?"":$("secret").value.trim();
+    const key=keepKey?secrets.get(editing.id):oauthKey(provider)||($("keyLabel").hidden||forget.checked?"":$("secret").value.trim());
     if(editing.provider!==provider||editing.baseUrl!==baseUrl||(editing.cliProfile||"")!==cliProfile||
       (secrets.has(editing.id)&&secrets.get(editing.id)!==key)) {
       secrets.delete(editing.id);
@@ -307,7 +342,7 @@ export function initAccounts(saved, persist) {
     }
     if(key) secrets.set(editing.id,key);
     else secrets.delete(editing.id);
-    if(provider!=="openrouter")delete editing.oauth;
+    if(provider!==editing.provider)delete editing.oauth;
     if(enteredInApi&&key&&!keepKey&&!editing.oauth)typedKeys.add(editing.id);
     if(editing.provider!==provider||editing.model!==model) {
       delete editing.reasoningLevels;
@@ -325,12 +360,16 @@ export function initAccounts(saved, persist) {
     update();
   };
   initOAuth({
-    addAPI:provider=>editor(create(provider)),
     show:()=>{
       page("models");
       tab="oauth";
       if(!$("settings").open)$("settings").showModal();
       draw();
+    },
+    configure:(provider,cliProfile="")=>{
+      const profile=create(provider);
+      if(cliProfile){profile.cliProfile=cliProfile;profile.label+=" · "+cliProfile}
+      editor(profile);
     },
     connect:(provider,key,cliProfile="")=>{
       const matches=accounts.filter(a=>a.provider===provider&&(isSubscription(provider)?(a.cliProfile||"")===cliProfile:a.oauth));
@@ -346,8 +385,8 @@ export function initAccounts(saved, persist) {
         update();
       } else {
         const a={...create(provider),oauth:true};
+        secrets.set(a.id,key);
         editor(a);
-        $("secret").value=key;
         populateCapabilities(a);
       }
     },

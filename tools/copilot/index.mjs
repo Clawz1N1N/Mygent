@@ -77,6 +77,11 @@ export function createCopilot(factory=runtime){
       }
       const auth=await bounded(client.getAuthStatus(),5000)
       if(auth.authType!=='user'||!auth.isAuthenticated)return {result:{login:'signed-out'},error:'Sign in with GitHub first.'}
+      if(action==='models'){
+        const available=await bounded(client.listModels(),10000)
+        return {result:{models:available.filter(m=>m?.policy?.state!=='disabled'&&typeof m?.id==='string'&&
+          /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(m.id)).map(m=>m.id).slice(0,500)}}
+      }
       if(action==='status'||action==='finish'){
         const raw=await bounded(client.rpc.account.getQuota({}),6500).catch(()=>null)
         return {result:summarizeQuota(auth,raw)}

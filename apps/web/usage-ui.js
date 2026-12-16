@@ -253,6 +253,7 @@ function chart(chats, state) {
   return box;
 }
 
+import {canSubscribe} from './subscription-link.js';
 export function initUsage(chats, current, route) {
   const open = $('usageOpen'), dialog = $('usageDialog'), body = $('usageBody');
   const sessions = new Map(), rates = new Map();
@@ -307,7 +308,8 @@ export function initUsage(chats, current, route) {
     const agy=provider==='antigravity';
     const help=provider==='copilot'?'Start the local subscription host with the GitHub Copilot SDK installed.':agy?'Open the local subscription host (node tools/subscriptions.mjs) and check agy login.':
       'Start mygent codex and check your Codex CLI login.';
-    if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') {
+    if (!canSubscribe(provider,provider==='codex'?key:'')) {
+      delete codex.status;
       codex.error = help;
       route.healthChanged?.();
       return draw();
@@ -357,6 +359,7 @@ export function initUsage(chats, current, route) {
     for(const entry of connected())if(!entry.state.at||Date.now()-entry.state.at>30000)refresh(entry);
   };
   window.addEventListener('mygent:accounts-changed', draw);
+  window.addEventListener('mygent:desktop-disconnected',()=>connected().filter(c=>c.provider==='codex').forEach(refresh));
   window.addEventListener('mygent:language', draw);
   draw();
   return {draw, onLimits};

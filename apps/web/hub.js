@@ -5,6 +5,7 @@ import {installed,install,uninstall,github,inspect,digest} from './plugins.js'
 import {mountAgentImport,templateControls} from './agent-import.js'
 import {encrypt,decrypt,download,payload} from './backup.js'
 import {Peer} from './mesh.js'
+import {introducedPeers} from './introductions.js'
 import {alertsPanel} from './alerts.js'
 
 function node(parent,tag,text){
@@ -40,7 +41,7 @@ function section(root,title,intro){
   return {box,field,button,report,finish:()=>box.append(output)}
 }
 const sessions=new Set()
-export const webPeers=()=>[...sessions].filter(p=>p.peer?.ready).map(p=>peerLabel(p.label)+' · verified')
+export const webPeers=()=>[...introducedPeers(),...[...sessions].filter(p=>p.peer?.ready).map(p=>peerLabel(p.label)+' · verified')]
 function changed(){queueMicrotask(()=>dispatchEvent(new Event('mygent:status')))}
 function backupLog(label){
   try{
@@ -230,6 +231,30 @@ export async function mountHub(root,api){
     status.textContent=text
     return text
   }
+  const host=root,tabs=node(root,'nav')
+  tabs.className='hubTabs'
+  const sections={}
+  for(const key of ['devices','plugins','backups','mcp','profile']){
+    const tab=node(tabs,'button',key==='mcp'?'MCP':document.querySelector('[data-panel="'+(key==='profile'?'skills':key)+'"] .panelToggle span')?.textContent||key)
+    tab.onclick=()=>key==='mcp'||key==='profile'?document.getElementById(key).click():host.selectSection(key)
+    if(key!=='mcp'&&key!=='profile')sections[key]=node(root,'div')
+    tab.dataset.section=key
+  }
+  root.selectSection=key=>{
+    if(!sections[key])return
+    for(const [id,el] of Object.entries(sections)){
+      if(!el.hidden&&id!==key)el.dispatchEvent(new Event('hide-hub'))
+      el.hidden=id!==key
+    }
+    for(const tab of tabs.children){
+      tab.setAttribute('aria-pressed',String(tab.dataset.section===key))
+      if(tab.dataset.section===key)document.getElementById('title').textContent=tab.textContent
+    }
+    document.getElementById('hubWrap').scrollTop=0
+  }
+  root.selectSection('devices')
+  host.addEventListener('hide-hub',()=>Object.values(sections).forEach(el=>el.dispatchEvent(new Event('hide-hub'))))
+  root=sections.devices
   mountLive(root)
   if(location.hostname==='127.0.0.1'){
     const {mountDirect}=await import('./direct.js')
@@ -240,8 +265,8 @@ export async function mountHub(root,api){
   import('./mobile.js').then(m=>m.mountMobile(devicePanel)).catch(()=>{devicePanel.textContent='Mobile features unavailable on this device.'})
   const iosPanel=node(root,'div')
   import('./ios-lab.js').then(m=>m.mountIosLab(iosPanel)).catch(()=>{iosPanel.textContent='Test companion unavailable.'})
-  mountRegistry(root,{webPeers})
-  packages(root)
-  backup(root,api,receive)
+  mountRegistry(sections.plugins,{webPeers})
+  packages(sections.plugins)
+  backup(sections.backups,api,receive)
   alertsPanel(section(root,'Notifications and recovery','While this tab is open the local assistant suggests a next step. Telegram can receive a stop notification with internet access.'))
 }

@@ -1,10 +1,11 @@
 import {pipeline,env} from './speech-runtime.js'
-import {readModel,repo,revision} from './speech-model.js'
+import {readModel,starter} from './speech-model.js'
 
 // One short recording per worker. Releasing the worker frees the sessions and audio.
-self.onmessage=async({data:{audio,language}})=>{
+self.onmessage=async({data:{audio,language,model=starter}})=>{
   try{
-    const files=await readModel()
+    const {repo,revision}=model
+    const files=await readModel(revision)
     if(!files)throw Error('Missing model')
     const prefix='/models/'+repo+'/'
     env.useBrowserCache=false
@@ -29,7 +30,9 @@ self.onmessage=async({data:{audio,language}})=>{
     const transcribe=await pipeline('automatic-speech-recognition',repo,{
       revision,device:'wasm',dtype:'q8',local_files_only:true
     })
-    const result=await transcribe(audio,{language:language||undefined,task:'transcribe',max_new_tokens:160})
+    const multilingual=JSON.parse(await files['generation_config.json'].text()).is_multilingual
+    const options=multilingual?{language:language||undefined,task:'transcribe'}:{}
+    const result=await transcribe(audio,{...options,max_new_tokens:160})
     self.postMessage({text:result.text.trim()})
   }catch(error){
     self.postMessage({error:error.message})

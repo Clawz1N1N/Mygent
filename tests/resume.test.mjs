@@ -14,7 +14,7 @@ test('Restore into an isolated chat and explicitly pass the archive only with /r
    const pass='archive-password'
    const content='archive-only-sentinel'
    const exported=await encrypt({version:1,chats:[{title:'Перенесений чат',updated:3,messages:[{role:'user',content}]}]},pass)
-   await p.click('#devices')
+   await p.click('#backups')
    await p.getByLabel('Archive password').fill(pass)
    await p.getByLabel('Restore from file').setInputFiles({name:'mygent.json',buffer:Buffer.from(exported),mimeType:'application/json'})
    await p.getByText('Open archive',{exact:true}).click()

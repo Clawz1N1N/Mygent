@@ -1,5 +1,13 @@
 # Import from other agents
 
+To build a skill from your own work, enable **Learn from helpful replies** and choose **Create skill from reply** on a completed response. The first draft is local. **Optional model refinement** lets you check additional summaries from this conversation, edit the draft, and confirm the receiving profile. Only the edited name, draft and checked summaries go to that model. Review for private details before confirming. No fallback profile is selected for this request. The result can be restored, edited or discarded before **Save and activate**.
+
+**Or plugin archive** accepts a ZIP or ZIP-based `.plugin` up to 64 MiB with up to 20,000 entries. The scanner reads Store and Deflate entries in memory and verifies their CRCs. Encrypted, multipart and ZIP64 archives are unsupported. Extract the folder yourself if the browser lacks Deflate support.
+
+For a collection, select one local folder in **Package in repository or archive**, then choose **Review package**. The picker recognizes nested manifests and conventional plugin directories. Only the selected subtree is scanned. External marketplace repositories are never followed automatically. **Filter templates** narrows the review by type, name, description or path. Hidden entries become unchecked.
+
+Supported layouts also include local Codex `agents.*.config_file`, static OpenCode `{file:./path.md}` references, Gemini extension context files, Kiro steering, Roo, Cline and legacy Cursor rule files. MCP import understands VS Code `servers`, Gemini `httpUrl` and Antigravity `serverUrl`. Disabled and process-based entries are skipped. For indexed text arguments use `$ARGUMENTS[0]` for the first whitespace-separated word.
+
 Open **Plugins → Import from other agents**. Pick a folder, select portable files or paste a public GitHub repository URL. A folder preserves naming conventions such as `commands/review.md`. If the platform picker supports only individual files, choose `SKILL.md`, `AGENTS.md`, `*.agent.md`, `*.prompt.md` or the exported config files. Private repositories require a local copy.
 
 For example, enter `https://github.com/obra/superpowers`, click **Review repository** and check the commit, manifest names, ignored files and template contents. To pin a version, use `https://github.com/OWNER/REPO/tree/FULL_COMMIT_SHA/path/to/plugin`. GitHub lists regular files first. Every subsequent file request uses the same full commit. No submodule or symlink is followed. A local folder supplies only the files exposed by the platform picker.

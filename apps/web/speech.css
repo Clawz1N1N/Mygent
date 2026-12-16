@@ -7,3 +7,10 @@
 .speechStatus {margin:8px 0;padding:6px 10px;background:var(--panel);border-radius:12px;font-size:13px}
 .speechStatus span {overflow-wrap:anywhere;max-height:8em;overflow:auto}
 .speechStatus button {flex:none;color:var(--accent)}
+.speechStatus meter {width:60px;flex:none}
+#voiceSettings details {margin-top:18px}
+#voiceSettings summary {cursor:pointer;font-weight:600;margin-bottom:10px}
+#voiceSettings input[type=search] {width:100%;margin:10px 0}
+#voiceSettings .speechResult {padding:12px 0;border-top:1px solid var(--border);overflow-wrap:anywhere}
+#voiceSettings .speechResult a {color:var(--accent)}
+#voiceSettings .speechResult small {display:block}

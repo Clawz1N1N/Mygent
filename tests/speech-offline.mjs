@@ -11,7 +11,7 @@ import {manifest,repo,revision} from '../apps/web/speech-model.js'
 const fixture=process.env.MYGENT_SPEECH_FIXTURE
 test('Offline Whisper fills the draft, cancels microphone capture and removes local files',
   {skip:!fixture,timeout:120000},async t=>{
-  const assets=['/speech.js','/speech-worker.js','/speech-model.js','/speech-runtime.js',
+  const assets=['/speech.js','/speech-worker.js','/speech-model.js','/speech-runtime.js','/speech-capture.js',
     '/speech-runtime.wasm','/speech-onnx.js','/ui.js']
   const html=await readFile('apps/web/index.html','utf8')
   const server=createServer(async(req,res)=>{
@@ -64,6 +64,13 @@ test('Offline Whisper fills the draft, cancels microphone capture and removes lo
   })
   await page.goto('http://127.0.0.1:'+server.address().port)
   await mount()
+  assert.equal(await page.evaluate(async()=>{
+    const {prepareSpeech}=await import('./speech.js')
+    const zero=new Float32Array(2048),quiet=zero.slice()
+    quiet[100]=0.001
+    if(prepareSpeech([zero,quiet])[100]<=0.1)return false
+    try{prepareSpeech([zero]);return false}catch{return true}
+  }),true)
   await page.click('#mic')
   await page.getByText('Not installed',{exact:true}).waitFor()
   assert.equal(seen.length,0)
@@ -76,12 +83,20 @@ test('Offline Whisper fills the draft, cancels microphone capture and removes lo
   await mount()
   await page.click('#models')
   await page.getByText(/available offline/).waitFor()
-  await page.selectOption('#voiceSettings select','en')
-  await page.locator('#voiceSettings input').setInputFiles(join(fixture,'hello.wav'))
+  await page.getByLabel('Spoken language').selectOption('en')
+  await page.locator('#voiceSettings input[type=file]').setInputFiles(join(fixture,'hello.wav'))
   await page.waitForFunction(()=>document.querySelector('#prompt').value||document.querySelector('.speechStatus button').textContent==='Dismiss')
   const text=await page.inputValue('#prompt')
   assert.match(text,/hello/i,await page.innerText('.speechStatus'))
   assert.equal(await page.evaluate(()=>window.sent),false)
+  await page.fill('#prompt','')
+  await page.click('#mic')
+  await page.waitForFunction(()=>document.querySelector('.speechStatus meter').value>0)
+  await page.waitForTimeout(3300)
+  await page.click('#mic')
+  await page.waitForFunction(()=>document.querySelector('#prompt').value||document.querySelector('.speechStatus button').textContent==='Dismiss')
+  assert.match(await page.inputValue('#prompt'),/hello/i,await page.innerText('.speechStatus'))
+  await page.fill('#prompt',text)
   await page.click('#mic')
   await page.locator('#mic[data-recording="true"]').waitFor()
   await page.locator('.speechStatus button').click()

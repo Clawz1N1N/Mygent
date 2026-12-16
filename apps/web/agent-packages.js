@@ -65,13 +65,32 @@ function manifest(path){
   const generic=/(^|\/)(plugin\.ya?ml|plugin\.json|gemini-extension\.json|opencode\.jsonc?)$/i.exec(path)
   if(generic)return {family:/^opencode/i.test(generic[2])?'OpenCode':/^gemini/i.test(generic[2])?'Gemini':/ya?ml$/i.test(path)?'Hermes':'Plugin',root:path.slice(0,generic.index+(generic[1]?1:0))}
 }
+
+// A marketplace may have thousands of files. Scope the scan before fetching
+// blobs. Never follow a marketplace's remote source or installation hooks.
+export function packageFolders({entries}){
+  const roots=new Set()
+  for(const {path} of entries){
+    if(!safe(path)||excluded.test(path))continue
+    const root=manifest(path)?.root||/^((?:plugins|external_plugins|extensions)\/[^/]+\/)/.exec(path)?.[1]
+    if(root)roots.add(root.slice(0,-1))
+  }
+  return [...roots].sort()
+}
+export function packageFolder(input,folder){
+  if(!safe(folder)||excluded.test(folder)||!packageFolders(input).includes(folder))throw Error('Unknown plugin folder.')
+  const prefix=folder+'/'
+  const entries=input.entries.filter(e=>e.path.startsWith(prefix)).map(e=>({...e,path:e.path.slice(prefix.length)}))
+  return {name:folder.split('/').at(-1),source:input.source+' · '+folder,entries}
+}
 function standardKind(path){
   if(/(^|\/)SKILL\.md$/i.test(path))return 'skill'
-  if(/(^|\/)(\.?mcp\.jsonc?|config\.toml)$/i.test(path))return 'config'
-  if(/(^|\/)(AGENTS|CLAUDE|GEMINI|SOUL|copilot-instructions)\.md$/i.test(path))return 'instructions'
+  if(/(^|\/)(\.?mcp\.jsonc?|mcp_config\.json|claude_desktop_config\.json|cline_mcp_settings\.json|config\.toml|\.gemini\/settings\.json|\.vscode\/settings\.json)$/i.test(path))return 'config'
+  if(/(^|\/)(AGENTS(?:\.override)?|CLAUDE|GEMINI|SOUL|copilot-instructions|CONVENTIONS|QWEN|CRUSH|KIMI|CODEX|AGENT)\.md$/i.test(path))return 'instructions'
+  if(/(^|\/)\.(cursorrules|windsurfrules|clinerules|roorules|goosehints|aider\.instructions\.md)$/i.test(path))return 'rule'
   if(/(^|\/)agents?\/.+\.(md|toml)$/i.test(path)||/\.agent\.md$/i.test(path))return 'agent'
-  if(/(^|\/)(commands?|prompts|workflows)\/.+\.(md|toml)$/i.test(path)||/\.prompt\.md$/i.test(path))return 'command'
-  if(/(^|\/)(\.cursor\/rules|\.claude\/rules|\.windsurf\/rules)\/.+\.mdc?$/i.test(path)||/\.instructions\.md$/i.test(path))return 'rule'
+  if(/(^|\/)(commands?|prompts|workflows|output-styles)\/.+\.(md|toml)$/i.test(path)||/\.prompt\.md$/i.test(path))return 'command'
+  if(/(^|\/)(\.(cursor|claude|windsurf|roo|continue|agent|agents|kiro)\/(rules|steering)|\.clinerules|\.roorules)\/.+\.mdc?$/i.test(path)||/\.instructions\.md$/i.test(path))return 'rule'
 }
 function jsonConfig(text,path){
   if(path.endsWith('.jsonc'))text=text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
@@ -119,7 +138,9 @@ export async function scanPackage({name,source,entries}){
     if(available.has(entry.path))throw Error('Duplicate path. Select a single plugin folder.')
     available.set(entry.path,entry)
   }
+  const cache=new Map()
   const read=async path=>{
+    if(cache.has(path))return cache.get(path)
     const entry=available.get(path)
     if(!Number.isInteger(entry.size)||entry.size<0||entry.size>262144){warn('Skipped oversized file · '+path);return}
     budget+=entry.size
@@ -131,16 +152,19 @@ export async function scanPackage({name,source,entries}){
     try{text=new TextDecoder('utf-8',{fatal:true}).decode(raw).replaceAll('\r\n','\n').trim()}
     catch{warn('Skipped non UTF-8 data · '+path);return}
     if(!text||text.includes('\0')){warn('Skipped empty or binary file · '+path);return}
-    return {text,hash:await digest(raw)}
+    const data={text,hash:await digest(raw)}
+    cache.set(path,data)
+    return data
   }
   const addServer=(id,value,path)=>{
     if(servers.length>=128)throw Error('Too many MCP endpoints. Select a smaller package.')
-    const url=record(value)&&!value.command&&value.type!=='local'&&safeMcp(value.url)
+    const url=record(value)&&!value.command&&!value.httpCommand&&!['local','stdio'].includes(value.type)&&
+      value.enabled!==false&&!value.disabled&&safeMcp(value.url??value.httpUrl??value.serverUrl)
     if(!url){warn('Unsupported or sensitive MCP configuration skipped · '+path);return}
     if(!servers.some(s=>s.url===url))servers.push({name:id.slice(0,96),url,path})
   }
   const addServers=(config,path)=>{
-    const map=config.mcpServers??config.mcp??(standardKind(path)==='config'?config:null)
+    const map=config.mcpServers??config.mcp?.servers??config.mcp??config.servers??(standardKind(path)==='config'&&!path.endsWith('/settings.json')?config:null)
     if(record(map))for(const [id,value] of Object.entries(map))addServer(id,value,path)
   }
   const addText=async(path,kind,data,raw)=>{
@@ -175,25 +199,59 @@ export async function scanPackage({name,source,entries}){
       for(const location of paths){
         if(typeof location!=='string')continue
         const rel=location.replace(/^\.\//,'').replace(/\/$/,'')
-        if(!safe(rel)){warn('Unsupported external path or glob · '+path);continue}
+        if(!safe(rel)||/[*[\]]/.test(rel)){warn('Unsupported external path or glob · '+path);continue}
         if(locations.length>=256)throw Error('Too many manifest locations.')
         locations.push({path:info.root+rel,kind})
       }
     }
     addServers(config,path)
+    if(info.family==='Gemini'&&typeof config.contextFileName==='string'){
+      const rel=config.contextFileName.replace(/^\.\//,'')
+      if(safe(rel)&&/\.md$/i.test(rel))locations.push({path:info.root+rel,kind:'instructions'})
+    }
     if(info.family==='OpenCode')for(const [section,attr] of [['command','template'],['agent','prompt']]){
       if(!record(config[section]))continue
       for(const [key,definition] of Object.entries(config[section])){
         const body=definition?.[attr]
-        if(typeof body==='string'&&!body.startsWith('{file:'))await addText(path+'#'+section+'.'+key,section,{name:key,description:definition.description,body},raw)
+        if(typeof body!=='string')continue
+        const reference=/^\{file:(?:\.\/)?([^{}]+)\}$/.exec(body.trim())
+        if(reference){
+          const target=info.root+reference[1]
+          if(!safe(target)||!available.has(target)||!/\.(?:md|txt)$/i.test(target)){
+            warn('Missing or unsafe prompt reference · '+path)
+            continue
+          }
+          const file=await read(target)
+          if(file)await addText(target+'#'+section+'.'+key,section,{...markdown(file.text),name:key,description:definition.description},file)
+        }else if(/\{(?:file|env):/.test(body))warn('Dynamic OpenCode substitution skipped · '+path)
+        else await addText(path+'#'+section+'.'+key,section,{name:key,description:definition.description,body},raw)
       }
+    }
+  }
+  // Resolve Codex custom roles before processing files so file order cannot
+  // affect discovery. Accept only paths relative to the selected config.
+  for(const path of available.keys()){
+    if(!/(^|\/)config\.toml$/i.test(path))continue
+    const raw=await read(path)
+    if(!raw)continue
+    const root=path.slice(0,-'config.toml'.length)
+    for(const m of raw.text.matchAll(/^\[agents\.([\w.-]+)\][ \t]*(?:#.*)?\n([\s\S]*?)(?=^\[|(?![\s\S]))/gm)){
+      const rel=scalar(m[2],'config_file','=')
+      if(!rel)continue
+      const target=root+rel.replace(/^\.\//,'')
+      if(!safe(target)||!available.has(target)||!target.endsWith('.toml')){
+        warn('Missing or unsafe Codex role reference · '+path)
+        continue
+      }
+      if(locations.length>=256)throw Error('Too many manifest locations.')
+      locations.push({path:target,kind:'agent',alias:m[1],description:scalar(m[2],'description','=')})
     }
   }
   let ignored=0
   for(const path of available.keys()){
     if(manifest(path))continue
     if(/(^|\/)(hooks|scripts|extensions|plugins)\/|(?:\.[cm]?[jt]s|\.py|\.sh|\.exe|\.dll)$/i.test(path))ignored++
-    const custom=locations.find(l=>path===l.path||path.startsWith(l.path+'/'))
+    const custom=locations.find(l=>path===l.path)||locations.find(l=>path.startsWith(l.path+'/'))
     let kind=standardKind(path)
     if(!kind&&custom&&((custom.kind==='config'&&/\.jsonc?$/i.test(path))||
       (custom.kind!=='config'&&custom.kind!=='skill'&&/\.(?:md|toml)$/i.test(path))))kind=custom.kind
@@ -206,7 +264,7 @@ export async function scanPackage({name,source,entries}){
         const blocks=raw.text.split(/^\[mcp_servers\.([a-z0-9_.-]+)\][ \t]*$/im)
         for(let i=1;i<blocks.length;i+=2){
           const section=blocks[i+1].split(/^\[/m)[0]
-          addServer(blocks[i],{url:scalar(section,'url','='),command:scalar(section,'command','=')},path)
+          addServer(blocks[i],{url:scalar(section,'url','='),command:scalar(section,'command','='),disabled:scalar(section,'enabled','=')==='false'},path)
         }
       }else{
         let cfg
@@ -216,6 +274,10 @@ export async function scanPackage({name,source,entries}){
       continue
     }
     const data=toml?{name:scalar(raw.text,'name','='),description:scalar(raw.text,'description','='),body:tomlText(raw.text,kind==='agent'?'developer_instructions':'prompt')}:markdown(raw.text)
+    if(custom?.alias&&kind==='agent'){
+      data.name||=custom.alias
+      data.description||=custom.description
+    }
     await addText(path,kind,data,raw)
   }
   if(ignored)warn(ignored+' possible script, hook or native files ignored. No external code is executed.')
@@ -225,9 +287,11 @@ export async function scanPackage({name,source,entries}){
 export function renderDraft(pkg,args){
   const input=args.trim()
   let used=false
-  const body=pkg.body.replace(/\$ARGUMENTS\b|\$([1-9]\d?)\b|\{\{args\}\}/g,(_,index)=>{
+  const words=input.split(/\s+/)
+  const body=pkg.body.replace(/\$ARGUMENTS\[([0-9]{1,2})\]|\$ARGUMENTS\b|\$([0-9]{1,2})\b|\{\{args\}\}/g,(_,offset,index)=>{
     used=true
-    return index?(input.split(/\s+/)[Number(index)-1]||''):input
+    if(offset!==undefined)return words[Number(offset)]||''
+    return index?(words[Math.max(0,Number(index)-1)]||''):input
   })
   return 'Use the following '+(pkg.format||'skill')+' template ('+pkg.id+') within current permissions.\n\n'+body+
     (!used&&input?'\n\nTask\n'+input:'')

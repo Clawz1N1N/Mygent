@@ -1,3 +1,4 @@
+import {officialPage,pairDesktop,disconnectDesktop} from './subscription-link.js';
 // OpenRouter is a public client. Only the short-lived PKCE verifier lives in
 // sessionStorage. The resulting key follows the same memory-only path as BYOK.
 const pending = 'mygent.openrouter.pkce';
@@ -38,6 +39,47 @@ async function exchange(url) {
   return key;
 }
 
+const hfPending='mygent.hf.pkce';
+const hfSite='https://clawz1n1n.github.io/Mygent/';
+function hfRedirect(){
+  if(!isSecureContext)throw Error();
+  if(location.origin===new URL(hfSite).origin&&location.pathname.startsWith('/Mygent/'))return hfSite;
+  if(location.protocol==='http:'&&['localhost','127.0.0.1'].includes(location.hostname))return location.origin+'/';
+  return new URL('./',location.href).href;
+}
+export async function huggingFaceURL(custom=''){
+  const redirect_uri=hfRedirect();
+  if(!custom&&redirect_uri!==hfSite&&!(location.protocol==='http:'&&['127.0.0.1','localhost'].includes(location.hostname)))throw Error();
+  if(custom&&!/^[a-zA-Z0-9_-]{5,150}$/.test(custom))throw Error();
+  const client_id=custom||hfSite+'huggingface-oauth.json';
+  const verifier=random(),state='hf.'+random();
+  const challenge=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier));
+  const target=new URL('https://huggingface.co/oauth/authorize');
+  target.search=new URLSearchParams({response_type:'code',client_id,redirect_uri,scope:'openid profile inference-api',
+    state,code_challenge:encode(new Uint8Array(challenge)),code_challenge_method:'S256'});
+  sessionStorage.setItem(hfPending,JSON.stringify({client_id,redirect_uri,state,verifier,at:Date.now()}));
+  return target.href;
+}
+async function exchangeHF(url){
+  const data=sessionStorage.getItem(hfPending);
+  sessionStorage.removeItem(hfPending);
+  const saved=JSON.parse(data);
+  const code=url.searchParams.get('code');
+  if(!saved||saved.state!==url.searchParams.get('state')||url.searchParams.getAll('code').length!==1||
+    url.searchParams.has('error')||!code||code.length>4096||saved.redirect_uri!==url.origin+url.pathname||
+    !Number.isFinite(saved.at)||Date.now()-saved.at>600000||saved.at>Date.now())throw Error();
+  const result=await fetch('https://huggingface.co/oauth/token',{
+    method:'POST',credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer',
+    body:new URLSearchParams({grant_type:'authorization_code',client_id:saved.client_id,redirect_uri:saved.redirect_uri,
+      code,code_verifier:saved.verifier}),signal:AbortSignal.timeout(30000)
+  });
+  if(!result.ok)throw Error();
+  const {access_token,token_type}=await result.json();
+  if(typeof access_token!=='string'||!access_token||access_token.length>4096||/\s/.test(access_token)||
+    String(token_type).toLowerCase()!=='bearer')throw Error();
+  return access_token;
+}
+
 export function providerMark(id) {
   const mark=document.createElement('span');
   mark.className='providerMark';
@@ -73,14 +115,15 @@ export function providerMark(id) {
   return mark;
 }
 
-export function initOAuth({show, connect, addAPI}) {
+export function initOAuth({show, connect, configure}) {
   const host = document.getElementById('oauthOptions');
   const status = document.createElement('small');
   status.setAttribute('role','status');
   function action(provider,name,description,id,label,fn) {
     const card=document.createElement('div'), copy=document.createElement('div');
     card.className='oauthCard';
-    const title=document.createElement('strong'), info=document.createElement('small');
+    card.dataset.oauthProvider=provider;
+    const title=document.createElement('b'), info=document.createElement('small');
     title.textContent=name;
     info.textContent=description;
     copy.append(title,info);
@@ -89,12 +132,15 @@ export function initOAuth({show, connect, addAPI}) {
     button.textContent = label;
     button.onclick = async () => {
       button.disabled = true;
+      card.insertBefore(status,linked);
       status.textContent = 'Connecting…';
       try { await fn(); }
       catch { status.textContent = 'Could not sign in. Check the provider and try again.'; }
       finally { button.disabled = false; }
     };
-    card.append(providerMark(provider),copy,button);
+    const linked=document.createElement('div');
+    linked.className='linkedAccounts';
+    card.append(providerMark(provider),copy,button,linked);
     host.append(card);
     return copy;
   }
@@ -105,11 +151,38 @@ export function initOAuth({show, connect, addAPI}) {
     if(!response.ok)throw Error();
     return response.json();
   }
+  const desktopHelp='This browser cannot run local CLI programs. Open the installed Mygent desktop app with Node.js and your provider CLI installed.';
+  function command(copy,label,id,fn){
+    const button=document.createElement('button');
+    button.id=id;
+    button.className='providerCommand';
+    button.type='button';
+    button.textContent=label;
+    button.onclick=async()=>{
+      button.disabled=true;
+      copy.parentElement.insertBefore(status,copy.parentElement.querySelector('.linkedAccounts'));
+      status.textContent='Checking…';
+      try{await fn()}catch{status.textContent='Provider unavailable. Check the desktop app and official CLI.'}
+      finally{button.disabled=false}
+    };
+    copy.append(button);
+  }
   function cli(provider,name,description,id,path,expected) {
     let selector;
+    const paired=provider==='codex'&&officialPage();
+    if(paired)description='Connect the installed Mygent desktop app on this computer. Start the app first, then approve access in the pairing window.';
     const card=action(provider,name,description,id,'Sign in',async()=>{
       const profile=selector?.value||'';
-      const help='Start node tools/subscriptions.mjs with the official CLI installed and open http://127.0.0.1:17349/.';
+      if(paired){
+        status.textContent='Approve the connection in the desktop popup. If the popup cannot connect, start Mygent desktop first.';
+        try{await pairDesktop()}catch(error){status.textContent=error.message;return}
+        connect(provider);
+        status.textContent='Connected to ChatGPT through this computer.';
+        document.getElementById('disconnectCodex').hidden=false;
+        window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
+        return;
+      }
+      const help=desktop?'Check Node.js and the official '+(provider==='codex'?'Codex':'Antigravity')+' CLI installation. Restart Mygent after installation.':desktopHelp;
       if(!desktop){status.textContent=help;return}
       status.textContent='Complete the '+name+' sign-in in your browser.';
       const response=await fetch(profile?'/bridge/profile-login/'+profile:path,{
@@ -124,6 +197,19 @@ export function initOAuth({show, connect, addAPI}) {
       connect(provider,undefined,profile);
       status.textContent='Connected to '+name+' · '+(profile||'default profile');
       window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
+    });
+    if(paired){
+      command(card,'Disconnect','disconnectCodex',disconnectDesktop);
+      const disconnect=document.getElementById('disconnectCodex');
+      disconnect.hidden=true;
+      window.addEventListener('mygent:desktop-disconnected',()=>{
+        disconnect.hidden=true;
+        status.textContent='Disconnected from Mygent desktop.';
+      });
+    }
+    if(desktop)command(card,'Configure models',provider+'Configure',()=>{
+      status.textContent='';
+      configure(provider,selector?.value||'');
     });
     if(provider==='codex'&&desktop){
       const load=document.createElement('button');
@@ -143,18 +229,18 @@ export function initOAuth({show, connect, addAPI}) {
           load.replaceWith(selector);
         }catch{status.textContent='Use the local subscription host with profiles.json.'}
       };
-      card.append(load);
+      if(!document.documentElement.hasAttribute('data-desktop-host'))card.append(load);
     }
   }
   cli('codex','ChatGPT','Use your ChatGPT subscription through the official Codex CLI on this computer.',
     'codexLogin','/bridge/login','chatgpt');
   cli('antigravity','Google Antigravity','Use the official agy CLI with the local subscription host. Google manages your login, quota and conversation history.',
     'agyLogin','/bridge/agy-login','antigravity');
-  action('copilot','GitHub Copilot','Use the official Copilot SDK on this computer. GitHub plan limits and possible extra charges apply.',
+  const github=action('copilot','GitHub Copilot','Use the official Copilot SDK on this computer. GitHub plan limits and possible extra charges apply.',
     'copilotLogin','Sign in',async()=>{
-      const help='Install the optional Copilot SDK in tools/copilot and start node tools/subscriptions.mjs. Open the local client to sign in.';
+      const help=desktop?'Copilot requires the optional local subscription host and GitHub SDK.':desktopHelp;
       if(!desktop){status.textContent=help;return}
-      const popup=window.open('about:blank','_blank');
+      const popup=window.open('about:blank','_blank','popup,width=560,height=760');
       if(!popup){status.textContent='Allow the GitHub sign-in window and try again.';return}
       popup.opener=null;
       try{
@@ -171,28 +257,62 @@ export function initOAuth({show, connect, addAPI}) {
       }catch{status.textContent=help}
       finally{popup.close()}
     });
-  if(!desktop){
-    const link=document.createElement('a');
-    link.href='http://127.0.0.1:17349/#subscriptions';
-    link.target='_blank';link.rel='noopener noreferrer';
-    link.textContent='Open local subscription client ↗';
-    host.append(link);
-  }
+  if(desktop)command(github,'Configure models','copilotConfigure',()=>{
+    status.textContent='';
+    configure('copilot');
+  });
   action('openrouter','OpenRouter','Authorize a key for this tab. Save drafts before redirecting. Reloading clears all keys.',
     'openRouterLogin','Sign in', async () => {
       location.assign(await authorizationURL());
   });
-  const claude=action('anthropic','Claude','Claude.ai subscriptions stay in Claude Code. Connect Mygent with a separately billed Anthropic API key.',
-    'claudeAPI','Add API key',()=>{status.textContent='';addAPI('anthropic')});
+  if(['https:','http:'].includes(location.protocol)&&isSecureContext){
+    const custom=document.createElement('input');
+    custom.placeholder='Optional public client ID';
+    custom.setAttribute('aria-label','Hugging Face public client ID');
+    custom.autocomplete='off';
+    const card=action('huggingface','Hugging Face','Authorize Inference Providers in this tab. Requests can use plan credits or incur charges. Save drafts before signing in.',
+      'hfLogin','Sign in',async()=>{
+        try{location.assign(await huggingFaceURL(custom.value.trim()))}
+        catch{status.textContent='Use a registered Hugging Face public client ID with the exact callback below.'}
+      });
+    const more=document.createElement('details'),title=document.createElement('summary'),info=document.createElement('small');
+    title.textContent='Self-hosted OAuth settings';
+    info.textContent='Public app only. Never enter a client secret. Callback '+hfRedirect();
+    more.append(title,info,custom);
+    card.append(more);
+  }
+  const claude=action('anthropic','Claude Code · CLI plugin',
+    'Use your subscription inside the official Claude Code app. Sign in there with /login. Mygent receives no Claude credentials or chat transcript.',
+    'claudeOpen','Open Claude Code',async()=>{
+      if(!desktop){status.textContent=desktopHelp;return}
+      if(!confirm('Launch the official Claude Code terminal on this computer?')){status.textContent='';return}
+      const response=await bridge('claude-open');
+      status.textContent=response.result?.opened?'Claude Code launched. Use /login there, then check sign-in here.':'Install the official Claude Code CLI and restart Mygent.';
+    });
+  if(desktop)command(claude,'Check sign-in','claudeStatus',async()=>{
+    const {result}=await bridge('claude-status');
+    status.textContent=result?.loggedIn?'Signed in to Claude Code'+(result.plan?' · '+result.plan:''):
+      result?.loggedIn===false?'Signed out of Claude Code.':'Claude Code is unavailable. Check the installation.';
+  });
   const link=document.createElement('a');
-  link.textContent='Claude Code sign-in guide ↗';
-  link.href='https://code.claude.com/docs/en/authentication';
+  link.textContent='Create a Claude account ↗';
+  link.href='https://claude.ai/login';
   link.target='_blank';
   link.rel='noopener noreferrer';
   claude.append(link);
   host.append(status);
   const url = new URL(location.href);
   if(desktop&&url.hash==='#subscriptions')queueMicrotask(show);
+  if(url.searchParams.get('state')?.startsWith('hf.')){
+    history.replaceState(null,'',location.pathname);
+    show();
+    status.textContent='Checking Hugging Face sign-in…';
+    exchangeHF(url).then(token=>{
+      connect('huggingface',token);
+      status.textContent='Hugging Face authorized for this tab.';
+    }).catch(()=>{status.textContent='Hugging Face sign-in failed or expired. Check your public OAuth app and callback.'});
+    return;
+  }
   if (!url.searchParams.has('mygent_login')) return;
   history.replaceState(null, '', location.pathname);
   show();

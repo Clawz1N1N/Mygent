@@ -37,7 +37,7 @@
     "requires": [
       "mygent.permissions"
     ],
-    "text": "Track the requested deliverables and later corrections. Inspect relevant evidence before changing anything. Resolve routine details yourself. Ask a focused question only when missing information changes the outcome. Preserve existing user work, permissions and privacy. Prefer the smallest coherent change. Check the result against the original goal. Mention specific unverified behavior and recovery options when a constraint blocks completion."
+    "text": "Track the requested deliverables and later corrections. When task planning is offered, maintain an ordered list of current goals, distinguish independent work from dependencies, and choose only the available workers and eligible replacements. Replace finished assignments with the next unresolved goals. Explain a blocked handoff rather than claiming it succeeded. Never change a model, device, permission or quota by emitting ordinary reply text. Inspect relevant evidence before changing anything. Resolve routine details yourself. Ask a focused question only when missing information changes the outcome. Preserve existing user work, permissions and privacy. Prefer the smallest coherent change. Check the result against the original goal. Mention specific unverified behavior and recovery options when a constraint blocks completion."
   },
   {
     "id": "mygent.quality",

@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {runner,serve} from '../apps/ios/lab.mjs'
-import {guestFromLink} from '../apps/web/ios-lab.js'
+import {guestFromLink,localGuest} from '../apps/web/ios-lab.js'
 
 const bundleId='local.mygent.app',origin='http://127.0.0.1:17350'
 
@@ -28,11 +28,23 @@ function fixture(){
       case 'DELETE /session/B-13':state.id=null;break
       case 'GET /session/B-13/wda/activeAppInfo':value={bundleId:state.bundleId};break
       case 'POST /session/B-13/elements':
+        if(body.value==='nextView'){
+          value=state.delayed?[]:[{ELEMENT:'B-42'}]
+          state.delayed=false
+          break
+        }
         assert.deepEqual(body,{using:'accessibility id',value:'continueButton'})
         value=state.matches
         if(state.switchOnFind)state.bundleId='com.other.app'
         break
       case 'POST /session/B-13/element/A-12/click':break
+      case 'GET /session/B-13/element/B-42/displayed':
+        value=true
+        if(state.switchOnVerify)state.bundleId='com.other.app'
+        break
+      case 'GET /session/B-13/element/B-42/enabled':value=true;break
+      case 'GET /session/B-13/element/A-12/enabled':value=false;break
+      case 'GET /session/B-13/element/A-12/selected':value=true;break
       case 'GET /session/B-13/element/A-12/name':
         value=state.fieldType??'XCUIElementTypeTextField'
         if(state.switchOnName)state.bundleId='com.other.app'
@@ -56,6 +68,10 @@ function fixture(){
 }
 
 test('only accepts typed LiveContainer launch links without URL forwarding',()=>{
+  assert.deepEqual(localGuest('My Test.app','Guest 1'),{name:'My Test.app',container:'Guest 1'})
+  for(const bad of ['../bad.app','Folder/Test.app','Demo.app&open-url=http://example.org','Demo.app?cmd=1'])
+    assert.throws(()=>localGuest(bad))
+  assert.throws(()=>localGuest('A.app','../folder'))
   const base='livecontainer://livecontainer-launch?bundle-name=My%20Test.app'
   assert.deepEqual(guestFromLink(base),{name:'My Test.app',container:''})
   assert.deepEqual(guestFromLink(base+'&container-folder-name=A_1'),{name:'My Test.app',container:'A_1'})
@@ -63,6 +79,30 @@ test('only accepts typed LiveContainer launch links without URL forwarding',()=>
     base+'&bundle-name=B.app',base+'#x',base.replace('My','..%2FMy'),base.replace('livecontainer:','https:')]){
     assert.throws(()=>guestFromLink(url))
   }
+})
+
+test('WDA waits for the expected view without replaying taps or trusting another foreground app',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  const tap={op:'tap',element:'continueButton',expected:'nextView'}
+  await assert.rejects(run({...tap,expected:'bad\nname'}),/Invalid expected/)
+  state.delayed=true
+  assert.equal((await run(tap)).verified,true)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,1)
+  assert.equal(calls.filter(c=>c.endsWith('/elements')).length,3)
+  state.switchOnVerify=true
+  await assert.rejects(run(tap),/uncertain/)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,2)
+})
+
+test('WDA reviewed checks support enabled, disabled, selected and never mutate controls',async()=>{
+  const {run,calls}=fixture()
+  await run({op:'start'})
+  const checks=['enabled','disabled','selected'].map(expect=>({element:'continueButton',expect}))
+  const report=await run({op:'check',checks})
+  assert.deepEqual(report.passed,[false,true,true])
+  assert.ok(!calls.some(call=>call.endsWith('/click')))
+  await assert.rejects(run({op:'check',checks,expected:'nextView'}),/Invalid expected/)
 })
 
 test('WDA element input refuses secrets fields, wrong foreground and controls',async()=>{

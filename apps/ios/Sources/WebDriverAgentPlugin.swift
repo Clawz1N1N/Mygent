@@ -111,6 +111,7 @@ private struct WDAStep {
     let element: String
     let text: String
     let direction: String
+    let expected: String
     let review: String
     private(set) var checkID: String? = nil
     private var checks = [(element: String, expect: String)]()
@@ -122,6 +123,7 @@ private struct WDAStep {
         element = fields["element"] as? String ?? ""
         text = fields["text"] as? String ?? ""
         direction = fields["direction"] as? String ?? ""
+        expected = fields["expected"] as? String ?? ""
         if action == "status" {
             review = "Check the dedicated runner at 127.0.0.1:8100?"
             return
@@ -144,7 +146,7 @@ private struct WDAStep {
             var labels = [String]()
             for item in list {
                 guard let name = item["element"], let expectation = item["expect"],
-                      ["unique", "visible", "enabled", "absent"].contains(expectation),
+                      ["unique", "visible", "enabled", "disabled", "selected", "absent"].contains(expectation),
                       name.utf8.count <= 128, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       name.rangeOfCharacter(from: forbidden) == nil
                 else { throw LabError("Invalid assertion.") }
@@ -158,13 +160,18 @@ private struct WDAStep {
         guard !element.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               element.utf8.count <= 128, element.rangeOfCharacter(from: forbidden) == nil
         else { throw LabError("Enter one accessibility ID.") }
+        guard expected.isEmpty || (["tap","type","swipe"].contains(action) &&
+              expected.utf8.count <= 128 && !expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+              expected.rangeOfCharacter(from: forbidden) == nil)
+        else { throw LabError("Invalid expected control.") }
+        let after = expected.isEmpty ? "" : "\nThen check for one visible, enabled “\(expected)” on this screen."
         switch action {
         case "find": review = heading + "Find “\(element)”?"
-        case "tap": review = heading + "Tap “\(element)” once?"
+        case "tap": review = heading + "Tap “\(element)” once?" + after
         case "swipe" where ["up","down","left","right"].contains(direction):
-            review = heading + "Swipe \(direction) on “\(element)”?"
+            review = heading + "Swipe \(direction) on “\(element)”?" + after
         case "type" where !text.isEmpty && text.utf8.count <= 128 && text.rangeOfCharacter(from: forbidden) == nil:
-            review = heading + "Type “\(text)” in “\(element)”?"
+            review = heading + "Type “\(text)” in “\(element)”?" + after
         default: throw LabError("Invalid action or text. Enter up to 128 bytes of single-line test text.")
         }
     }
@@ -244,11 +251,11 @@ private struct WDAStep {
                     else {
                         guard let ref = (list[0]["element-6066-11e4-a52e-4f735466cecf"] ?? list[0]["ELEMENT"]) as? String,
                               Self.isID(ref) else { throw LabError("Invalid element reference.") }
-                        let attribute = item.expect == "visible" ? "displayed" : "enabled"
+                        let attribute = item.expect == "visible" ? "displayed" : (item.expect == "selected" ? "selected" : "enabled")
                         let state = try await call(base + "/element/" + ref + "/" + attribute)
                         guard state["sessionId"] as? String == id, let value = state["value"] as? Bool
                         else { throw LabError("Unexpected element state.") }
-                        passed.append(value)
+                        passed.append(item.expect == "disabled" ? !value : value)
                     }
                     try await foreground()
                 }
@@ -259,7 +266,7 @@ private struct WDAStep {
                 try await foreground()
                 let result = try await call(base + "/screenshot")
                 try await foreground()
-                guard let png = result["value"] as? String, let data = Data(base64Encoded: png),
+                guard result["sessionId"] as? String == id, let png = result["value"] as? String, let data = Data(base64Encoded: png),
                       let source = CGImageSourceCreateWithData(data as CFData, nil),
                       let format = CGImageSourceGetType(source), (format as String) == UTType.png.identifier,
                       let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -278,13 +285,13 @@ private struct WDAStep {
             }
             try await foreground()
             let result = try await call(base + "/elements", ["using": "accessibility id", "value": element])
-            guard let list = result["value"] as? [JSON], list.count == 1,
+            guard result["sessionId"] as? String == id, let list = result["value"] as? [JSON], list.count == 1,
                   let ref = (list[0]["element-6066-11e4-a52e-4f735466cecf"] ?? list[0]["ELEMENT"]) as? String,
                   Self.isID(ref) else { throw LabError("Expected one matching element.") }
             let path = base + "/element/" + ref
             if action == "type" {
                 let kind = try await call(path + "/name")
-                guard let type = kind["value"] as? String,
+                guard kind["sessionId"] as? String == id, let type = kind["value"] as? String,
                       ["XCUIElementTypeTextField","XCUIElementTypeTextView","XCUIElementTypeSearchField"].contains(type)
                 else { throw LabError("Choose a standard non-secure text field.") }
             }
@@ -295,6 +302,32 @@ private struct WDAStep {
             case "type": _ = try await call(path + "/value", ["text": text])
             case "swipe": _ = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
             default: throw LabError("Unknown action.")
+            }
+            if !expected.isEmpty {
+                let until = ContinuousClock.now.advanced(by: .seconds(5))
+                do {
+                    repeat {
+                        try await foreground()
+                        let next = try await call(base + "/elements", ["using": "accessibility id", "value": expected])
+                        guard next["sessionId"] as? String == id, let matches = next["value"] as? [JSON]
+                        else { throw LabError("Invalid result.") }
+                        var passed = matches.count == 1
+                        if passed {
+                            guard let control = (matches[0]["element-6066-11e4-a52e-4f735466cecf"] ?? matches[0]["ELEMENT"]) as? String,
+                                  Self.isID(control) else { throw LabError("Invalid result reference.") }
+                            for attr in ["displayed", "enabled"] {
+                                let state = try await call(base + "/element/" + control + "/" + attr)
+                                guard state["sessionId"] as? String == id, let value = state["value"] as? Bool
+                                else { throw LabError("Unexpected state.") }
+                                if !value { passed = false; break }
+                            }
+                        }
+                        try await foreground()
+                        if passed { return ["message": "PASS · Expected control visible and enabled."] }
+                        try await Task.sleep(for: .milliseconds(300))
+                    } while ContinuousClock.now < until
+                    return ["message": "FAIL · Expected control not verified. Inspect before retrying."]
+                } catch { throw LabError("Action sent. Result uncertain. Inspect the app before retrying.") }
             }
             return ["message": "Runner accepted the step. Check the result in your test app."]
         }

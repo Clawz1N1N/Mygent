@@ -45,7 +45,7 @@ export function initBudgets(route) {
   form.append(field('Apply to', scope), field('Window from the first request', period), caps,
     node('small', 'Leave a field blank or enter zero to remove its limit. Token counts are estimated until a response arrives.'),
     field('When the reset time is known · all profiles', wait),
-    node('small', 'Mygent retries once after a pause. If the wait is too long or unknown, only approved fallback accounts can receive the request.'),
+    node('small', 'Approved reserves are tried after the short wait. If all are limited, Mygent pauses until the earliest known quota reset. Keep this client open.'),
     save);
   dialog.append(heading, form, notice, summary);
   document.body.append(dialog);
@@ -87,7 +87,7 @@ export function initBudgets(route) {
       summary.append(node('small', account + ' · API pause · ' + reset(p.until)));
     }
   }
-  async function open() {
+  async function open(preferred) {
     summary.replaceChildren();
     form.hidden = true;
     notice.textContent = 'Loading…';
@@ -108,6 +108,7 @@ export function initBudgets(route) {
       }
       scope.replaceChildren();
       for (const [key, name] of labels) scope.add(new Option(name, key));
+      if(labels.has(preferred))scope.value=preferred;
       period.value = '1';
       wait.value = String(state.waitMinutes);
       form.hidden = false;
@@ -126,6 +127,7 @@ export function initBudgets(route) {
         waitMinutes: Number(wait.value), revision: state.revision});
       loadFields();
       draw();
+      window.dispatchEvent(new Event('mygent:limits'));
       notice.textContent = 'Limits saved.';
     } catch (error) {
       notice.textContent = error instanceof DOMException ? 'Could not save limits.' : error.message;
@@ -133,6 +135,48 @@ export function initBudgets(route) {
       save.disabled = false;
     }
   };
+  window.addEventListener('mygent:edit-limit',e=>open(e.detail));
+  const clock=$('budgetClock')
+  if(clock){
+    let data,active=false
+    const waits=new Map()
+    const remain=ms=>{
+      const sec=Math.ceil(ms/1000)
+      return [Math.floor(sec/3600),Math.floor(sec%3600/60),sec%60].map(n=>String(n).padStart(2,'0')).join(':')
+    }
+    function tick(){
+      const now=Date.now()
+      const details=[]
+      for(const [key,value] of waits)if(value.until>now)details.push(value.label+' · '+remain(value.until-now))
+      const profiles=route.profiles()
+      for(const r of data?.rules||[]){
+        const account=profiles.find(a=>scopes(a).includes(r.scope))
+        if(r.scope!=='all'&&!account)continue
+        const used=r.until>now
+        const units=[r.requests&&(used?r.calls:0)+'/'+r.requests+' req',r.tokens&&(used?r.spent:0)+'/'+r.tokens+' tok'].filter(Boolean)
+        details.push((r.scope==='all'?'All':account.label)+' · '+periods.get(r.minutes)+' · '+units.join(' · ')+(used?' · '+remain(r.until-now):''))
+      }
+      clock.hidden=!details.length
+      clock.textContent=details.join('   |   ')
+      clock.title=details.join('\n')
+      clock.dataset.paused=String(!!waits.size)
+      if(!clock.hidden)$('providerStrip').hidden=false
+    }
+    async function read(){
+      if(active)return
+      active=true
+      try{data=await budgetSnapshot();tick()}catch{}finally{active=false}
+    }
+    clock.onclick=()=>open()
+    window.addEventListener('mygent:pause',e=>{
+      const {id,until,label}=e.detail
+      if(until)waits.set(id,{until,label});else waits.delete(id)
+      tick()
+    })
+    for(const event of ['mygent:limits','mygent:turn-complete','mygent:accounts-changed','focus'])window.addEventListener(event,read)
+    setInterval(()=>{if(!document.hidden&&(waits.size||data?.rules.length))tick()},1000)
+    read()
+  }
   for (const target of [$('add'), $('usageBody')]) {
     const entry = node('button', 'Request and token limits', 'budget-open');
     entry.onclick = open;

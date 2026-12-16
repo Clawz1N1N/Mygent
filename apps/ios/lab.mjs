@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto'
 import {createServer} from 'node:http'
 import {pathToFileURL} from 'node:url'
+import {setTimeout as delay} from 'node:timers/promises'
 
 function check(ok,message){
   if(!ok)throw new Error(message)
@@ -47,8 +48,10 @@ export function runner(bundleId,send=fetch){
     const info=await call('/session/'+id+'/wda/activeAppInfo',undefined,'GET',signal)
     check(info.sessionId===id&&info.value?.bundleId===bundleId,'Bring '+bundleId+' to the foreground first.')
   }
-  return async({op,element,text,direction,checks},signal)=>{
+  return async({op,element,text,direction,checks,expected=''},signal)=>{
     check(['status','start','end','capture','find','tap','type','swipe','check'].includes(op),'Unknown test operation')
+    check(expected===''||(['tap','type','swipe'].includes(op)&&typeof expected==='string'&&expected.trim()&&
+      Buffer.byteLength(expected)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(expected)),'Invalid expected control')
     if(op==='swipe')check(['up','down','left','right'].includes(direction),'Choose a swipe direction.')
     if(op==='type')check(typeof text==='string'&&text.length&&Buffer.byteLength(text)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text),
       'Enter up to 128 bytes of single-line public test text.')
@@ -67,7 +70,7 @@ export function runner(bundleId,send=fetch){
     const base='/session/'+id
     if(op==='check'){
       check(Array.isArray(checks)&&checks.length>=1&&checks.length<=4&&checks.every(item=>
-        ['unique','visible','enabled','absent'].includes(item?.expect)&&typeof item.element==='string'&&
+        ['unique','visible','enabled','disabled','selected','absent'].includes(item?.expect)&&typeof item.element==='string'&&
         item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
       const passed=[]
       for(const item of checks){
@@ -80,10 +83,10 @@ export function runner(bundleId,send=fetch){
         else{
           const ref=list.value[0]?.['element-6066-11e4-a52e-4f735466cecf']??list.value[0]?.ELEMENT
           check(validId(ref),'Invalid element reference')
-          const path=item.expect==='visible'?'displayed':'enabled'
+          const path=item.expect==='visible'?'displayed':item.expect==='selected'?'selected':'enabled'
           const result=await call(base+'/element/'+ref+'/'+path,undefined,'GET',signal)
           check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
-          passed.push(result.value)
+          passed.push(item.expect==='disabled'?!result.value:result.value)
         }
         await foreground(signal)
       }
@@ -97,20 +100,21 @@ export function runner(bundleId,send=fetch){
     if(op==='capture'){
       await call(base+'/appium/settings',{settings:{screenshotQuality:0}})
       await foreground()
-      const {value}=await call(base+'/screenshot')
+      const {value,sessionId}=await call(base+'/screenshot')
       await foreground()
+      check(sessionId===id,'Screenshot session changed.')
       check(typeof value==='string'&&value.startsWith('iVBORw0KGgo')&&!/[^a-zA-Z0-9+/=]/.test(value),'Expected PNG screenshot')
       return {...status,png:value}
     }
     check(typeof element==='string'&&element.trim()&&Buffer.byteLength(element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(element),'Enter an accessibility ID')
     await foreground()
-    const {value}=await call(base+'/elements',{using:'accessibility id',value:element})
-    check(Array.isArray(value)&&value.length===1,'Expected exactly one matching element')
+    const {value,sessionId}=await call(base+'/elements',{using:'accessibility id',value:element})
+    check(sessionId===id&&Array.isArray(value)&&value.length===1,'Expected exactly one matching element')
     const uuid=value[0]?.['element-6066-11e4-a52e-4f735466cecf']??value[0]?.ELEMENT
     check(validId(uuid),'Invalid element reference')
     if(op==='type'){
       const field=await call(base+'/element/'+uuid+'/name')
-      check(['XCUIElementTypeTextField','XCUIElementTypeTextView','XCUIElementTypeSearchField'].includes(field.value),
+      check(field.sessionId===id&&['XCUIElementTypeTextField','XCUIElementTypeTextView','XCUIElementTypeSearchField'].includes(field.value),
         'Choose a standard non-secure text field.')
       await foreground()
       await call(base+'/element/'+uuid+'/value',{text})
@@ -120,6 +124,31 @@ export function runner(bundleId,send=fetch){
     }else if(op==='tap'){
       await foreground()
       await call(base+'/element/'+uuid+'/click',{})
+    }
+    if(expected){
+      // Never retry an action. Only observe its result in this dedicated session.
+      const deadline=performance.now()+5000
+      try{
+        do{
+          await foreground(signal)
+          const list=await call(base+'/elements',{using:'accessibility id',value:expected},'POST',signal)
+          check(list.sessionId===id&&Array.isArray(list.value),'Invalid result')
+          let passed=list.value.length===1
+          if(passed){
+            const ref=list.value[0]?.['element-6066-11e4-a52e-4f735466cecf']??list.value[0]?.ELEMENT
+            check(validId(ref),'Invalid reference')
+            for(const attr of ['displayed','enabled']){
+              const result=await call(base+'/element/'+ref+'/'+attr,undefined,'GET',signal)
+              check(result.sessionId===id&&typeof result.value==='boolean','Invalid state')
+              if(!result.value){passed=false;break}
+            }
+          }
+          await foreground(signal)
+          if(passed)return {...status,verified:true}
+          await delay(300,undefined,{signal})
+        }while(performance.now()<deadline)
+        return {...status,verified:false}
+      }catch{throw Error('Action sent. Result is uncertain. Inspect the app before retrying.')}
     }
     return status
   }
@@ -150,7 +179,7 @@ export async function serve({bundleId,origin,port=17351,send}){
     res.once('close',()=>controller.abort())
     try{
       const input=await parse(req,2048)
-      reply(200,await run(input,input.op==='check'?controller.signal:undefined))
+      reply(200,await run(input,input.op==='check'||input.expected?controller.signal:undefined))
     }
     catch(e){reply(400,{error:e.message})}
     finally{busy=false}

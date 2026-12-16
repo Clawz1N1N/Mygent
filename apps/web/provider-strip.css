@@ -29,3 +29,19 @@
   .oauthCard button{grid-column:2;justify-self:start}
   #providerStrip{padding-inline:5px}
 }
+
+#accounts .linkedAccounts{grid-column:1/-1;min-width:0}
+#accounts .linkedAccounts:empty{display:none}
+.linkedProfile{padding:8px 10px;border-radius:10px;background:var(--panel);border:1px solid var(--border)}
+.linkedProfile+.linkedProfile{margin-top:8px}
+#accounts .linkedProfile .row{flex-wrap:nowrap;gap:4px}
+#accounts .linkedProfile .row b{margin-inline-end:auto;overflow-wrap:anywhere}
+#accounts .linkedProfile button{min-width:0;margin:1px;padding:6px;border:none;border-radius:8px}
+#accounts .linkedProfile .row>button:first-child{text-align:start}
+#accounts .oauthCard button{flex:none}
+.oauthCard [role=status]{grid-column:1/-1;overflow-wrap:anywhere;color:var(--text)}
+.oauthCard [role=status]:empty{display:none}
+.oauthCard details{font-size:12px;overflow-wrap:anywhere}
+.oauthCard summary{cursor:pointer}
+.oauthCard .providerCommand{margin:4px 0!important}
+#oauthOptions .oauthCard .providerCommand{display:inline-flex}

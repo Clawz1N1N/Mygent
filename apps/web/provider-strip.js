@@ -105,7 +105,8 @@ export function initProviderStrip(route) {
       edit.title='Edit account';
       const retry=action('Retry',()=>{check(a);draw()});
       retry.disabled=s.state==='pending';
-      row.append(edit,retry,node('small',[a.cliProfile||a.host,...a.models].filter(Boolean).join(' · ')),
+      const limits=action('Limits',()=>{close();window.dispatchEvent(new CustomEvent('mygent:edit-limit',{detail:JSON.stringify(['provider',a.provider])}))})
+      row.append(edit,retry,limits,node('small',[a.cliProfile||a.host,...a.models].filter(Boolean).join(' · ')),
         node('small',s.message+(s.at?' · '+clock(s.at):'')));
       for(const w of s.windows||[])row.append(node('small',w.details));
       panel.append(row);
@@ -120,7 +121,7 @@ export function initProviderStrip(route) {
       if(!groups.has(a.provider))groups.set(a.provider,[]);
       groups.get(a.provider).push(a);
     }
-    host.hidden=!profiles.length;
+    host.hidden=!profiles.length&&!$('limitsLink');
     if(!groups.has(active))close();
     for(const item of [...list.children])if(!groups.has(item.dataset.provider))item.remove();
     for(const [provider,items] of groups) {

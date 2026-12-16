@@ -70,6 +70,7 @@ test('Usage dialog, subscription windows, private archive metadata, local model 
     assert.ok(await page.evaluate(()=>document.querySelector('header').scrollWidth<=innerWidth));
     await page.setViewportSize({width:1000,height:700});
     await page.click('#models');
+    await page.click('[data-tab=api]');
     await page.click('#add');
     await page.selectOption('#provider','local-hf');
     await page.selectOption('#localModel','gguf:fixture');

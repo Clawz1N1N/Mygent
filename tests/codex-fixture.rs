@@ -6,6 +6,8 @@ fn main() {
             (1, "{}")
         } else if line.contains("\"method\":\"account/read\"") {
             (2, r#"{"account":{"type":"chatgpt"}}"#)
+        } else if line.contains("\"method\":\"model/list\"") {
+            (3, r#"{"data":[{"model":"model-fixture"}]}"#)
         } else if line.contains("\"method\":\"account/rateLimits/read\"") {
             (3, r#"{"ordinaryUsageAllowed":true}"#)
         } else if line.contains("\"method\":\"thread/start\"") {

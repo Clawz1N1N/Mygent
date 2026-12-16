@@ -124,7 +124,7 @@ fn respond(server: &Server, addr: &str, bridge: bool) {
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
-        None => serve(17347, true, false),
+        None => serve(17347, true, true),
         Some("codex") => serve(17347, true, true),
         Some("serve-codex") => serve(
             args.next().map(|s| s.parse()).transpose()?.unwrap_or(17347),

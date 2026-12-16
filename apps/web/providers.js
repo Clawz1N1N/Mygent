@@ -1,4 +1,5 @@
 import {reserveBudget, settleBudget, resetTime} from './budgets-ledger.js';
+import {canSubscribe,subscriptionFetch} from './subscription-link.js';
 import {attachMedia, supportsMedia, validateMedia} from './media-input.js';
 import {estimate, readUsage, readLimits, usageRecord} from './usage.js';
 
@@ -15,6 +16,7 @@ export const presets = Object.freeze([
   ['mistral', 'Mistral', 'https://api.mistral.ai/v1', 'mistral-small-latest'],
   ['groq', 'Groq', 'https://api.groq.com/openai/v1', 'llama-3.3-70b-versatile'],
   ['github', 'GitHub Models', 'https://models.github.ai/inference', 'openai/gpt-4.1-mini'],
+  ['huggingface', 'Hugging Face · Inference Providers', 'https://router.huggingface.co/v1', ''],
   ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4.1-mini'],
   ['custom', 'OpenAI-compatible API', 'http://127.0.0.1:8080/v1', 'local-model'],
   ['codex', 'ChatGPT · Codex CLI', '', 'ChatGPT subscription'],
@@ -34,7 +36,7 @@ export function readSubscription(provider,profile) {
   const url=provider==='copilot'?'/bridge/copilot-status':provider==='antigravity'?'/bridge/agy-status':'/bridge/status'+(profile?'/'+profile:'');
   const key=profileKey(provider,profile);
   if(!checking.has(key)) {
-    const check=fetch(url,{
+    const check=subscriptionFetch(url,{
       method:'POST',headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
       body:'{}',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000),
     }).then(async response=>({
@@ -113,7 +115,7 @@ function requestFor(account, preset, messages) {
   }
   if (key) headers.Authorization = 'Bearer ' + key;
   const body = { model, messages, stream: true };
-  if (['openai', 'deepseek', 'xai', 'groq', 'openrouter', 'ollama'].includes(preset.id)) {
+  if (['openai', 'deepseek', 'xai', 'groq', 'openrouter', 'huggingface', 'ollama'].includes(preset.id)) {
     body.stream_options = { include_usage: true };
   }
   return { url: baseUrl + '/chat/completions', headers, body };
@@ -231,7 +233,7 @@ async function attempt({account, history, image, media, extraInput, input, signa
   let model = account.model?.trim() || preset.model;
   let request, path;
   if (isSubscription(provider)) {
-    if (globalThis.location?.hostname !== '127.0.0.1' || location.protocol !== 'http:')
+    if (!canSubscribe(provider,account.cliProfile))
       throw new ProviderError('Use the Mygent subscription host on this computer.');
     if (account.cliProfile && !/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))
       throw new ProviderError('Invalid CLI profile ID.');
@@ -255,6 +257,7 @@ async function attempt({account, history, image, media, extraInput, input, signa
   const ticket = await reserveBudget({id: account.id, provider, model}, input, maxOutput).catch(() => {
     throw new ProviderError('Could not check IndexedDB limits. Request withheld.');
   });
+  if(typeof window!=='undefined')window.dispatchEvent(new Event('mygent:limits'))
   if (ticket.blocked) {
     const message = ticket.oversized ? 'This request exceeds the token limit even in a new window.'
       : ticket.blocked === 'budget' ? 'Local request or token limit reached.'
@@ -280,7 +283,7 @@ async function attempt({account, history, image, media, extraInput, input, signa
     if (isSubscription(provider)) {
       const customModel=model&&model!==preset.model
       if(customModel&&!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model))throw new ProviderError('Invalid subscription model ID.')
-      const response = await fetch(path, {method:'POST', redirect:'error', credentials:'omit',
+      const response = await subscriptionFetch(path, {method:'POST', redirect:'error', credentials:'omit',
         headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1',...(customModel?{'X-Mygent-Model':model}:{})},
         body:JSON.stringify(history), signal, cache:'no-store'});
       if (!response.ok) {
@@ -433,10 +436,23 @@ export async function generate({accounts, messages, image, media = [], mediaConf
   });
 
   let waited = false;
+  const blocked=new Map();
+  async function pause(account,until){
+    const id=Symbol('wait')
+    const label=account.label||account.provider
+    const broadcast=value=>{if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('mygent:pause',{detail:{id,label,until:value}}))}
+    broadcast(until)
+    try{
+      onStatus?.(label+' · Paused until '+new Date(until).toLocaleTimeString('en-US')+' · The request will resume automatically.')
+      await waitForReset(Math.max(0,until-Date.now()),signal)
+    }finally{broadcast(0)}
+  }
   for (let index = 0; index < route.length;) {
     signal?.throwIfAborted();
     const account = route[index];
+    blocked.delete(index)
     const label = presets.find(p => p.id === account.provider)?.label;
+    account.onActive?.()
     onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
       return await attempt({account, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
@@ -447,17 +463,20 @@ export async function generate({accounts, messages, image, media = [], mediaConf
       const waitMs = Math.max(0, (error.until || 0) - Date.now());
       const canWait = !waited && !!error.until && error.waitMs > 0 && waitMs <= error.waitMs;
       const canSwitch = index + 1 < route.length;
+      if(['budget','rate-limit'].includes(error.category)&&error.until>Date.now()&&error.until-Date.now()<=31*86400000)
+        blocked.set(index,error.until)
       const choice = await onRecovery?.({category: error.category, waitMs, canWait, canSwitch, signal});
       signal?.throwIfAborted();
       if (choice === 'stop') throw error;
       if (canWait && !(choice === 'switch' && canSwitch)) {
         waited = true;
-        const remaining = Math.min(waitMs, Math.max(0, error.until - Date.now()));
-        onStatus?.(label + ' · Paused until ' + new Date(error.until).toLocaleTimeString('en-US')
-          + ' · The request will resume automatically.');
-        await waitForReset(remaining, signal);
+        await pause(account,error.until);
       } else if (canSwitch) {
         index++;
+      } else if(signal && blocked.size && typeof window!=='undefined') {
+        const [next,until]=[...blocked].sort((a,b)=>a[1]-b[1])[0]
+        index=next
+        await pause(route[next],until)
       } else {
         throw error;
       }

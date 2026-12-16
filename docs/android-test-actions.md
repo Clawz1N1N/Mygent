@@ -2,6 +2,10 @@
 
 In the Android 14+ application, open **Devices → Android → Computer Use → Test a debug app**. This optional developer feature uses Android's [AccessibilityService](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) and [AccessibilityNodeInfo](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo) interfaces. It is intended for your own debug builds with ordinary Android resource IDs. A browser, iOS client or paired peer cannot invoke this native test panel.
 
+## Verify an action
+
+Choose **Long press** for a control that supports the Android long-click action. **Check visible and enabled** is a read-only local action. For taps, long presses, scrolling or text replacement, optionally enter the resource ID of the control you expect after the action. The native banner shows both IDs. Mygent issues the action once and checks the active window about every 300 ms for up to five seconds, within the session deadline. This requires a single visible, enabled, non-sensitive match in the chosen app. A control already visible before the action can also pass. Check the result before repeating any action. The banner's Cancel button stops observation and cannot undo a sent action.
+
 ## Before use
 
 1. Install an app you control with an exported launcher activity, `FLAG_DEBUGGABLE` and a visible, enabled control with a unique ID. For example, use a button declared with `android:id="@+id/save_button"`. Use dummy data.
@@ -17,7 +21,7 @@ With **Mygent test actions** enabled, a verified controller can request one read
 
 1. Check the request. For example, to verify that a save button is available, type its resource ID `save_button` on the Android device. Choose your installed debug build from the native list.
 2. Navigate to the expected view and confirm **Check once** in the app banner. Use **Cancel** at any point to discard the check. The native session allows 90 seconds in total and at most 30 seconds in the selected app.
-3. Return to Mygent to review the result before sharing. Only a fixed English PASS or FAIL report is available to the caller. The ID, package, UI text and screen image stay outside this report. PASS confirms a single visible, enabled, non-sensitive matching control in the active debug window at that instant. FAIL can also mean the app does not expose an accessible resource ID. Neither outcome proves the requested business workflow works.
+3. Return to Mygent to review the result before sharing. The caller receives only the expected state and a fixed PASS or FAIL report. PASS requires one visible, non-sensitive matching control in the active debug window in the state chosen locally. Supported states include enabled, disabled, selected, checked and unchecked. Checked and unchecked require a checkable control. FAIL can also mean the app does not expose an accessible resource ID.
 
 Stopping the local execution or cancelling the controlling request ends the pending native session. Returning before confirmation, interrupting the accessibility service or reloading the page also cancels it. The web bridge gives up after two minutes, including time to return for review.
 

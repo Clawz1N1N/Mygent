@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Mygent · Connect ChatGPT</title>
+<style>
+body{font:16px/1.55 system-ui;background:#1c1b1a;color:white;padding:1.5rem;max-width:32rem;margin:auto}
+h1{font-size:1.6rem}p{overflow-wrap:anywhere}small{color:#bab6af}button{font:inherit;color:white;display:block;margin:12px 0;padding:10px 16px;background:#383634;border:0;border-radius:12px;cursor:pointer;width:100%}
+button[data-connect=login]{background:#cb471a}button[hidden]{display:none}button:disabled{opacity:.55}
+</style>
+</head>
+<body>
+<small>Mygent · Local connection</small>
+<h1>Connect ChatGPT</h1>
+<p>Start pairing from the official Mygent website.</p>
+<button data-connect="existing" hidden>Allow with current account</button>
+<button data-connect="login" hidden>Allow and sign in with ChatGPT</button>
+<button id="disconnect">Cancel</button>
+<small>Credentials stay in the official Codex CLI. Only approve if you initiated this connection.</small>
+<script type="module" src="subscription-window.js"></script>
+</body></html>

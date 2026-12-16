@@ -2,10 +2,11 @@
 //! A restart is manual. Never execute a downloaded program in the host process.
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+#[cfg(not(target_os = "macos"))]
+use std::path::Path;
 use std::{
     fs,
     io::{Read, Write},
-    path::Path,
     process::{Command, Stdio},
     sync::Mutex,
 };
@@ -22,8 +23,8 @@ fn asset() -> Result<&'static str> {
         ("windows", "x86_64") => Ok("Mygent-windows-x64.exe"),
         ("linux", "x86_64") => Ok("Mygent-linux-x64.tar.gz"),
         ("linux", "aarch64") => Ok("Mygent-linux-arm64.tar.gz"),
-        ("macos", "x86_64") => Ok("Mygent-macos-intel.tar.gz"),
-        ("macos", "aarch64") => Ok("Mygent-macos-apple-silicon.tar.gz"),
+        ("macos", "x86_64") => Ok("Mygent-macos-intel.dmg"),
+        ("macos", "aarch64") => Ok("Mygent-macos-apple-silicon.dmg"),
         _ => Err("No update package for this platform."),
     }
 }
@@ -137,11 +138,13 @@ fn manifest(data: &Value) -> Result<Value> {
         json!({"current":CURRENT,"version":tag,"asset":name,"size":size,"digest":hash,"available":true}),
     )
 }
+#[cfg(not(target_os = "macos"))]
 fn write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let mut file = fs::File::create_new(path)?;
     file.write_all(data)?;
     file.sync_all()
 }
+#[cfg(not(target_os = "macos"))]
 fn install(exe: &Path, package: &[u8]) -> Result<()> {
     let dir = exe
         .parent()
@@ -174,12 +177,7 @@ fn install(exe: &Path, package: &[u8]) -> Result<()> {
                 MAX,
                 "Cannot unpack the verified release with system tar.",
             )?;
-            let header = if cfg!(target_os = "macos") {
-                b"\xcf\xfa\xed\xfe"
-            } else {
-                b"\x7fELF"
-            };
-            if !binary.starts_with(header) {
+            if !binary.starts_with(b"\x7fELF") {
                 return Err("Unexpected binary format.");
             }
             write(&new, &binary).map_err(|_| failed)?;
@@ -213,8 +211,57 @@ fn install(exe: &Path, package: &[u8]) -> Result<()> {
     let _ = fs::remove_dir(dir);
     result
 }
+
+#[cfg(target_os = "macos")]
+fn reveal_disk_image(version_tag: &str, package: &[u8]) -> Result<Value> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    version(version_tag)?;
+    let downloads = std::env::home_dir()
+        .ok_or("Cannot find your home folder.")?
+        .join("Downloads");
+    let stem = asset()?
+        .strip_suffix(".dmg")
+        .ok_or("Expected a Mac disk image.")?;
+    let name = format!("{stem}-{version_tag}.dmg");
+    let path = downloads.join(&name);
+    let temp = downloads.join(format!(".{name}.{}.part.dmg", std::process::id()));
+    let mut file = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(|_| "Allow Mygent to save disk images in Downloads.")?;
+    let staged: Result<()> = (|| {
+        file.write_all(package)
+            .and_then(|_| file.sync_all())
+            .map_err(|_| "Cannot save disk image.")?;
+        drop(file);
+        // Verify without mounting, launching or changing Gatekeeper settings.
+        output(
+            Command::new("/usr/bin/hdiutil")
+                .args(["verify", "-quiet"])
+                .arg(&temp),
+            65536,
+            "macOS could not verify the downloaded disk image.",
+        )?;
+        fs::hard_link(&temp, &path).map_err(
+            |_| "Cannot save this image. Check for a previous download with the same name.",
+        )?;
+        Ok(())
+    })();
+    let _ = fs::remove_file(&temp);
+    staged?;
+    let shown = Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(&path)
+        .status()
+        .is_ok_and(|s| s.success());
+    Ok(json!({"downloaded":true,"file":name,"revealed":shown,"installed":false}))
+}
+
 fn update(request: Value) -> Result<Value> {
-    let mut installed = INSTALLED
+    let installed = INSTALLED
         .try_lock()
         .map_err(|_| "An update is in progress.")?;
     if *installed {
@@ -227,6 +274,23 @@ fn update(request: Value) -> Result<Value> {
             || request.as_object().is_none_or(|o| o.len() != 2))
     {
         return Err("Invalid update request.");
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // A mounted image is immutable. A sandbox may not even have curl.
+        let managed = if Path::new("/.flatpak-info").exists() {
+            Some("Flatpak")
+        } else if std::env::var_os("APPIMAGE").is_some() {
+            Some("AppImage")
+        } else {
+            None
+        };
+        if let Some(format) = managed {
+            if !check {
+                return Err("Install a new package for this distribution.");
+            }
+            return Ok(json!({"manual":format,"current":CURRENT,"arch":std::env::consts::ARCH}));
+        }
     }
     let release = serde_json::from_slice(&fetch(API, 2 * 1024 * 1024)?)
         .map_err(|_| "Invalid release metadata.")?;
@@ -250,10 +314,18 @@ fn update(request: Value) -> Result<Value> {
     if package.len() as u64 != size || info["digest"] != format!("{:x}", Sha256::digest(&package)) {
         return Err("Release checksum mismatch. Nothing was installed.");
     }
-    let exe = std::env::current_exe().map_err(|_| "Cannot locate the application.")?;
-    install(&exe, &package)?;
-    *installed = true;
-    Ok(json!({"version":version,"installed":true,"restart":true}))
+    #[cfg(target_os = "macos")]
+    {
+        reveal_disk_image(version, &package)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let mut installed = installed;
+        let exe = std::env::current_exe().map_err(|_| "Cannot locate the application.")?;
+        install(&exe, &package)?;
+        *installed = true;
+        Ok(json!({"version":version,"installed":true,"restart":true}))
+    }
 }
 pub fn handle(mut req: Request, addr: &str) {
     let has = |name: &'static str, value: &str| {
@@ -324,6 +396,7 @@ mod tests {
         assert!(update(json!({"url":"https://example.invalid/"})).is_err());
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn only_replaces_fixture_and_keeps_previous() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -344,11 +417,7 @@ mod tests {
         #[cfg(windows)]
         let data = b"MZ sample update".as_slice();
         #[cfg(unix)]
-        let data = if cfg!(target_os = "macos") {
-            b"\xcf\xfa\xed\xfe sample update"
-        } else {
-            b"\x7fELF sample update"
-        };
+        let data = b"\x7fELF sample update";
         #[cfg(windows)]
         let package = data.to_vec();
         #[cfg(unix)]

@@ -29,11 +29,15 @@ test('Desktop bridge uses only an explicit origin and supports an isolated Codex
   const child=spawn(file,['serve-codex','0'],{env:{...process.env,MYGENT_CODEX_BIN:stub}})
   try {
     const url=(await once(child.stdout,'data'))[0].toString().match(/http:\/\/127\.0\.0\.1:\d+/)[0]
-    const post=(origin,path)=>fetch(url+'/bridge/'+path,{method:'POST',
+    const post=(origin,path,body=path==='codex'?[{role:'user',content:'hello'}]:{})=>fetch(url+'/bridge/'+path,{method:'POST',
       headers:{Origin:origin,'X-Mygent-Client':'desktop-v1','Content-Type':'application/json'},
-      body:JSON.stringify([{role:'user',content:'hello'}]),signal:AbortSignal.timeout(10000)})
+      body:JSON.stringify(body),signal:AbortSignal.timeout(15000)})
     assert.equal((await post('https://invalid.test','codex')).status,403)
+    assert.equal((await post(url,'claude-open',{command:'arbitrary'})).status,400)
+    assert.equal((await post(url,'login',{command:'arbitrary'})).status,400)
     assert.equal((await (await post(url,'status')).json()).result?.login,'chatgpt')
+    assert.deepEqual(await (await post(url,'codex-models')).json(),{result:{models:['model-fixture']}})
+    assert.deepEqual(await (await post(url,'login')).json(),{result:{login:'chatgpt'}})
     assert.deepEqual(await (await post(url,'codex')).json(),{result:'fixture ok'})
   }finally{child.kill()}
 })

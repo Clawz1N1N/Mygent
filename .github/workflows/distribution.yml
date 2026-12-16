@@ -1,0 +1,163 @@
+name: Desktop distribution
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build portable host and per-user MSI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:DOTNET_ROLL_FORWARD = 'Major'
+          cargo build --release --locked -p mygent
+          if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
+          $version = (Get-Content apps/desktop/Cargo.toml | Select-String '^version = "(\d+\.\d+\.\d+)"$').Matches.Groups[1].Value
+          $zip = "$env:RUNNER_TEMP/wix5.zip"
+          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/wix/5.0.2/wix.5.0.2.nupkg' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne 'F30EF0C74E2A986126539C5780BE93AC24E8136EAF723B1937B26272703AE173') { throw 'WiX digest mismatch' }
+          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/wix5"
+          $wix = "$env:RUNNER_TEMP/wix5/tools/net6.0/any/wix.exe"
+          @"
+          <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+            <Package Name="Mygent" Manufacturer="Mygent" Version="$version" Scope="perUser"
+                     UpgradeCode="CA584852-27BD-4DC5-AB43-B07224DEEF1C">
+              <MajorUpgrade DowngradeErrorMessage="A newer Mygent version is already installed." />
+              <MediaTemplate EmbedCab="yes" />
+              <StandardDirectory Id="LocalAppDataFolder">
+                <Directory Id="INSTALLFOLDER" Name="Mygent">
+                  <Component Id="Host" Guid="535B97D3-93E2-47D5-A5F6-96A41852D06F">
+                    <File Id="HostExe" Source="target\release\mygent.exe" />
+                    <RemoveFolder Id="CleanInstall" On="uninstall" />
+                    <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Version" Type="string" Value="$version" KeyPath="yes" />
+                  </Component>
+                </Directory>
+              </StandardDirectory>
+              <StandardDirectory Id="ProgramMenuFolder">
+                <Component Id="Shortcut" Guid="0C5583F9-902A-464E-B8C8-1C064488E3F0">
+                  <Shortcut Id="MygentShortcut" Name="Mygent" Target="[#HostExe]" WorkingDirectory="INSTALLFOLDER" />
+                  <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+                </Component>
+              </StandardDirectory>
+              <Feature Id="Main"><ComponentRef Id="Host"/><ComponentRef Id="Shortcut"/></Feature>
+            </Package>
+          </Wix>
+          "@ | Set-Content Mygent.wxs -Encoding utf8
+          & $wix build -arch x64 Mygent.wxs -intermediateFolder target/wix5-tmp -o Mygent-windows-x64.msi
+          if ($LASTEXITCODE -ne 0) { throw 'MSI packaging failed' }
+          if ((Get-Item Mygent-windows-x64.msi).Length -lt 1000000) { throw 'Empty installer' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Mygent-windows-x64-msi
+          path: Mygent-windows-x64.msi
+          if-no-files-found: error
+  macos:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '13.0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile, ad-hoc sign and verify both disk images
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-apple-darwin aarch64-apple-darwin
+          cargo build --locked -p mygent --release --target x86_64-apple-darwin --target aarch64-apple-darwin
+          for arch in x86_64 aarch64; do
+            label=intel
+            cpu=x86_64
+            if [[ "$arch" == aarch64 ]]; then label=apple-silicon; cpu=arm64; fi
+            stage="$RUNNER_TEMP/Mygent-$label"
+            mkdir -p "$stage/Mygent"
+            exe="$stage/Mygent/mygent"
+            cp "target/$arch-apple-darwin/release/mygent" "$exe"
+            xcrun lipo "$exe" -verify_arch "$cpu"
+            codesign --force --sign - "$exe"
+            codesign --verify --strict "$exe"
+            printf '%s\n' '#!/bin/sh' 'cd "$(dirname "$0")" || exit 1' 'exec ./mygent' > "$stage/Mygent/Launch Mygent.command"
+            chmod 755 "$stage/Mygent/Launch Mygent.command"
+            printf '%s\n' 'Copy the Mygent folder to a writable location before launching.' 'Double-click Launch Mygent.command to open Mygent. Press Ctrl+C in Terminal to quit.' 'This build is ad-hoc signed and has no Apple notarization.' > "$stage/Read me.txt"
+            dmg="Mygent-macos-$label.dmg"
+            hdiutil create -srcfolder "$stage" -volname Mygent -format UDZO "$dmg"
+            hdiutil verify "$dmg"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Mygent-macos-dmg
+          path: Mygent-macos-*.dmg
+          if-no-files-found: error
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build AppImage and Flatpak for x64 and ARM64
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak squashfs-tools librsvg2-bin desktop-file-utils
+          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+          cargo build --locked -p mygent --release --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
+          id=io.github.Clawz1N1N.Mygent
+          for arch in x86_64 aarch64; do
+            label=x64
+            asset=657374641
+            digest=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+            if [ "$arch" = aarch64 ]; then
+              label=arm64
+              asset=657373827
+              digest=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900
+            fi
+            app="$RUNNER_TEMP/$arch.AppDir"
+            mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/256x256/apps"
+            install -m755 "target/$arch-unknown-linux-musl/release/mygent" "$app/usr/bin/mygent"
+            icon="$app/usr/share/icons/hicolor/256x256/apps/$id.png"
+            rsvg-convert -w 256 -h 256 apps/web/mark.svg -o "$icon"
+            entry="$app/usr/share/applications/$id.desktop"
+            printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Mygent' 'Exec=mygent' "Icon=$id" 'Terminal=true' 'Categories=Development;' > "$entry"
+            desktop-file-validate "$entry"
+            cp "$entry" "$app/"
+            cp "$icon" "$app/"
+            cp "$icon" "$app/.DirIcon"
+            printf '%s\n' '#!/bin/sh' 'exec "$APPDIR/usr/bin/mygent" "$@"' > "$app/AppRun"
+            chmod +x "$app/AppRun"
+            runtime="$RUNNER_TEMP/runtime-$arch"
+            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
+              -H 'Accept: application/octet-stream' "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/$asset" -o "$runtime"
+            echo "$digest  $runtime" | sha256sum -c -
+            image="Mygent-linux-$label.AppImage"
+            mksquashfs "$app" "$RUNNER_TEMP/$arch.squashfs" -root-owned -noappend -comp gzip -no-progress
+            cat "$runtime" "$RUNNER_TEMP/$arch.squashfs" > "$image"
+            chmod 755 "$image"
+            if [ "$arch" = x86_64 ]; then "./$image" --appimage-extract-and-run --version; fi
+            stage="$RUNNER_TEMP/flatpak-$arch"
+            repo="$RUNNER_TEMP/repo-$arch"
+            mkdir -p "$stage"
+            cp -a "$app/usr" "$stage/files"
+            printf '%s\n' '[Application]' "name=$id" "runtime=org.freedesktop.Platform/$arch/25.08" "sdk=org.freedesktop.Sdk/$arch/25.08" > "$stage/metadata"
+            flatpak build-finish --command=mygent --share=network "$stage"
+            flatpak build-export --arch="$arch" "$repo" "$stage"
+            flatpak build-bundle --arch="$arch" --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo "$repo" "Mygent-linux-$label.flatpak" "$id"
+            test -s "Mygent-linux-$label.flatpak"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Mygent-linux-AppImage-Flatpak
+          path: |
+            Mygent-linux-*.AppImage
+            Mygent-linux-*.flatpak
+          if-no-files-found: error

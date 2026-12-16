@@ -23,6 +23,9 @@ function fixture({ login = 'chatgpt', allowed = true, error, ask, idle } = {}) {
       const result = {
         'initialize': {},
         'account/read': { account: login ? { type: login, email: 'secret' } : null },
+        'model/list': msg.params.cursor
+          ? {data:[{id:'other'},{id:'model-test'},{id:'unsafe name'}]}
+          : {data:[{model:'model-test',id:'old',internal:'secret'},{id:'hidden',hidden:true}],nextCursor:'cursor'},
         'account/rateLimits/read': {
           ordinaryUsageAllowed: allowed,
           rateLimits: { primary: { usedPercent: 14 } }, accountId: 'secret',
@@ -84,4 +87,12 @@ test('Codex refuses server requests and bounds stalled sessions', async () => {
   const stalled = fixture({ idle: true });
   await assert.rejects(codex({ launch: stalled.launch, timeout: 20 }), /не відповідає/);
   assert.equal(stalled.child.killed, true);
+});
+
+test('Codex model discovery follows cursors without creating threads or returning private rows',async()=>{
+  const mock=fixture();
+  assert.deepEqual(await codex({...mock,listModels:true}),{models:['model-test','other']});
+  assert.deepEqual(mock.calls.map(m=>m.method),['initialize','initialized','account/read','model/list','model/list']);
+  assert.equal(mock.calls.at(-1).params.cursor,'cursor');
+  await assert.rejects(codex({...fixture({login:null}),listModels:true}),/Sign in/);
 });

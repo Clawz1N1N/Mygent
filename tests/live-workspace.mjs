@@ -114,9 +114,13 @@ async function syncReviewedCopy(main,client,approvals){
   await main.click('#devices')
   await client.click('#devices')
   await sendReviewedBuild(main,client)
+  await main.keyboard.press("Escape")
+  await main.click("#plugins")
   await main.getByLabel('Package file',{exact:true}).setInputFiles(fileURLToPath(new URL('../examples/upper.wasm',import.meta.url)))
   await main.getByRole('button',{name:'From file',exact:true}).click()
   await main.getByRole('button',{name:'Remove upper',exact:true}).waitFor()
+  await main.keyboard.press("Escape")
+  await main.click("#devices")
   // Seed the private weight store with a sentinel so exclusion is observable,
   // without downloading a model or asking an inference runtime to load it.
   const names=page=>page.evaluate(async()=>(await import('./engine.js')).localModels())
@@ -157,10 +161,12 @@ async function syncReviewedCopy(main,client,approvals){
   await client.locator('#feed .assistant .content').filter({hasText:summary}).waitFor()
   await client.click('#devices')
   assert.equal(await client.getByLabel('Device name',{exact:true}).inputValue(),'Notebook')
-  await client.getByRole('button',{name:'Remove upper',exact:true}).waitFor()
   assert.deepEqual(await names(client),[])
   assert.equal(await client.locator('#coordinator option:not([value=""])').count(),0)
   assert.equal(await client.getByLabel(/Enable live workspace/).isChecked(),false)
+  await client.keyboard.press('Escape')
+  await client.click('#plugins')
+  await client.getByRole('button',{name:'Remove upper',exact:true}).waitFor()
 }
 
 test('Verified WebRTC clients can continue a named coordinator chat after an approved device step',

@@ -87,12 +87,29 @@ export function initUpdates({idle,save}){
     }
     if(!native)return shell()
     const info=await desktop({})
+    if(['Flatpak','AppImage'].includes(info.manual)){
+      const cpu=info.arch==='aarch64'?'arm64':'x64'
+      const name='Mygent-linux-'+cpu+'.'+(info.manual==='Flatpak'?'flatpak':'AppImage')
+      const hint=info.manual==='Flatpak'?
+        msg('Quit Mygent and install the new bundle with Flatpak.','Закрийте Mygent та встановіть новий пакет через Flatpak.'):
+        msg('Quit Mygent, replace the AppImage and restore its execute permission.','Закрийте Mygent, замініть AppImage й поверніть дозвіл на виконання.')
+      const message=info.current+' · '+name+' · '+hint
+      status.textContent=message
+      offer(releasesLabel(),()=>{window.open(releases,'_blank','noopener,noreferrer');status.textContent=message})
+      return
+    }
     if(!info.available){status.textContent=current();return}
+    const mac=info.asset.endsWith('.dmg')
     status.textContent=info.asset+' · '+info.version+' · SHA-256 '+info.digest
-    offer(msg('Install update','Установити оновлення'),async()=>{
+    offer(mac?msg('Download DMG and show in Finder','Завантажити DMG й показати у Finder'):msg('Install update','Установити оновлення'),async()=>{
       save()
       status.textContent=msg('Downloading and verifying…','Завантажую та перевіряю…')
       const result=await desktop({version:info.version,digest:info.digest})
+      if(mac&&result.downloaded){
+        status.textContent=msg('Verified in Downloads. Quit Mygent, open the DMG and copy the Mygent folder manually. The binary is ad-hoc signed and lacks Apple notarization.',
+          'Образ перевірено й збережено в Завантаженнях. Закрийте Mygent, відкрийте DMG та вручну скопіюйте папку Mygent. Програма має локальний підпис без нотаризації Apple.')+' · '+result.file
+        return
+      }
       if(!result.installed)throw Error('Installation incomplete')
       status.textContent=msg('Restart Mygent to finish updating.','Перезапустіть Mygent, щоб завершити оновлення.')
     })

@@ -6,6 +6,7 @@ import {canRunAndroidCheck,runAndroidCheck} from './mobile.js'
 import {canRunIosCheck,runIosCheck} from './ios-lab.js'
 import {activity,endActivity} from './activity.js'
 import {mountSync,receiveSync,announce} from './workspace-sync.js'
+import {mountIntroductions,receiveIntroduction} from './introductions.js'
 // A coordinator owns the transcript and every provider invocation. Peers can
 // supply a prompt or execute one approved, enumerated, read-only operation.
 import {$,node} from './ui.js'
@@ -82,7 +83,7 @@ const here=()=>uk()?'На цьому пристрої':'On this device'
 const there=name=>(uk()?'На пристрої ':'On ')+name
 try{options.name=cleanName(localStorage.getItem('mygent.device.name')||('Mygent '+uid().slice(0,5)))}catch{}
 export function peerLabel(id){return peers().find(l=>l.name===id)?.remote||id}
-const connection=l=>({id:l.id,label:title(l),send:body=>{
+const connection=l=>({id:l.id,label:title(l),remote:l.remote,introductions:l.introductions&&!l.introduced,send:body=>{
   if(!links.has(l.id)||!l.online)throw Error('Device disconnected')
   return send(l,'sync',body)
 }})
@@ -337,7 +338,7 @@ function redraw(){
 function hello(l){
   const tools=supplied.length?[...basic]:['device']
   if(sharedProject?.paths.size)tools.push('projectList','projectRead')
-  send(l,'hello',{name:options.name,prompts:options.allowPrompts,receipts:true,platform:platform(),tools:[...(options.allowSteps?tools:[]),...localChecks()]}).catch(()=>{})
+  send(l,'hello',{name:options.name,prompts:options.allowPrompts,receipts:true,introductions:!l.introduced,platform:platform(),tools:[...(options.allowSteps?tools:[]),...localChecks()]}).catch(()=>{})
 }
 export function initLive(callback){
   acceptPrompt=callback
@@ -418,10 +419,11 @@ export function mountLive(root){
   mountResume(box)
   root.append(box)
   mountSync(root,()=>peers().map(connection))
+  mountIntroductions(root,()=>peers().map(connection),attachLink)
 }
 
-export function attachLink({name,send:transmit}){
-  const l={id:uid(),receipts:initReceipts(),name,send:transmit,seen:new Set(),tools:[],remote:'Device'}
+export function attachLink({name,send:transmit,introduced=false}){
+  const l={id:uid(),receipts:initReceipts(),name,send:transmit,introduced,seen:new Set(),tools:[],remote:'Device'}
   links.set(l.id,l)
   const retry=setInterval(()=>{if(!l.online)hello(l)},5000)
   hello(l)
@@ -438,6 +440,7 @@ export function attachLink({name,send:transmit}){
       l.tools=allowed.filter(t=>packet.tools.includes(t))
       l.prompts=packet.prompts===true
       l.hasReceipts=packet.receipts===true
+      l.introductions=packet.introductions===true
       if(l.view&&Date.now()-l.lastViewAt<180000)remoteControls(l,l.view)
       if(first){
         hello(l)
@@ -448,6 +451,7 @@ export function attachLink({name,send:transmit}){
       return
     }
     if(l.online&&type==='sync'){
+      if(packet.kind==='route')return receiveIntroduction(connection(l),packet)
       if(['resumeView','viewRestored','viewUnavailable'].includes(packet.kind))return resumePacket(l,packet)
       return receiveSync(connection(l),packet)
     }

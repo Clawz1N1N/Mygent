@@ -58,6 +58,24 @@ export async function installed() {
 export async function localModels() {
   return (await installed()).map(({id,label})=>({id,label}));
 }
+export async function importGGUF(blob,onProgress) {
+  if(!blob||!blob.name?.toLowerCase().endsWith('.gguf')||blob.size<24||blob.size>maxBytes)
+    throw Error('Select a single GGUF model up to 3 GiB.')
+  const header=new DataView(await blob.slice(0,24).arrayBuffer())
+  if(header.getUint32(0)!==0x47475546||![2,3].includes(header.getUint32(4,true))||
+     !header.getBigUint64(8,true))throw Error('Unsupported GGUF header.')
+  const {sha256}=await import('./engine-runtime.js')
+  const hash=sha256.create()
+  for(let i=0;i<blob.size;i+=4194304){
+    hash.update(new Uint8Array(await blob.slice(i,i+4194304).arrayBuffer()))
+    onProgress?.(Math.min(i+4194304,blob.size)/blob.size)
+  }
+  const file={bytes:blob.size,path:blob.name,sha256:Array.from(hash.digest(),v=>v.toString(16).padStart(2,'0')).join('')}
+  const id=modelId(file),label=blob.name.slice(0,-5).slice(0,150)
+  await store('readwrite',s=>s.put({id,label,repo:{id:'Local/'+label.replaceAll('/','-'),local:true,downloads:0,likes:0},file,blob:blob.slice()}))
+  window.dispatchEvent(new Event('mygent-models'))
+  return id
+}
 export async function removeModel(id) {
   await store("readwrite",s=>s.delete(id));
   window.dispatchEvent(new Event("mygent-models"));

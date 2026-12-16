@@ -9,7 +9,7 @@ const formats = new Map([
 const aliases = new Map([['audio/mp3','audio/mpeg'], ['audio/x-wav','audio/wav'],
   ['audio/wave','audio/wav'], ['image/jpg','image/jpeg']]);
 const providers = {
-  image: ['openai','google','anthropic','openrouter','custom','ollama','github','mistral','xai','kimi','groq'],
+  image: ['huggingface','openai','google','anthropic','openrouter','custom','ollama','github','mistral','xai','kimi','groq'],
   audio: ['google','openai','openrouter','custom'],
   video: ['google','openrouter','custom'],
 };

@@ -139,3 +139,22 @@ test('quota headers support CORS-visible durations, HTTP dates, ISO dates and ep
   assert.equal(resetTime(new Headers({'ratelimit-reset':'62'}), [], now, true), at);
   assert.equal(resetTime(new Headers(), [{remaining:1,reset:'1h'}, {remaining:0,reset:'NaN'}], now), 0);
 });
+
+test('after all routes exhaust local caps, resume on the earliest reset with the same request',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1900000000000})
+  const a=profile('short','a','groq'),b=profile('long','b','groq')
+  await configure(scopes(a)[3],{minutes:1/60,requests:1})
+  await configure(scopes(b)[3],{minutes:1/6,requests:1})
+  const fetch=t.mock.method(globalThis,'fetch',async()=>answer())
+  await run([a]);await run([b])
+  const events=[]
+  globalThis.window=new EventTarget()
+  t.after(()=>{delete globalThis.window})
+  window.addEventListener('mygent:pause',e=>events.push(e.detail.until))
+  const result=await run([a,b],{signal:new AbortController().signal,onStatus:s=>{
+    if(s.includes('Paused'))queueMicrotask(()=>t.mock.timers.tick(1000))
+  }})
+  assert.equal(result.accountId,'short')
+  assert.equal(fetch.mock.callCount(),3)
+  assert.deepEqual(events,[1900000001000,0])
+})

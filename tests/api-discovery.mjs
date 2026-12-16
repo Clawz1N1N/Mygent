@@ -78,7 +78,7 @@ test('Fetch models supports bulk selection, independent manual overrides and per
         assert.equal(route.request().headers().authorization, 'Bearer secret');
         return route.fulfill({json:{data:[{id:'one',max_input_tokens:777},{id:'two'},{id:'<img onload=evil>'}]}});
       }
-      if (/^\/(?:api-discovery|providers|usage|budgets-ledger|media-input)\.js$|^\/(?:style|api-discovery)\.css$/.test(url.pathname)) {
+      if (/^\/(?:api-discovery|providers|usage|budgets-ledger|media-input|subscription-link)\.js$|^\/(?:style|api-discovery)\.css$/.test(url.pathname)) {
         return route.fulfill({path:fileURLToPath(new URL('../apps/web' + url.pathname, import.meta.url))});
       }
       return route.abort();

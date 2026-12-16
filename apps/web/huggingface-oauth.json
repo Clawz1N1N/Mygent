@@ -1,0 +1,7 @@
+{
+  "client_id": "https://clawz1n1n.github.io/Mygent/huggingface-oauth.json",
+  "client_name": "Mygent",
+  "client_uri": "https://clawz1n1n.github.io/Mygent/",
+  "token_endpoint_auth_method": "none",
+  "redirect_uris": ["https://clawz1n1n.github.io/Mygent/", "http://127.0.0.1/", "http://localhost/"]
+}

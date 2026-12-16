@@ -6,30 +6,41 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tiny_http::{Header, Method, Request, Response};
 static BUSY: AtomicBool = AtomicBool::new(false);
+static AGY_BUSY: AtomicBool = AtomicBool::new(false);
+static CLAUDE_BUSY: AtomicBool = AtomicBool::new(false);
 const BRIDGE: &str = concat!(
     include_str!("../../../tools/codex.mjs"),
+    include_str!("../../../tools/claude.mjs"),
+    include_str!("../../../tools/antigravity.mjs"),
     r#"
 let text = '';
 for await (const part of process.stdin.setEncoding('utf8')) text += part;
 try {
+  const action = process.argv[1] || '';
+  if(action.startsWith('claude-')){
+    console.log(JSON.stringify(await claudePlugin({action:action.slice(7)})));
+  } else if(action.startsWith('agy-')){
+    console.log(JSON.stringify(await antigravity({action:action.slice(4),prompt:text||undefined,model:process.env.MYGENT_CODEX_MODEL})));
+  } else {
   const details = {};
   const result = process.argv[1] === 'login' ? await loginCodex()
-    : await codex({prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
+    : await codex({listModels:process.argv[1]==='models',prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
   console.log(JSON.stringify({result,...details}));
+  }
 } catch (e) {
   console.log(JSON.stringify(bridgeFailure(e)));
 }
 "#
 );
-fn execute(input: &[u8], login: bool, selection: Option<&str>) -> std::io::Result<String> {
+fn execute(input: &[u8], action: &str, selection: Option<&str>) -> std::io::Result<String> {
     let mut cmd = Command::new("node");
     cmd.args(["--input-type=module", "-e", BRIDGE]);
     cmd.env_remove("MYGENT_CODEX_MODEL");
     if let Some(model) = selection {
         cmd.env("MYGENT_CODEX_MODEL", model);
     }
-    if login {
-        cmd.arg("login");
+    if !action.is_empty() {
+        cmd.arg(action);
     }
     let mut child = cmd
         .env_remove("NODE_OPTIONS")
@@ -73,24 +84,39 @@ pub fn handle(mut req: Request, addr: &str) {
     }
     if !matches!(
         req.url(),
-        "/bridge/codex" | "/bridge/status" | "/bridge/login"
+        "/bridge/codex"
+            | "/bridge/status"
+            | "/bridge/login"
+            | "/bridge/codex-models"
+            | "/bridge/agy-login"
+            | "/bridge/agy-status"
+            | "/bridge/agy-chat"
+            | "/bridge/claude-open"
+            | "/bridge/claude-status"
     ) || req.body_length().is_none_or(|n| n > 524288)
     {
         let _ = req.respond(Response::empty(400));
         return;
     }
-    if BUSY.swap(true, Ordering::Acquire) {
+    let lock = if req.url().starts_with("/bridge/agy-") {
+        &AGY_BUSY
+    } else if req.url().starts_with("/bridge/claude-") {
+        &CLAUDE_BUSY
+    } else {
+        &BUSY
+    };
+    if lock.swap(true, Ordering::Acquire) {
         let _ = req.respond(Response::empty(409));
         return;
     }
     std::thread::spawn(move || {
-        struct Release;
+        struct Release(&'static AtomicBool);
         impl Drop for Release {
             fn drop(&mut self) {
-                BUSY.store(false, Ordering::Release);
+                self.0.store(false, Ordering::Release);
             }
         }
-        let _release = Release;
+        let _release = Release(lock);
         let mut input = Vec::new();
         if req
             .as_reader()
@@ -102,7 +128,16 @@ pub fn handle(mut req: Request, addr: &str) {
             let _ = req.respond(Response::empty(400));
             return;
         }
-        let login = req.url() == "/bridge/login";
+        let action = match req.url() {
+            "/bridge/login" => "login",
+            "/bridge/codex-models" => "models",
+            "/bridge/agy-login" => "agy-login",
+            "/bridge/agy-status" => "agy-status",
+            "/bridge/agy-chat" => "agy-chat",
+            "/bridge/claude-open" => "claude-open",
+            "/bridge/claude-status" => "claude-status",
+            _ => "",
+        };
         let selection = req
             .headers()
             .iter()
@@ -118,11 +153,12 @@ pub fn handle(mut req: Request, addr: &str) {
             let _ = req.respond(Response::empty(400));
             return;
         }
-        if login && input != b"{}" {
+        let chat = matches!(req.url(), "/bridge/codex" | "/bridge/agy-chat");
+        if !chat && (selection.is_some() || input != b"{}") {
             let _ = req.respond(Response::empty(400));
             return;
         }
-        if login || req.url() == "/bridge/status" {
+        if !chat {
             input.clear()
         } else if !serde_json::from_slice::<Vec<serde_json::Value>>(&input).is_ok_and(|v| {
             !v.is_empty()
@@ -140,7 +176,7 @@ pub fn handle(mut req: Request, addr: &str) {
         }
         send(
             req,
-            execute(&input, login, selection.as_deref()).unwrap_or_else(|_| {
+            execute(&input, action, selection.as_deref()).unwrap_or_else(|_| {
                 json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
             }),
         );

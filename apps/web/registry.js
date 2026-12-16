@@ -58,12 +58,13 @@ function features(kernelReady){
   add('projects','Projects and memory','projects.js, notes.js','Local project, profile and chat notes.')
   add('skills','Skill learning','learning.js','Creates skill drafts for review.')
   add('commands','Local commands','local.js','Text and explicitly attached files, subject to kernel permissions.')
-  add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js, agent-import.js, agent-packages.js','Local package storage and optional pinned GitHub imports.')
-  add('workflow','Agent and team workflows','workflow.js','Selected model profiles and supplied context.')
+  add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js, agent-import.js, agent-packages.js, agent-archive.js','Local package storage and optional pinned GitHub imports.')
+  add('workflow','Agent and team workflows','workflow.js, workboard.js','Selected model profiles and supplied context.')
   add('profiles','Model profiles','accounts.js, providers.js','Configured providers and model requests.',
     enabled==null?'Bundled':count(enabled,'enabled profile'),{integrations:presets.map(p=>p.label)})
   add('discovery','API model discovery','api-discovery.js','Requests metadata from the configured endpoint.')
-  add('oauth','Provider sign-in','oauth.js','Interactive authorization and local CLI sign-in.')
+  add('claude-cli','Claude Code CLI','oauth.js','Open the official terminal or check sign-in on request. No delegated subscription inference.',local?'Requires Claude Code':'Desktop only')
+  add('oauth','Provider sign-in','oauth.js, subscription-link.js, subscription-window.js','Interactive authorization and local CLI sign-in.')
   add('catalog','Hugging Face catalog','catalog.js, catalog-data.js','Public repository metadata and selected GGUF downloads.',nav?.onLine===false?'Offline':'Bundled')
   add('inference','Local GGUF inference','engine.js, engine-runtime.js, engine.wasm, engine-compat.wasm','Local weights and model input in a worker.',
     !globalThis.Worker||!globalThis.WebAssembly||!globalThis.indexedDB?'Unavailable':
@@ -73,7 +74,7 @@ function features(kernelReady){
   add('budgets','Request and token limits','budgets.js, budgets-ledger.js','Local counters and reservations.',ready(globalThis.indexedDB))
   add('usage','Token history and quotas','usage-ui.js, usage.js','Saved usage counters and requested subscription status.')
   add('media','Media inputs','media-input.js','Selected attachments for compatible model requests.')
-  add('speech','Offline voice transcription','speech.js, speech-model.js, speech-worker.js, speech-runtime.js, speech-onnx.js, speech-runtime.wasm',
+  add('speech','Offline voice transcription','speech.js, speech-capture.js, speech-model.js, speech-worker.js, speech-runtime.js, speech-onnx.js, speech-runtime.wasm',
     'Selected audio or microphone with permission. Local model '+repo+'.',
     has('#mic')?.dataset.recording==='true'?'Recording':speech||'Bundled',{revision})
   add('control','Computer use and vision','control.js, control-core.js, vision.js',
@@ -83,7 +84,7 @@ function features(kernelReady){
     mcpSessions?count(mcpSessions().length,'session'):'Bundled')
   add('mesh','Verified WebRTC transfer','mesh.js, pq.js','Confirmed peer transfers of chats or selected files.',
     !globalThis.RTCPeerConnection?'Unavailable':peerSessions?count(peerSessions().length,'verified peer'):'Available')
-  add('live','Live workspace','live.js, device-plan.js, live-inbox.js, remote-console.js, desktop-test.js','Shared turns and approved read-only operations on paired devices.',
+  add('live','Live workspace','live.js, introductions.js, device-plan.js, live-inbox.js, remote-console.js, desktop-test.js','Shared turns and approved read-only operations on paired devices.',
     has('#coordinator')?.value?'Remote coordinator selected':'Local coordinator')
   add('sync','Workspace sync','workspace-sync.js, profile-sync.js, peer-files.js','Approved profile and plugin imports on live links.')
   add('key-share','API key transfer','key-share.js','One manually entered API key on a confirmed live link. Matching disabled HTTPS profile required.')

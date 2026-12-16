@@ -1,5 +1,6 @@
 import {inspect,installBatch,installed} from './plugins.js'
-import {localSource,repositorySource,scanPackage,renderDraft} from './agent-packages.js'
+import {localSource,repositorySource,scanPackage,renderDraft,packageFolders,packageFolder} from './agent-packages.js'
+import {archiveSource} from './agent-archive.js'
 
 function element(parent,tag,text){
   const node=document.createElement(tag)
@@ -66,15 +67,27 @@ function review(root,scan,draw){
     element(root,'p','Review each template. Installation does not send messages or activate prompt extensions. Replacements revoke existing grants.')
     const status=element(root,'output')
     const old=new Set(installed().map(p=>p.id))
+    const filter=element(element(root,'label','Filter templates'),'input')
+    filter.type='search'
+    filter.placeholder='Name, description, type or path'
     const list=element(root,'div')
     const choices=items.map(item=>{
-      const check=checkbox(list,item.kind+' · '+item.title+(old.has(item.id)?' · replace':''))
-      const details=preview(list,'Review '+item.path,item.body)
+      const row=element(list,'div')
+      const check=checkbox(row,item.kind+' · '+item.title+(old.has(item.id)?' · replace':''))
+      const details=preview(row,'Review '+item.path,item.body)
       element(details,'p',item.description)
       element(details,'p',item.id+' · Source SHA-256 '+item.sourceHash)
-      return {item,check}
+      return {item,check,row}
     })
-    action(root,'Select all templates',()=>choices.forEach(c=>c.check.checked=true),status)
+    const select=action(root,'Select all templates',()=>choices.forEach(c=>c.check.checked=!c.row.hidden),status)
+    filter.oninput=()=>{
+      const query=filter.value.trim().toLowerCase()
+      select.textContent=query?'Select matching templates':'Select all templates'
+      for(const {item,row,check} of choices){
+        row.hidden=![item.title,item.path,item.kind,item.description].some(field=>field.toLowerCase().includes(query))
+        if(row.hidden)check.checked=false
+      }
+    }
     action(root,'Clear selection',()=>choices.forEach(c=>c.check.checked=false),status)
     action(root,'Install selected templates',async()=>{
       const chosen=choices.filter(c=>c.check.checked)
@@ -120,25 +133,50 @@ export function mountAgentImport(box,draw){
     input.type='file'
     input.multiple=true
     if(directory)input.setAttribute('webkitdirectory','')
-    else input.accept='.md,.mdc,.toml,.yaml,.yml,.json,.jsonc'
+    else input.accept='.md,.mdc,.toml,.yaml,.yml,.json,.jsonc,.cursorrules,.windsurfrules,.clinerules,.roorules'
     return input
   }
   const folder=picker('Plugin folder',true)
   const files=picker('Or portable files',false)
+  const archive=element(element(panel,'label','Or plugin archive'),'input')
+  archive.type='file'
+  archive.accept='.zip,.plugin'
   const url=element(element(panel,'label','Or public GitHub repository'),'input')
   url.type='url'
   url.placeholder='https://github.com/obra/superpowers'
   url.autocomplete='off'
   element(panel,'p','Use a repository URL or /tree/<full commit SHA>/folder. An unpinned URL resolves to the current commit before any plugin files are read.')
   const status=element(panel,'output')
+  const folders=element(panel,'div')
   const result=document.createElement('div')
   let request=0
-  async function load(source){
+  async function load(source,narrowed=false){
     const id=++request
     result.replaceChildren()
+    if(!narrowed)folders.replaceChildren()
     status.textContent='Reading package…'
     try{
-      const data=await scanPackage(await source())
+      const input=await source()
+      if(request!==id)return
+      if(!narrowed){
+        const roots=packageFolders(input)
+        if(roots.length){
+          const picker=element(element(folders,'label','Package in repository or archive'),'select')
+          picker.add(new Option('Entire selection',''))
+          for(const path of roots)picker.add(new Option(path,path))
+          action(folders,'Review package',()=>load(()=>picker.value?packageFolder(input,picker.value):input,true),status)
+          picker.onchange=()=>{
+            request++
+            result.replaceChildren()
+            status.textContent='Click Review package to read this selection.'
+          }
+          if(roots.length>1||input.entries.length>192){
+            status.textContent='Choose a package before reviewing this collection.'
+            return
+          }
+        }
+      }
+      const data=await scanPackage(input)
       if(request!==id)return
       status.textContent=''
       review(result,data,draw)
@@ -146,10 +184,12 @@ export function mountAgentImport(box,draw){
   }
   folder.onchange=()=>load(()=>localSource(folder.files))
   files.onchange=()=>load(()=>localSource(files.files))
+  archive.onchange=()=>load(()=>archiveSource(archive.files[0]))
   action(panel,'Review repository',()=>load(()=>repositorySource(url.value)),status)
   action(panel,'Clear review',()=>{
     request++
-    folder.value=files.value=url.value=status.textContent=''
+    folder.value=files.value=archive.value=url.value=status.textContent=''
+    folders.replaceChildren()
     result.replaceChildren()
   },status)
   panel.append(result)

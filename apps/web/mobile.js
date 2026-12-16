@@ -61,6 +61,12 @@ export async function runAndroidCheck({goal, signal} = {}) {
     function abort() { finish(null, new DOMException('Check cancelled.', 'AbortError')) }
     function received(event) {
       if (event.detail?.id !== id) return
+      const state=/^(pass|fail):(disabled|checked|unchecked|selected)$/.exec(event.detail.outcome)
+      if (state) {
+        const prefix=state[1]==='pass'?'PASS · Verified':'FAIL · Could not verify'
+        finish(prefix+' one unique, visible, non-sensitive Android control in the '+state[2]+' state. Read-only check only.')
+        return
+      }
       switch (event.detail.outcome) {
         case 'pass':
           finish('PASS · The selected Android debug app had exactly one matching visible, enabled, non-sensitive control in the active window. Read-only check only.')
@@ -286,7 +292,7 @@ export function mountMobile(root) {
     viewId.maxLength = 80
     viewId.autocomplete = 'off'
     const op = append(append(test, 'label', 'Action'), 'select')
-    for (const [name, label] of [['tap', 'Tap'], ['forward', 'Scroll forward'], ['backward', 'Scroll back'], ['text', 'Replace test text']]) {
+    for (const [name, label] of [['tap', 'Tap'], ['longPress','Long press'], ['forward', 'Scroll forward'], ['backward', 'Scroll back'], ['text', 'Replace test text'], ['assert','Check visible and enabled']]) {
       op.add(new Option(label, name))
     }
     const sampleLabel = append(test, 'label', 'Sample text')
@@ -294,7 +300,14 @@ export function mountMobile(root) {
     sample.maxLength = 100
     sample.autocomplete = 'off'
     sampleLabel.hidden = true
+    const verifyLabel = append(test, 'label', 'After the action, verify this view ID (optional)')
+    const expectedView = append(verifyLabel, 'input')
+    expectedView.placeholder = 'Visible and enabled within 5 seconds'
+    expectedView.autocomplete = 'off'
+    expectedView.maxLength = 80
     op.onchange = () => {
+      verifyLabel.hidden = op.value === 'assert'
+      expectedView.value = ''
       sampleLabel.hidden = op.value !== 'text'
       sample.value = ''
     }
@@ -395,6 +408,7 @@ export function mountMobile(root) {
           throw Error('The form changed during analysis. Suggestion discarded.')
         viewId.value = suggestion.viewId
         op.value = suggestion.operation
+        verifyLabel.hidden = false
         sampleLabel.hidden = op.value !== 'text'
         if (sampleLabel.hidden) sample.value=''
         report.textContent = 'Draft only · '+suggestion.operation+' · '+suggestion.viewId+'. Review above, then choose the debug app.'
@@ -422,7 +436,9 @@ export function mountMobile(root) {
     const choose = button('Choose test app', async () => {
       if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(viewId.value)) throw Error('Enter the exact view ID, for example save_button.')
       if (op.value === 'text' && (!sample.value || /[\p{Cc}\p{Cf}]/u.test(sample.value))) throw Error('Enter short plain test text.')
-      const response = await request('testAction', {operation:op.value, viewId:viewId.value, sample:sample.value})
+      const expectedViewId = op.value === 'assert' ? '' : expectedView.value.trim()
+      if (expectedViewId && !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(expectedViewId)) throw Error('Enter the expected view ID without the package prefix.')
+      const response = await request('testAction', {operation:op.value, viewId:viewId.value, sample:sample.value, expectedViewId})
       sample.value = ''
       return response
     }, test)

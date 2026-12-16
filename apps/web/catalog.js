@@ -305,7 +305,8 @@ export function mountCatalog(root) {
     const panel=element("article",null,"cat-card");
     const [author,name]=repo.id.split("/");
     const link=element("a",author+" ↗");
-    link.href=hub+repo.id;
+    if(repo.local)link.textContent='Imported GGUF'
+    else link.href=hub+repo.id;
     link.target="_blank";
     link.rel="noopener noreferrer";
     panel.append(link,element("strong",name.replace(/-gguf$/i,"")),
@@ -365,7 +366,7 @@ export function mountCatalog(root) {
         start.disabled=!!active;
         area.append(start);
       }
-      if(native) {
+      if(native&&!repo.local) {
         area.append(button("Save to files",async e=>{
           const btn=e.currentTarget;
           btn.disabled=true;

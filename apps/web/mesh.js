@@ -27,15 +27,27 @@ function nonce(n){
   return iv
 }
 export class Peer {
-  constructor({status,compare,receive,receiveFile,receiveLive}){
-    if(!globalThis.RTCPeerConnection)throw Error('WebRTC unavailable')
+  constructor({status,compare,receive,receiveFile,receiveLive,tunnel}){
+    if(!tunnel&&!globalThis.RTCPeerConnection)throw Error('WebRTC unavailable')
     Object.assign(this,{status,compare,receive,receiveFile,receiveLive,out:0,inc:0,parts:[]})
-    this.pc=new RTCPeerConnection({iceServers:[]})
-    this.dc=this.pc.createDataChannel('mygent',{negotiated:true,id:0,ordered:true})
-    this.pc.onconnectionstatechange=()=>{
-      if(['failed','disconnected'].includes(this.pc.connectionState)){
-        this.close()
-        status('Connection lost. Check the direct route and create a new invitation.')
+    if(tunnel){
+      this.tunnel=tunnel.id
+      this.dc=tunnel
+    }else{
+      this.pc=new RTCPeerConnection({iceServers:[]})
+      this.dc=this.pc.createDataChannel('mygent',{negotiated:true,id:0,ordered:true})
+      this.pc.onconnectionstatechange=()=>{
+        clearTimeout(this.grace)
+        const lost=()=>{
+          if(this.closed)return
+          this.close()
+          status('Connection lost. Check the route and create a new invitation.')
+        }
+        if(this.pc.connectionState==='failed')lost()
+        if(this.pc.connectionState==='disconnected'){
+          this.status('Network interrupted · reconnecting…')
+          this.grace=setTimeout(lost,15000)
+        }else if(this.pc.connectionState==='connected')this.update()
       }
     }
     this.dc.binaryType='arraybuffer'
@@ -46,6 +58,7 @@ export class Peer {
     this.timeout=setTimeout(()=>{if(!this.ready)this.close()},600000)
   }
   async description(description,key){
+    if(this.tunnel)return {protocol,type:description.type,sdp:'mygent-route-v1/'+this.tunnel,key:b64(key),expires:Date.now()+600000}
     await this.pc.setLocalDescription(description)
     const deadline=Date.now()+15000
     while(this.pc.iceGatheringState!=='complete'){
@@ -57,14 +70,18 @@ export class Peer {
   }
   async offer(){
     this.pair=hybrid.keygen()
-    this.invite=await this.description(await this.pc.createOffer(),this.pair.publicKey)
+    this.invite=await this.description(this.tunnel?{type:'offer'}:await this.pc.createOffer(),this.pair.publicKey)
     return JSON.stringify(this.invite)
+  }
+  async remoteDescription(d){
+    if(!this.tunnel)return this.pc.setRemoteDescription({type:d.type,sdp:d.sdp})
+    if(d.sdp!=='mygent-route-v1/'+this.tunnel)throw Error('Different route')
   }
   async answer(text){
     const a=parse(text,'offer')
     const {cipherText,sharedSecret}=hybrid.encapsulate(un64(a.key))
-    await this.pc.setRemoteDescription({type:'offer',sdp:a.sdp})
-    const b=await this.description(await this.pc.createAnswer(),cipherText)
+    await this.remoteDescription(a)
+    const b=await this.description(this.tunnel?{type:'answer'}:await this.pc.createAnswer(),cipherText)
     this.setup(await channelKeys(sharedSecret,a,b),false)
     return JSON.stringify(b)
   }
@@ -73,7 +90,7 @@ export class Peer {
     if(!this.invite||this.invite.expires<Date.now()||this.tx)throw Error('Create a new invitation')
     const secret=hybrid.decapsulate(un64(b.key),this.pair.secretKey)
     this.pair.secretKey.fill(0)
-    await this.pc.setRemoteDescription({type:'answer',sdp:b.sdp})
+    await this.remoteDescription(b)
     this.setup(await channelKeys(secret,this.invite,b),true)
   }
   setup(keys,initiator){
@@ -97,7 +114,7 @@ export class Peer {
     this.update()
   }
   async write(data){
-    this.dc.send(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce(this.out++)},this.tx,data))
+    await this.dc.send(await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce(this.out++)},this.tx,data))
   }
   async send(snapshot){
     return this.sendBytes(payload(snapshot),1)
@@ -177,7 +194,8 @@ export class Peer {
     this.rx=this.tx=null
     this.parts=[]
     clearTimeout(this.timeout)
-    this.dc.close();this.pc.close()
+    clearTimeout(this.grace)
+    this.dc.close();this.pc?.close()
     this.status('Channel closed')
   }
 }

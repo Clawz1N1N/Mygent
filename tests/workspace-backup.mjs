@@ -35,7 +35,7 @@ test('An opted-in backup sends only encrypted profiles, stops on request and def
     if(d.message().startsWith('Start automatic'))await d.accept()
     else await d.dismiss()
   })
-  await page.click('#devices')
+  await page.click('#backups')
   const box=page.locator('[data-hub=backups]')
   await box.getByText('Workspace backup and schedule',{exact:true}).click()
   await box.getByRole('combobox',{name:'Service',exact:true}).selectOption('custom')

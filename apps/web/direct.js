@@ -24,6 +24,7 @@ async function probe(p){
     p.online=true
     p.revision=result.revision
     p.status='Online · available chats '+Number(result.count)
+    if(p.auto&&!p.connection&&peers.get(p.id)===p)connect(p)
   }catch{
     p.status='Offline'
     p.online=false
@@ -50,6 +51,8 @@ function disconnect(p,message='Live link off'){
 async function connect(p){
   if(p.connection)return
   const c=p.connection={}
+  if(p.optIn)p.optIn.checked=true
+  p.liveStatus??=document.createElement('small')
   p.liveStatus.textContent='Connecting…'
   async function poll(){
     if(p.connection!==c)return
@@ -65,7 +68,7 @@ async function connect(p){
           if(p.connection!==c)return
           c.link=attachLink({name:p.id,send:async packet=>{
             if(p.connection!==c||session!==c.session)throw Error('Live link closed.')
-            if(packet.kind==='files')c.activeUntil=Date.now()+2500
+            if(['files','route'].includes(packet.kind))c.activeUntil=Date.now()+2500
             await call('live-send',p.id,{token:c.token,session,packet})
           }})
         }
@@ -73,7 +76,7 @@ async function connect(p){
       p.liveStatus.textContent=session?'Live link active':'Waiting for the other device to enable the live link.'
       for(const packet of packets){
         if(p.connection!==c)return
-        if(packet.kind==='files')c.activeUntil=Date.now()+2500
+        if(['files','route'].includes(packet.kind))c.activeUntil=Date.now()+2500
         Promise.resolve(c.link.receive(packet)).catch(()=>{})
       }
       // During a reviewed file transfer consume acknowledgements promptly.
@@ -104,7 +107,26 @@ function draw(){
     p.info.textContent=p.status||'Checking connection…'
     p.optIn=field('Enable live tasks and progress with '+p.id+' in this tab','checkbox')
     p.optIn.checked=!!p.connection
-    p.optIn.onchange=()=>p.optIn.checked?connect(p):disconnect(p)
+    const auto=field('Reconnect this pinned device when Mygent opens','checkbox')
+    const remember=value=>{
+      p.auto=auto.checked=value
+      try{
+        if(value)localStorage.setItem(p.autoKey,'yes')
+        else localStorage.removeItem(p.autoKey)
+      }catch{report('Could not save the connection preference.')}
+    }
+    auto.checked=p.auto
+    auto.onchange=()=>{
+      if(!auto.checked)return remember(false)
+      if(!confirm('Restore live presence and progress with '+p.id+' when Mygent is open? File transfers, workspace sync and task permissions require separate approval.'))return remember(false)
+      remember(true)
+      connect(p)
+    }
+    p.optIn.onchange=()=>{
+      if(p.optIn.checked)return connect(p)
+      remember(false)
+      disconnect(p)
+    }
     const status=document.createElement('small')
     status.setAttribute('role','status')
     status.textContent=p.liveStatus?.textContent||'Both devices must opt in. Queued events expire after 20 seconds.'
@@ -147,6 +169,7 @@ function draw(){
       }catch(e){live.checked=false;report(e.message)}
     }
     button('Revoke access',async()=>{
+      remember(false)
       disconnect(p)
       p.chat=null
       live.checked=false
@@ -171,7 +194,10 @@ export async function discover(){
     const key='mygent:revision:'+fingerprint+':'+id
     let seen
     try{seen=localStorage.getItem(key)}catch{}
-    peers.set(id,{id,key,seen,pin:pins?.[id],self:fingerprint})
+    const autoKey='mygent:reconnect:'+fingerprint+':'+id+':'+pins?.[id]
+    let auto=false
+    try{auto=!!pins?.[id]&&!!fingerprint&&localStorage.getItem(autoKey)==='yes'}catch{}
+    peers.set(id,{id,key,seen,pin:pins?.[id],self:fingerprint,auto,autoKey})
   }
   checked=true
   draw()

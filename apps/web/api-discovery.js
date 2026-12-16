@@ -1,4 +1,5 @@
 import {endpoint, presets, reasoningOptions, isSubscription} from './providers.js';
+import {canSubscribe,subscriptionFetch} from './subscription-link.js';
 
 const levels = reasoningOptions({});
 const media = ['image','video','audio'];
@@ -15,16 +16,18 @@ export function modelMetadata(item) {
       formats.push(type);
     }
   }
-  const efforts = list(item.reasoning_efforts ?? item.reasoning?.efforts ?? caps.reasoning_efforts)
+  const efforts = list(item.reasoning_efforts ?? item.reasoning?.supported_efforts ?? item.reasoning?.efforts ?? caps.reasoning_efforts)
     .map(level => level === 'none' ? 'off' : level);
   const reasoningLevels = levels.filter(level => efforts.includes(level) || caps.effort?.[level]?.supported === true);
   const supportsReasoning = reasoningLevels.length > 0 || item.thinking === true || caps.reasoning === true
     || caps.thinking?.supported === true || list(item.supported_parameters).some(p => p === 'reasoning' || p === 'reasoning_effort');
+  const live=Array.isArray(item.providers)?item.providers.filter(p=>p?.status==='live'):[];
+  const smallest=key=>live.length&&live.every(p=>count(p[key]))?Math.min(...live.map(p=>p[key])):0;
   return {
     maxInput: count(item.inputTokenLimit, item.max_input_tokens, item.max_input_token_count, item.context_length,
-      item.context_window, item.max_context_window, item.max_context_length, item.limits?.max_input_tokens),
+      item.context_window, item.max_context_window, item.max_context_length, item.limits?.max_input_tokens, smallest('context_length')),
     maxOutput: count(item.outputTokenLimit, item.max_output_tokens, item.max_output_token_count, item.max_completion_tokens,
-      item.top_provider?.max_completion_tokens, item.limits?.max_output_tokens, item.max_tokens),
+      item.top_provider?.max_completion_tokens, item.limits?.max_output_tokens, item.max_tokens, smallest('max_completion_tokens')),
     modalities: formats.length ? ['text', ...media.filter(t => formats.includes(t))] : [],
     reasoning: 'auto', reasoningLevels, supportsReasoning,
   };
@@ -55,23 +58,54 @@ export async function checkAPI(account) {
     const {url,headers} = descriptor(account);
     const router = account.provider === 'openrouter';
     if (router) url.pathname = '/api/v1/key'; // /models is public.
-    const response = await fetch(url.href, {headers,signal:AbortSignal.timeout(9000),
+    const hf=account.provider==='huggingface';
+    const target=hf?(account.oauth?'https://huggingface.co/oauth/userinfo':'https://huggingface.co/api/whoami-v2'):url.href;
+    const response = await fetch(target, {headers,signal:AbortSignal.timeout(9000),
       credentials:'omit',redirect:'error',cache:'no-store',referrerPolicy:'no-referrer'});
     if (!response.ok) {
       const state = [401,403].includes(response.status) ? 'error' : 'unknown';
       return {state,message:'HTTP ' + response.status + (state==='error'?' · Access denied':' · Check unavailable')};
     }
     const body = await response.json();
+    if(hf){
+      const name=account.oauth?body?.preferred_username:body?.name;
+      if(!/^[a-zA-Z0-9_-]{1,96}$/.test(name||''))throw Error();
+      return {state:'ok',message:'Hugging Face · '+name+' · generation untested'};
+    }
     if (router ? !body?.data || typeof body.data.label !== 'string' :
       !Array.isArray(Array.isArray(body) ? body : body?.models ?? body?.data)) throw Error();
+    if(router){
+      const {limit,limit_remaining,limit_reset}=body.data;
+      if(Number.isFinite(limit)&&limit>0&&Number.isFinite(limit_remaining)&&limit_remaining>=0&&limit_remaining<=limit){
+        const used=Math.round(1000*(1-limit_remaining/limit))/10;
+        const period=['daily','weekly','monthly'].includes(limit_reset)?limit_reset:'key limit';
+        return {state:limit_remaining?'ok':'error',message:limit_remaining?'Key verified':'Key limit reached',
+          windows:[{compact:period+' '+used+'%',details:'$'+limit_remaining+' of $'+limit+' remaining · '+period}]};
+      }
+    }
     return {state:'ok',message:router?'Key verified':'Model list reachable · generation untested'};
   } catch {
     return {state:'unknown',message:'Check failed · verify network, endpoint and CORS'};
   }
 }
 
+const cliCatalog=id=>['codex','copilot'].includes(id);
+async function cliModels({provider,cliProfile=''},signal){
+  if(!canSubscribe(provider,cliProfile))throw Error('Connect Mygent desktop to list models.');
+  if(cliProfile&&(provider!=='codex'||!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile)))throw Error('Invalid subscription profile.');
+  const path='/bridge/'+provider+'-models'+(cliProfile?'/'+cliProfile:'');
+  const response=await subscriptionFetch(path,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal,
+    headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:'{}'});
+  if(response.status===409)throw Error('The CLI is busy. Retry after the current check or reply.');
+  if(!response.ok)throw Error('Start the local subscription client and sign in first.');
+  const {result}=await response.json();
+  if(!Array.isArray(result?.models)||result.models.length>500)throw Error('The CLI could not list models. Check your login and SDK version.');
+  return Array.from(new Set(result.models.filter(id=>typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id)))).map(model=>({model}));
+}
+
 export async function fetchModels(account, signal) {
   const {provider} = account;
+  if(cliCatalog(provider))return cliModels(account,signal);
   const {url, headers, token} = descriptor(account);
   const result = new Map();
   const pages = new Set();
@@ -194,7 +228,7 @@ export function readCapabilities() {
   return editor?.read() ?? {};
 }
 
-export function attachDiscovery({addModels}) {
+export function attachDiscovery({addModels,oauthKey=()=>undefined}) {
   const details = node('details', '', 'api-settings');
   const fields = controls('account');
   details.append(node('summary', 'Model capabilities'), fields.root);
@@ -233,8 +267,8 @@ export function attachDiscovery({addModels}) {
     const applicable = isAPI(provider);
     details.hidden = !applicable;
     if (!applicable) details.open = false;
-    open.hidden = !applicable || !$('base').value.trim() ||
-      (!['ollama','custom'].includes(provider) && !$('secret').value.trim());
+    open.hidden = !cliCatalog(provider) && (!applicable || !$('base').value.trim() ||
+      (!['ollama','custom'].includes(provider) && !$('secret').value.trim() && !oauthKey(provider)));
   }
   editor = {...fields, update};
   for (const id of ['provider','base','secret']) {
@@ -245,7 +279,7 @@ export function attachDiscovery({addModels}) {
   update();
   function refresh() {
     const count = rows.filter(r => r.checkbox.checked).length;
-    status.textContent = count + ' selected · ' + rows.length + ' models. Edit capabilities before or after adding.';
+    status.textContent = count + ' selected · ' + rows.length + ' models.'+(isSubscription(account.provider)?' CLI capabilities are managed by your provider.':' Edit capabilities before or after adding.');
     add.disabled = !count;
   }
   function choose(checked) {
@@ -271,7 +305,9 @@ export function attachDiscovery({addModels}) {
     const controller = new AbortController();
     session = controller;
     const timer = setTimeout(() => controller.abort(), 30000);
-    account = {provider:$('provider').value, key:$('secret').value.trim(), baseUrl:$('base').value.trim(),
+    const provider=$('provider').value;
+    account = {provider,key:oauthKey(provider)||$('secret').value.trim(),baseUrl:$('base').value.trim(),
+      ...(provider==='codex'?{cliProfile:$('cliProfile').value.trim()}:{}),
       label:$('nickname').value.trim(), enabled:$('enabled').checked, fallback:$('fallback').checked};
     toolbar.hidden = panel.hidden = add.hidden = true;
     status.textContent = 'Fetching available models…';
@@ -290,7 +326,8 @@ export function attachDiscovery({addModels}) {
         const row = {...model, checkbox};
         rows.push(row);
         const line = node('div', '', 'row');
-        line.append(item, button('Edit', () => edit(row)));
+        line.append(item);
+        if(!cliCatalog(provider))line.append(button('Edit', () => edit(row)));
         list.append(line);
       }
       toolbar.hidden = add.hidden = false;

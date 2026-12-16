@@ -426,7 +426,8 @@ public final class MainActivity extends Activity {
                     try {
                         JSONObject fields = new JSONObject(text);
                         TestActionService.choose(this, fields.getString("viewId"),
-                                fields.getString("operation"), fields.optString("sample", ""));
+                                fields.getString("operation"), fields.optString("sample", ""),
+                                fields.optString("expectedViewId", ""));
                     } catch (JSONException ignored) { notice("Invalid test request"); }
                 }
                 case "stopTest" -> TestActionService.cancel();

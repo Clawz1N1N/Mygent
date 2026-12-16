@@ -11,11 +11,15 @@ Open [Cross-platform tests](https://github.com/Clawz1N1N/Mygent/actions/workflow
 
 These artifacts are produced after compilation and may be available while other tests are still running. Check the complete workflow result before you use a build. WebDriverAgent still requires its own signed runner.
 
+## Verify a local action
+
+For **Tap once**, **Swipe** and **Type text**, you can enter the accessibility ID you expect to be visible and enabled afterwards. Inspect both targets during review. The native iOS client and the paired Mac helper check the result in the same dedicated WDA session. Only observation repeats for approximately five seconds. A single visible and enabled match passes, even if it was already present. A foreground or runner change makes the result uncertain. Inspect the target before retrying.
+
 ## Review a paired agent’s test request
 
 1. Set up the dedicated signed runner following one of the workflows below. On the iPhone, enter the bundle ID of your own development build **before** choosing **Check runner**. On the Mac, use the helper's pairing code, check the target and select **Start test**. The Mac helper owns that session until you end it.
 2. Enable **Allow reviewed iOS checks from verified coordinators** in the lab and **Allow reviewed app checks on this device** in the connection settings. Pair with the coordinator and verify both devices. Close the settings dialog and keep Mygent visible. Lab consent lasts 15 minutes on this client. Changing the target or code, ending a test, leaving the page or a runner error revokes consent.
-3. Read the requested goal as untrusted text. Only the local operator chooses the app, accessibility IDs and assertions. For example, for a welcome screen, ask for **Visible** on `welcomeTitle`, **Enabled** on `continueButton` and **No matches** on `errorBanner`. Each request accepts one to four assertions. Visible and enabled each require a unique match. The other choices check for exactly one match or zero matches.
+3. Read the requested goal as untrusted text. Only the local operator chooses the app, accessibility IDs and assertions. Each request accepts one to four assertions. Visible, enabled, disabled and selected each require a unique match. The other choices check for exactly one match or zero matches.
 4. Decline or run the checks. The iPhone asks you to confirm again before it launches or activates the approved build. Each lookup checks the current WDA session and foreground app before and after reading the UI. A transition between these checks is still possible. The paired operation cannot tap, enter text, capture the screen or read field values. Review the report before sharing it with the coordinator and its models. Only the assertion order, types and pass/fail outcomes appear in the report. The accessibility IDs stay on the test client.
 
 **Stop here** cancels the review or outstanding checks. An already submitted operation may finish. On the phone, Mygent attempts to close its temporary session even after cancellation. iOS can suspend the app or delay stop delivery. Return to Mygent and inspect the runner if interrupted. The Mac keeps its manually started session open. Use **Check runner** again if necessary, then **End test**. Neither workflow requires a publicly exposed WDA endpoint.
@@ -55,6 +59,8 @@ This experimental route requires Xcode to launch the runner. It uses no USB prox
 Keep the Mac and test device isolated from untrusted apps and web content. WDA itself exposes a powerful, unauthenticated HTTP service. The pairing code protects only the Mygent helper. Never expose either endpoint to a network. WDA session creation can tear down a competing session, so use an exclusive runner even with the busy check. Foreground checks around captures and before taps reduce race risk but cannot prevent a screen transition. The helper does not persist screenshots or send them to a model. A launch requests `forceAppLaunch=false` and ending a test requests that WDA leave the app running.
 
 ## Optional LiveContainer handoff on iPhone or iPad
+
+**Save guest locally** stores up to 24 guest and data container name pairs in the app's local web storage. The original URL and guest files are excluded. Selecting a saved item only fills the form. Each launch still asks for native confirmation. **Forget saved guest** removes the shortcut without modifying the guest.
 
 In the native Mygent iOS app, choose **Check LiveContainer**. If no handler is installed, **Official setup guide** opens the upstream installation instructions after a native confirmation. Paste a trusted guest's launch link and choose **Read launch link**, or enter the .app filename and optionally its data container name. Choose **Open guest** and review both fields in the native prompt. The bridge constructs a fresh `livecontainer://livecontainer-launch?bundle-name=Example.app` link with an optional `container-folder-name` query item. It rejects duplicate fields, paths, forwarded URLs and install commands. The native confirmation checks the names again. iOS cannot verify which app registered the scheme or whether the guest launched.
 

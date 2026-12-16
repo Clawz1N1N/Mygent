@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
-import {approvedSkill,canLearn,draft} from '../apps/web/learning.js';
+import {approvedSkill,canLearn,draft,examplesFromChat,refinementPrompt} from '../apps/web/learning.js';
 
 const user={role:'user',content:'План\n\nВкладення\nконфіденційні дані',files:1,local:false};
 const reply={role:'assistant',content:'1. Підготовка\n2. Пошта me@example.com\n3. token=secret',local:false};
@@ -13,6 +13,11 @@ test('Learning drafts exclude attachments and mask common identifiers',()=>{
   assert.equal(canLearn(user,{...reply,local:true}),false);
   assert.equal(canLearn({...user,local:undefined},reply),false);
   assert.throws(()=>approvedSkill({name:'a',body:'   '},'id'));
+  const examples=examplesFromChat({messages:[user,reply,user,{...reply,interrupted:true},user,{...reply,local:true}]},null);
+  assert.deepEqual(examples,[skill.body]);
+  const messages=refinementPrompt({name:'Skill',body:'Use the provided details.'},examples);
+  assert.equal(messages.length,2);
+  assert.doesNotMatch(JSON.stringify(messages),/example.com|secret|конфіденційні/);
 });
 const base=process.env.MYGENT_TEST_URL;
 test('Learning is opt-in. Drafts require approval, persist edits and support undo and deletion',{skip:!base},async()=>{
@@ -63,6 +68,19 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     assert.equal(await p.locator('#skill option').count(),1);
     await p.click('#saveContext');
     await p.click('.learning-action');
+    await p.getByText('Optional model refinement').click();
+    assert.equal(sent.length,1);
+    p.once('dialog',dialog=>dialog.dismiss());
+    await p.getByText('Refine with selected model').click();
+    assert.equal(sent.length,1);
+    p.once('dialog',dialog=>dialog.accept());
+    await p.getByText('Refine with selected model').click();
+    await p.getByText('Restore previous draft').waitFor();
+    assert.equal(sent.length,2);
+    assert.doesNotMatch(sent[1],/example.com|secret/);
+    assert.equal(await p.inputValue('#learningDialog textarea'),reply.content);
+    await p.getByText('Restore previous draft').click();
+    assert.doesNotMatch(await p.inputValue('#learningDialog textarea'),/example.com/);
     await p.fill('#learningDialog textarea','Перевірено');
     await p.click('#learningDialog .primary');
     await p.waitForSelector('#learningDialog',{state:'hidden'});
@@ -77,8 +95,8 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     await p.fill('#prompt','Далі');
     await p.click('#send');
     await p.waitForSelector('.assistant .turn-info');
-    assert.equal(sent.length,2);
-    assert.match(sent[1],/Редакція/);
+    assert.equal(sent.length,3);
+    assert.match(sent[2],/Редакція/);
     await p.click('#profile');
     await p.click('#drop');
     await p.click('#saveContext');

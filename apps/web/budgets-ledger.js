@@ -1,8 +1,8 @@
 // One small record and one read/write transaction per decision. In particular,
 // never yield between reading the remaining allowance and reserving a request.
 export const periods = new Map([
-  [1, '1 minute'], [5, '5 minutes'], [60, '1 hour'], [300, '5 hours'],
-  [1440, '1 day'], [10080, '1 week'],
+  [1/60, '1 second'], [1/6, '10 seconds'], [1, '1 minute'], [5, '5 minutes'], [60, '1 hour'], [300, '5 hours'],
+  [1440, '1 day'], [10080, '1 week'], [43200, '30 days'],
 ]);
 export const scopes = ({provider, model, id}) => [
   'all', JSON.stringify(['provider', provider]), JSON.stringify(['model', provider, model]),
@@ -100,7 +100,7 @@ export function reserveBudget(account, input, maxOutput) {
     if (until) return {blocked: pause?.category ?? 'budget', until, waitMs};
     const reserved = input + (output ?? 0);
     const windows = rules.map(r => {
-      if (!r.until) r.until = now + r.minutes * 60000;
+      if (!r.until) r.until = now + Math.round(r.minutes * 60000);
       r.calls++;
       r.spent += reserved;
       return {scope: r.scope, minutes: r.minutes, until: r.until};

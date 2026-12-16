@@ -15,6 +15,14 @@ export function guestFromLink(source){
 }
 
 let localLab
+// Bookmarks contain two validated names only. Never retain a raw launch URL,
+// a paired runner token or data from the guest.
+export function localGuest(name,container=''){
+  if(typeof name!=='string'||typeof container!=='string')throw Error('Invalid guest names.')
+  const query=new URLSearchParams({'bundle-name':name})
+  if(container)query.set('container-folder-name',container)
+  return guestFromLink('livecontainer://livecontainer-launch?'+query)
+}
 export function canRunIosCheck(){return !!localLab?.available()}
 export async function runIosCheck({goal,signal}){
   signal?.throwIfAborted()
@@ -23,7 +31,8 @@ export async function runIosCheck({goal,signal}){
 }
 
 const checks=new Map([
-  ['unique','Exactly one match'],['visible','Visible'],['enabled','Enabled'],['absent','No matches']
+  ['unique','Exactly one match'],['visible','Visible'],['enabled','Enabled'],['disabled','Disabled'],
+  ['selected','Selected'],['absent','No matches']
 ])
 
 // A coordinator may describe a goal, never provide a selector or choose an
@@ -163,6 +172,44 @@ export function mountIosLab(root){
     })
     const guest=field('LiveContainer guest','Example.app')
     const container=field('Data container','Default')
+    const shortcuts=add(add(box,'label','Saved guests on this device'),'select')
+    const savedKey='mygent.local.ios-guests.v1'
+    let saved=[]
+    try{
+      const list=JSON.parse(localStorage.getItem(savedKey)||'[]')
+      if(Array.isArray(list))saved=list.slice(0,24).map(item=>localGuest(item.name,item.container))
+    }catch{}
+    const redraw=()=>{
+      shortcuts.replaceChildren(new Option('Choose a guest',''))
+      saved.forEach(({name,container},i)=>shortcuts.add(new Option(name+' · '+(container||'Default'),String(i))))
+      update()
+    }
+    shortcuts.onchange=()=>{
+      const entry=saved[shortcuts.value]
+      if(entry){guest.value=entry.name;container.value=entry.container;link.value=''}
+      update()
+    }
+    const clearSelection=()=>{shortcuts.value='';update()}
+    guest.oninput=container.oninput=link.oninput=clearSelection
+    action('Save guest locally',()=>{
+      const item=localGuest(guest.value.trim(),container.value.trim())
+      const next=[item,...saved.filter(g=>g.name!==item.name||g.container!==item.container)]
+      if(next.length>24)throw Error('Remove a saved guest first. Up to 24 guests can be saved.')
+      localStorage.setItem(savedKey,JSON.stringify(next))
+      saved=next
+      redraw()
+      shortcuts.value='0'
+      output.textContent='Guest names saved on this device. Opening still requires confirmation.'
+    })
+    action('Forget saved guest',()=>{
+      const next=saved.filter((_,i)=>String(i)!==shortcuts.value)
+      localStorage.setItem(savedKey,JSON.stringify(next))
+      saved=next
+      guest.value=container.value=''
+      redraw()
+      output.textContent='Shortcut removed. Guest data was not changed.'
+    },()=>shortcuts.value!=='')
+    redraw()
     for(const [title,op] of [['Check LiveContainer','liveContainerStatus'],['Official setup guide','liveContainerHelp']]){
       action(title,async()=>{
         const result=await native.postMessage({op})
@@ -209,6 +256,9 @@ export function mountIosLab(root){
     text.maxLength=128
     const direction=add(add(box,'label','Swipe direction'),'select')
     for(const value of ['up','down','left','right'])direction.add(new Option(value,value))
+    const expected=field('After tap, swipe or typing, verify this accessibility ID (optional)','One visible and enabled control')
+    expected.maxLength=128
+    add(box,'small','Wait about five seconds for the expected control. Only the check repeats. Inspect the app if the result is uncertain.')
     const frame=document.createElement('img')
     frame.alt='Test device screen'
     frame.width=240
@@ -230,6 +280,12 @@ export function mountIosLab(root){
       if(['tap','find','type','swipe'].includes(op))body.element=element.value.trim()
       if(op==='type')body.text=text.value
       if(op==='swipe')body.direction=direction.value
+      if(['tap','type','swipe'].includes(op)&&expected.value.trim()){
+        body.expected=expected.value.trim()
+        if(new TextEncoder().encode(body.expected).length>128||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(body.expected))
+          throw Error('Enter a single-line accessibility ID of up to 128 bytes.')
+        prompt+=' and verify visible and enabled “'+body.expected+'”'
+      }
       if(onDevice){
         clear()
         output.textContent='Waiting for the on-device test…'
@@ -261,7 +317,8 @@ export function mountIosLab(root){
         frame.src='data:image/png;base64,'+result.png
         frame.hidden=false
       }
-      output.textContent=message
+      output.textContent=body.expected?result.verified===true?'PASS · Expected control visible and enabled.':
+        'FAIL · Expected control not verified. Inspect before retrying.':message
       if(!status.active)disable()
     }
     const active=()=>onDevice?!!bundle.value.trim():status?.active

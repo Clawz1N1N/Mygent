@@ -1,3 +1,4 @@
+import {initWorkboard} from './workboard.js'
 import {actionLabels} from './action-labels.js'
 import {initUpdates} from './updates.js'
 import {initQuotes,withQuotes} from './quotes.js'
@@ -93,6 +94,7 @@ window.addEventListener("mygent:project-deleted",e=>{drafts.resetProject(e.detai
 import('./provider-strip.js').then(m=>m.initProviderStrip(route)).catch(()=>{$("providerStrip").textContent="Provider status unavailable."});
 initBudgets(route);
 const dispatcher=initDispatcher(route);
+const board=initWorkboard(route,usage,requireIdle);
 function screenReport(text,records){
   if(!records.length)return;
   const entry={id:uid(),title:"Screen control",updated:Date.now(),messages:[
@@ -130,7 +132,7 @@ async function saveProfile(next){
     throw Error("Could not save skill. Check device storage.");
   }
 }
-const learning=initLearning({$,node,uid,context:()=>context,
+const learning=initLearning({$,node,uid,context:()=>context,generate,route,chat:()=>current,onLimits:usage.onLimits,record:entry=>{persist(entry);usage.draw()},
   stage:entry=>{
     skills=skills.map(s=>s.id===entry.id?entry:s);
     drawSkills(entry.id);
@@ -166,6 +168,10 @@ $("expand").onclick=()=>phone.matches?document.body.classList.add("open"):docume
 document.addEventListener("keydown",e=>{if(e.key==="Escape") hideRail()});
 $("policyLink").onclick=()=>$("policy").showModal();
 $("limitsLink").onclick=()=>document.querySelector('.budget-open').click();
+for(const entry of document.querySelectorAll("[data-manage]"))entry.onclick=()=>{
+  $("settings").close()
+  $(entry.dataset.manage).click()
+}
 $("models").addEventListener("click",hideRail);
 const projects=initProjects({entries,db,chats,active:()=>current,profile:()=>context,openChat,requireIdle,onError:storageError,usage})
 const drawHistory=projects.draw
@@ -200,10 +206,11 @@ function requireIdle() {
 function showHub(show) {
   if(!show)$("hub").dispatchEvent(new Event("hide-hub"));
   hideRail();
+  $("workToggle").hidden=show;
   $("chat").hidden=show;
   $("hubWrap").hidden=$("back").hidden=!show;
   $("chatMemory").hidden=show||!current;
-  $("title").textContent=show?"Workspace":current?.title??t("new");
+  $("title").textContent=show?t("devices"):current?.title??t("new");
   $("devices").classList.toggle("active",show);
 }
 $("back").onclick=()=>showHub(false);
@@ -217,7 +224,7 @@ async function importSnapshot(data) {
 $("devices").onclick=async()=>{
   if(!requireIdle()) return;
   showHub(true);
-  if(hubMounted) return;
+  if(hubMounted){$("hub").selectSection?.("devices");return}
   hubMounted=true;
   try {
     const {mountHub}=await import("./hub.js");
@@ -285,6 +292,7 @@ function message(m,index) {
 }
 function openChat(chat,draft) {
   if(!requireIdle()) return;
+  board.reset();
   projects.setDraft(draft);
   current=chat;
   composerTools.reset();
@@ -512,7 +520,7 @@ $("composer").onsubmit=async e=>{
     if(field){field.value=text.slice(7).trim();drafts.erase();prompt.value="";resize()}
     return;
   }
-  const isParallel=/^\/parallel(?:\s|$)/.test(text);
+  let isParallel=/^\/parallel(?:\s|$)/.test(text);
   let isTeam=isParallel||/^\/team(?:\s|$)/.test(text);
   const isAgent=/^\/agent(?:\s|$)/.test(text);
   const resume=/^\/resume(?:\s|$)/.test(text);
@@ -523,11 +531,17 @@ $("composer").onsubmit=async e=>{
   if(isTeam) {
     try {
       proposed=plan(text.replace(/^\/parallel/,"/team"),route.profiles())
-      if(isParallel&&new Set(proposed.accounts.map(a=>a.id)).size!==proposed.accounts.length)throw Error("Choose distinct profiles for Parallel.")
+
     }
     catch(error){return notify(error.message)}
   }
-  if(!media.length&&mode==="auto"&&!text.startsWith("/")&&!current?.messages.some(m=>m.local===false)){
+  if(!media.length&&["chat","auto"].includes(mode)&&!text.startsWith("/")){
+    try{
+      const manual=board.prepare();
+      if(manual){proposed={...manual,goal:text};isParallel=manual.parallel;isTeam=true;}
+    }catch(error){return notify(error.message)}
+  }
+  if(!proposed&&!media.length&&mode==="auto"&&!text.startsWith("/")&&!current?.messages.some(m=>m.local===false)){
     const planning=new AbortController();
     busy(planning);
     const planningId=uid();
@@ -542,7 +556,10 @@ $("composer").onsubmit=async e=>{
     finally{endActivity(planningId);busy(null)}
   }
   if(isAgent&&!text.slice(6).trim()) return notify("Add a task after /agent");
-  const accounts=proposed?.accounts??route();
+  const base=proposed?.accounts??route();
+  const routes=proposed?.routes??(isTeam?base.map(a=>[a,...base.filter(b=>b.id!==a.id&&b.fallback&&!isParallel)].map(b=>({...b}))):[base]);
+  const accounts=isTeam?routes.map(r=>r[0]):base;
+  const recipients=proposed?.routes?routes.flat():accounts;
   if(!local&&!accounts.length) return $("models").click();
   if(media.length){
     try{
@@ -550,14 +567,14 @@ $("composer").onsubmit=async e=>{
       validateMedia(media,accounts[0]);
     }catch(error){return notify(error.message)}
   }
-  const routeId=JSON.stringify(accounts.map(a=>[a.id,a.baseUrl,a.model]));
+  const routeId=JSON.stringify(recipients.map(a=>[a.id,a.baseUrl,a.model]));
   const changed=current?.messages.some(m=>m.local===false)&&current.routeId!==routeId;
   const live=liveAudience();
   if(!local&&composerTools.attached()&&!isAgent)return notify("Use Agent mode to work with the folder, or remove it.");
   const workspace=isAgent?composerTools.access():null;
   const mcp=isAgent?agentMcp():null;
   if(!local&&(changed||files.length||isAgent||isTeam||resume||live.audience.length||live.planning)) {
-    const targets=accounts.map((a,i)=>(proposed?.roles?.[i]?proposed.roles[i]+" → ":"")+a.label+" · "+(a.provider==="copilot"?"GitHub Copilot":a.provider==="codex"?"ChatGPT":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device")+" · "+(a.modelLabel||a.model)+(a.fallback?" (backup)":"")).join("\n");
+    const targets=recipients.map((a,i)=>(proposed?.roles?.[i]?proposed.roles[i]+" → ":"")+a.label+" · "+(a.provider==="copilot"?"GitHub Copilot":a.provider==="codex"?"ChatGPT":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device")+" · "+(a.modelLabel||a.model)+(a.fallback?" (backup)":"")).join("\n");
     const cost=resume?"Include the full restored history, including old local commands. ":isAgent?(workspace?"Up to five steps. Review each workspace action in "+workspace.scope+". ":"Up to five steps with read access to attachments. "):isParallel?"Participants work concurrently. Each can ask one other participant and follow up, up to three requests per participant. ":isTeam?"Sequential roles, up to "+accounts.length+" steps. ":"";
     const reserve=isTeam&&!isParallel&&accounts.some(a=>a.fallback)?"A backup member may take over a role if a limit is reached. ":"";
     const share=(live.audience.length?"Share this prompt, progress and reply with "+live.label+"? Each listed live client can stop this turn or its active device step.\n":"")+
@@ -578,6 +595,7 @@ $("composer").onsubmit=async e=>{
   if(!local)beginTurn(live,current,withQuotes(text,excerpts),controller);
   else activity(current.id,{title:"On this device",status:text.split(/\s+/)[0],stop:()=>controller.abort()});
   const reply={role:"assistant",content:"",local,usage:[]};
+  if(!local)reply.usage.push(...board.start(routes,proposed?.goals||proposed?.roles||routes.map(()=>proposed?.goal||text),text));
   const started=performance.now();
   const body=message(reply);
   feed.scrollTop=feed.scrollHeight;
@@ -621,18 +639,18 @@ $("composer").onsubmit=async e=>{
         if(pinned) feed.scrollTop=feed.scrollHeight;
       };
       const execute=isParallel?parallel:isTeam?team:isAgent?agent:generate;
-      const result=await execute({accounts,messages,signal,workspace,mcp,plugin:addon.plugin,projectSearch:isAgent?projects.searchAccess():null,
+      const result=await execute({accounts,messages,signal,routes,goals:proposed?.goals,onWorker:board.update,workspace,mcp,plugin:addon.plugin,projectSearch:isAgent?projects.searchAccess():null,
         onExchange:item=>{
           const from=typeof item.from==="string"?item.from:author(item.from);
           const to=typeof item.to==="string"?item.to:item.to?author(item.to):"You";
           (reply.exchanges??=[]).push({from,to,stage:item.stage,content:item.content})
-        },onStatus:status=>{notify(status);taskStatus(status)},onToken:stream,onStage:stream,files:texts,media,mediaConfirmed:media.length>0,
+        },onStatus:status=>{if(!isTeam)board.update(0,status,"Running");notify(status);taskStatus(status)},onToken:stream,onStage:stream,files:texts,media,mediaConfirmed:media.length>0,
         onRecovery:dispatcher.recover,roles:proposed?.roles,teamFallback:true,
         onUsage:record=>reply.usage.push(record),onLimits:usage.onLimits});
       signal.throwIfAborted();
       reply.content=result.text;
       if(pluginMode)reply.pluginDraft=true;
-      const actual=accounts.find(a=>a.id===result.accountId)||accounts[0];
+      const actual=recipients.find(a=>a.id===result.accountId)||accounts[0];
       const used=reply.usage.findLast(r=>r.accountId===actual.id);
       reply.author=author({...actual,modelLabel:used?.model||actual.modelLabel});
       user.local=false;
@@ -671,6 +689,7 @@ $("composer").onsubmit=async e=>{
       body.parentNode.append(metadata(reply,route.accounts()));
       learning.attach(body.parentNode,user,reply);
     }
+    if(!local)board.finish(succeeded);
     if(local)endActivity(current.id);
     finishTurn(succeeded,reply.content);
     if(pinned||succeeded&&local) feed.scrollTop=feed.scrollHeight;
