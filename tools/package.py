@@ -90,7 +90,7 @@ for name in ('post-quantum','curves','hashes'):
     lines.extend(['@noble/'+name, (folder/'LICENSE').read_text(encoding='utf8')])
 meta=json.loads(subprocess.check_output(['cargo','metadata','--locked','--offline','--format-version=1'],cwd=root))
 for package in meta['packages']:
-    if package['source'] is None:
+    if package['source'] is None and package['name'] != 'tiny_http':
         continue
     lines.append(f"{package['name']} {package['version']} · {package['license']}")
     folder=Path(package['manifest_path']).parent

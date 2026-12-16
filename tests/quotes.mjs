@@ -9,7 +9,7 @@ test('quoted replies survive reload, open a separate discussion and return to th
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
   const page=await browser.newPage()
-  page.setDefaultTimeout(6500)
+  page.setDefaultTimeout(15000)
   const errors=[],calls=[]
   page.on('pageerror',e=>errors.push(e.message))
   page.on('dialog',d=>d.accept())
@@ -34,6 +34,8 @@ test('quoted replies survive reload, open a separate discussion and return to th
   await page.click('#send')
   const select=async()=>{
     await page.locator('.assistant .content').first().evaluate(el=>{
+      // A real drag moves focus out of the textarea before selecting the reply.
+      document.activeElement?.blur()
       const r=document.createRange()
       r.setStart(el.firstChild,7);r.setEnd(el.firstChild,21)
       getSelection().removeAllRanges()

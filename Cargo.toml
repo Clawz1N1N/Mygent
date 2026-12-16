@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
 members = ["crates/kernel","apps/desktop"]
+exclude = ["vendor/tiny_http"]
+
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
 
 [workspace.dependencies]
 serde = {version = "1", features=["derive"]}

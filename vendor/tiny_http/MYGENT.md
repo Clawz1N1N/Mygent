@@ -1,0 +1,3 @@
+Upstream tiny_http 0.12.0 from crates.io, SHA-256 389915df6413a2e74fb181895f933386023c71110878cd0825588928e64cdc82. See LICENSE-MIT and LICENSE-APACHE. Only the library, normalized manifest, README and licenses are included.
+
+Mygent changes the worker allocation condition in src/util/task_pool.rs. A newly accepted socket needs a worker even when a sleeping worker is still counted as idle but a queued connection is already waiting for it. Without this, parallel keep-alive sockets can wait behind other connections until the browser closes them. Keep the patch until the upstream implementation accounts for queued work.
