@@ -16,7 +16,7 @@ def require(value, message="The window is unavailable or lost focus. Refresh the
         raise Refused(message)
 
 
-def consent():
+def consent(preview_only=False):
     import tkinter as tk
     from tkinter import messagebox
 
@@ -24,13 +24,20 @@ def consent():
     root.withdraw()
     root.attributes("-topmost", True)
     try:
-        approved = messagebox.askyesno(
-            "Mygent · Allow for 5 minutes",
+        message = (
+            "Allow Mygent to list window titles locally, focus one window you "
+            "select and capture one frame for a visual check? No input actions. "
+            "Hide private content first."
+            if preview_only else
             "Allow local Mygent to see your window titles and "
             "capture and control one window you select?\n\n"
             "Typing and clicks affect real data. Avoid windows with "
             "passwords or other secrets. To stop, press Stop "
-            "in Mygent or Ctrl+C in the server console.",
+            "in Mygent or Ctrl+C in the server console."
+        )
+        approved = messagebox.askyesno(
+            "Mygent · One preview" if preview_only else "Mygent · Allow for 5 minutes",
+            message,
             parent=root, default=messagebox.NO,
         )
         require(approved, "Permission declined.")
@@ -335,8 +342,12 @@ class Session:
         self.targets = {}
         self.target = self.rect = None
 
-    def start(self):
-        consent()
+    def start(self, preview_only=False):
+        self.preview_only = preview_only
+        if preview_only:
+            consent(True)
+        else:
+            consent()
         targets = []
         for identity, title in self.desktop.windows():
             key = secrets.token_hex(12)
@@ -380,6 +391,7 @@ class Session:
         return {"width": image.width, "height": image.height}, data.getvalue()
 
     def act(self, actions):
+        require(not self.preview_only, "Read-only window check.")
         self.focus()
         x, y, w, h = self.rect
         for i, a in enumerate(actions):
@@ -417,7 +429,7 @@ if __name__ == "__main__":
             if request["op"] == "start" and session is None:
                 from PIL import Image
                 session = Session({"win32": Windows, "darwin": Mac, "linux": X11}[sys.platform]())
-                reply(*session.start())
+                reply(*session.start(request.get("previewOnly") is True))
             elif request["op"] == "frame":
                 reply(*session.frame(request["target"]))
             elif request["op"] == "act":

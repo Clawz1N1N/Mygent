@@ -1,4 +1,5 @@
 // Experimental WebRTC data channel. Authenticate the transcript on both screens.
+import {validateFiles} from './peer-files.js'
 import {hybrid} from './pq.js'
 import {b64,un64,payload} from './backup.js'
 const enc=new TextEncoder(), protocol='mygent-webrtc-v1', chunk=12288
@@ -103,6 +104,7 @@ export class Peer {
   }
   async sendFile(file){
     if(!file||file.size>5*1024**2)throw Error('Choose a file up to 5 MiB')
+    validateFiles([{path:file.name.normalize('NFC'),size:file.size}],false)
     const name=enc.encode(file.name)
     if(name.length>255||!name.length)throw Error('Shorten the file name')
     const bytes=new Uint8Array(1+name.length+file.size)
@@ -164,6 +166,7 @@ export class Peer {
       const n=new Uint8Array(await blob.slice(0,1).arrayBuffer())[0]
       if(!n||n+1>blob.size||blob.size-n-1>5*1024**2)throw Error()
       const name=(await blob.slice(1,1+n).text()).replace(/[^\p{L}\p{N}_. -]/gu,'_')
+      try{validateFiles([{path:name,size:blob.size-n-1}],false)}catch{return}
       await this.receiveFile(name,blob.slice(1+n,blob.size,'application/octet-stream'))
     }
   }

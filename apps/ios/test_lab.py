@@ -3,6 +3,8 @@ import plistlib
 import tempfile
 import unittest
 from package_lab import stage
+from prepare_wda import make_workspace
+import xml.etree.ElementTree as ET
 
 
 class LayoutTest(unittest.TestCase):
@@ -34,6 +36,18 @@ class LayoutTest(unittest.TestCase):
         (self.app / "Info.plist").write_bytes(plistlib.dumps(self.info))
         with self.assertRaises(ValueError):
             stage(self.app, self.root / "bad", "rootful")
+
+    def test_workspace_keeps_each_target_separate(self):
+        projects = [self.root / "Mygent & Lab.xcodeproj", self.root / "WebDriverAgent.xcodeproj"]
+        for project in projects:
+            project.mkdir()
+            (project / "project.pbxproj").write_text("fixture", encoding="utf8")
+        path = make_workspace(self.root, *projects)
+        tree = ET.parse(path / "contents.xcworkspacedata")
+        self.assertEqual([item.get("location") for item in tree.findall("FileRef")],
+                         ["absolute:" + str(item.resolve()) for item in projects])
+        with self.assertRaises(FileExistsError):
+            make_workspace(self.root, *projects)
 
 
 if __name__ == "__main__":

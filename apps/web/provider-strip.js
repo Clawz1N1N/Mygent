@@ -22,15 +22,15 @@ function quota(session) {
       const label=w.description||(mins===10080?'Week':mins%60===0?mins/60+'h':mins?mins+'m':'Quota');
       const value=w.usedPercent+'%';
       const reset=w.resetsAt>0?' · Resets '+new Date(w.resetsAt*1000).toLocaleString():'';
-      windows.push({compact:group===status||status.login==='antigravity'?label+' '+value:'',
+      windows.push({compact:group===status||['antigravity','copilot'].includes(status.login)?label+' '+value:'',
         details:(group.name?group.name+' · ':'')+label+' · '+value+' used'+reset});
     }
   }
-  const signed=['antigravity','chatgpt'].includes(status.login);
+  const signed=['antigravity','chatgpt','copilot'].includes(status.login);
   const blocked=status.ordinaryUsageAllowed===false;
-  const ready=status.ordinaryUsageAllowed===true||status.login==='antigravity';
+  const ready=status.ordinaryUsageAllowed===true||status.login==='antigravity'||(status.login==='copilot'&&status.additional?.some(g=>g.primary?.usedPercent<100));
   const state=!signed||blocked?'error':ready?'ok':'unknown';
-  const message=!signed?'Sign in with ChatGPT':blocked?'Requests blocked':!ready?'Signed in · access unconfirmed':
+  const message=status.login==='copilot'?('GitHub · '+(status.username||'Signed in')+(ready?'':' · availability unknown')):!signed?'Sign in required':blocked?'Requests blocked':!ready?'Signed in · access unconfirmed':
     status.login==='antigravity'?'Quota received':'Requests permitted';
   return {state,message,at,windows};
 }

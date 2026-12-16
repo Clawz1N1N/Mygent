@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {runner,serve} from '../apps/ios/lab.mjs'
+import {guestFromLink} from '../apps/web/ios-lab.js'
 
 const bundleId='local.mygent.app',origin='http://127.0.0.1:17350'
 
@@ -32,6 +33,16 @@ function fixture(){
         if(state.switchOnFind)state.bundleId='com.other.app'
         break
       case 'POST /session/B-13/element/A-12/click':break
+      case 'GET /session/B-13/element/A-12/name':
+        value=state.fieldType??'XCUIElementTypeTextField'
+        if(state.switchOnName)state.bundleId='com.other.app'
+        break
+      case 'POST /session/B-13/element/A-12/value':
+        assert.deepEqual(body,{text:'Hello'})
+        break
+      case 'POST /session/B-13/wda/element/A-12/swipe':
+        assert.deepEqual(body,{direction:'left'})
+        break
       case 'POST /session/B-13/appium/settings':assert.equal(body.settings.screenshotQuality,0);break
       case 'GET /session/B-13/screenshot':
         value='iVBORw0KGgo='
@@ -43,6 +54,33 @@ function fixture(){
   }
   return {state,calls,send,run:runner(bundleId,send)}
 }
+
+test('only accepts typed LiveContainer launch links without URL forwarding',()=>{
+  const base='livecontainer://livecontainer-launch?bundle-name=My%20Test.app'
+  assert.deepEqual(guestFromLink(base),{name:'My Test.app',container:''})
+  assert.deepEqual(guestFromLink(base+'&container-folder-name=A_1'),{name:'My Test.app',container:'A_1'})
+  for(const url of [base.replace('launch','install'),base+'&open-url=b',base+'&container-folder-name=..%2Fguest',
+    base+'&bundle-name=B.app',base+'#x',base.replace('My','..%2FMy'),base.replace('livecontainer:','https:')]){
+    assert.throws(()=>guestFromLink(url))
+  }
+})
+
+test('WDA element input refuses secrets fields, wrong foreground and controls',async()=>{
+  const {run,state,calls}=fixture()
+  await run({op:'start'})
+  const type={op:'type',element:'continueButton',text:'Hello'}
+  await run(type)
+  await run({op:'swipe',element:'continueButton',direction:'left'})
+  await assert.rejects(run({op:'swipe',element:'continueButton',direction:'sideways'}),/direction/)
+  await assert.rejects(run({...type,text:'Hello\n'}),/single-line/)
+  state.fieldType='XCUIElementTypeSecureTextField'
+  await assert.rejects(run(type),/non-secure/)
+  state.fieldType='XCUIElementTypeTextView'
+  state.switchOnName=true
+  await assert.rejects(run(type),/foreground/)
+  assert.equal(calls.filter(c=>c.endsWith('/value')).length,1)
+  assert.equal(calls.filter(c=>c.endsWith('/swipe')).length,1)
+})
 
 test('WDA starts one scoped session, finds one match, taps once, previews PNG and ends',async()=>{
   const {run,calls}=fixture()

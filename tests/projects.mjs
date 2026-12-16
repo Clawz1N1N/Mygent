@@ -64,7 +64,7 @@ test('Persistent project folders isolate chat, project and profile notes, move a
    await p.locator('.folderRow').waitFor({state:'detached'})
    assert.equal(await p.locator('.chatRow').count(),2)
    await p.hover('#plugins')
-   await p.waitForSelector('[data-panel="plugins"] .popover')
+   await p.waitForSelector('#panel-plugins')
    assert.deepEqual(errors,[])
  })
 
@@ -98,6 +98,6 @@ test('Web MCP lists and invokes a tool once after consent, handles SSE and disco
   await run.click()
   await p.getByText('Result received',{exact:false}).waitFor()
   await p.getByRole('button',{name:'Disconnect'}).click()
-  assert.equal(await p.locator('#mcp .panelCount').textContent(),'0')
+  assert.equal(await p.locator('[data-panel="mcp"] .panelCount').textContent(),'0')
   assert.deepEqual(methods,['initialize','notifications/initialized','tools/list','tools/call'])
 })

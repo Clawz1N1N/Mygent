@@ -49,7 +49,11 @@ public final class MainActivity extends Activity {
     private ModelDownloads models;
     private Bitmap pendingFrame;
     private boolean capturing, resumed;
-    private static final int NOTIFICATIONS = 6;
+    private static final int NOTIFICATIONS = 6, RUN_ALERTS = 73;
+    RunNotifications runAlerts;
+    private FolderBridge folders;
+    private boolean pendingRunPermission;
+    private String checkSession, checkOutcome;
     private final PeerSession peers = new PeerSession();
     private final Handler peerTimer = new Handler(Looper.getMainLooper());
     private final Runnable peerExpiry = this::reconcilePeers;
@@ -60,6 +64,8 @@ public final class MainActivity extends Activity {
     @Override @SuppressLint("SetJavaScriptEnabled")
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        runAlerts = new RunNotifications(this);
+        folders = new FolderBridge(this);
         PeerService.owner = new java.lang.ref.WeakReference<>(this);
         models = ModelDownloads.get(this);
         Shizuku.addRequestPermissionResultListener(permission);
@@ -93,6 +99,9 @@ public final class MainActivity extends Activity {
 
     private class LocalClient extends WebViewClient {
         @Override public void onPageStarted(WebView view, String url, Bitmap icon) {
+            runAlerts.clear();
+            folders.reset();
+            clearCheck();
             reportLinks(0);
         }
 
@@ -201,11 +210,91 @@ public final class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] grants) {
         super.onRequestPermissionsResult(code, names, grants);
         if (code == MICROPHONE) finishMicrophoneRequest();
+        if (code == RUN_ALERTS && pendingRunPermission) {
+            pendingRunPermission = false;
+            runPermissionResult(grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED);
+        }
         if (code == NOTIFICATIONS) {
             boolean allowed = grants.length > 0 && grants[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
             savePeerSetting(this, allowed);
             if (!allowed) notice("Background connection off. Allow notifications in App settings.");
             reconcilePeers();
+        }
+    }
+
+    boolean visibleForRun() {
+        return resumed && !isFinishing() && !isDestroyed() && PeerService.owner.get() == this;
+    }
+
+    private boolean localRunPage() {
+        if (isFinishing() || isDestroyed() || PeerService.owner.get() != this || web.getUrl() == null) return false;
+        Uri uri = Uri.parse(web.getUrl());
+        return local(uri) && "/index.html".equals(uri.getPath());
+    }
+
+    void stopRun(String id) {
+        if (localRunPage()) {
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mygent:activity-stop',"
+                    + "{detail:{id:" + JSONObject.quote(id) + "}}))", null);
+        }
+    }
+
+    void checkAvailabilityChanged() {
+        if (localRunPage())
+            web.evaluateJavascript("window.dispatchEvent(new Event('mygent:android-check'))", null);
+    }
+
+    private void clearCheck() {
+        if (checkSession == null) return;
+        checkSession = checkOutcome = null;
+        TestActionService.cancelCheck();
+    }
+
+    private void deliverCheck(String id, String outcome) {
+        if (!localRunPage()) return;
+        web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mygent:android-result',"
+                + "{detail:{id:" + JSONObject.quote(id) + ",outcome:" + JSONObject.quote(outcome)
+                + "}}))", null);
+    }
+
+    private void showCheckResult() {
+        // A sharing review belongs in a visible Mygent, never behind the debug app.
+        if (checkSession == null || checkOutcome == null || !visibleForRun()) return;
+        deliverCheck(checkSession, checkOutcome);
+        checkSession = checkOutcome = null;
+    }
+
+    private void startCheck(String id, String goal) {
+        if (!visibleForRun() || !localRunPage() || capturing || checkSession != null ||
+                picker != null || pendingExport != null || pendingFrame != null) {
+            deliverCheck(id, "unavailable");
+            return;
+        }
+        checkSession = id;
+        TestActionService.check(this, goal, outcome -> {
+            if (!id.equals(checkSession)) return;
+            checkOutcome = outcome;
+            showCheckResult();
+        });
+    }
+
+    private void runPermissionResult(boolean granted) {
+        granted &= getSystemService(android.app.NotificationManager.class).areNotificationsEnabled();
+        runAlerts.enable(granted);
+        if (localRunPage()) {
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mygent:activity-permission',"
+                    + "{detail:{granted:" + granted + "}}))", null);
+        }
+    }
+
+    private void requestRunAlerts() {
+        if (!visibleForRun() || !localRunPage() || pendingRunPermission) return;
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            runPermissionResult(true);
+        } else {
+            pendingRunPermission = true;
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, RUN_ALERTS);
         }
     }
 
@@ -308,6 +397,8 @@ public final class MainActivity extends Activity {
         return new JSONObject().put("system", "Android " + Build.VERSION.RELEASE)
                 .put("uid", android.os.Process.myUid()).put("ram", memory.totalMem)
                 .put("peerStatus", peerStatus)
+                .put("testActions", TestActionService.enabled())
+                .put("testStatus", TestActionService.status())
                 .put("optimized", !getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName()))
                 .put("free", getFilesDir().getUsableSpace())
                 .put("battery", getSystemService(BatteryManager.class)
@@ -321,6 +412,22 @@ public final class MainActivity extends Activity {
                 || !local(Uri.parse(web.getUrl()))) return;
         try {
             switch (op) {
+                case "testSettings" -> new AlertDialog.Builder(this)
+                        .setTitle("Optional debug app testing")
+                        .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent uses it for a single named view in a selected debug build after you approve. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Open accessibility settings", (dialog, which) -> {
+                            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                            catch (RuntimeException ignored) { notice("Accessibility settings unavailable"); }
+                        }).show();
+                case "testAction" -> {
+                    try {
+                        JSONObject fields = new JSONObject(text);
+                        TestActionService.choose(this, fields.getString("viewId"),
+                                fields.getString("operation"), fields.optString("sample", ""));
+                    } catch (JSONException ignored) { notice("Invalid test request"); }
+                }
+                case "stopTest" -> TestActionService.cancel();
                 case "enablePeers" -> enablePeers();
                 case "disablePeers" -> disablePeers();
                 case "battery" -> {
@@ -358,14 +465,42 @@ public final class MainActivity extends Activity {
     }
 
     private class Export {
+        @JavascriptInterface public boolean documents(String payload) {
+            return folders.post(payload);
+        }
+
         @JavascriptInterface public String device(String payload) {
             try {
                 if (payload == null || payload.length() > 20000) throw new JSONException("invalid");
                 JSONObject request = new JSONObject(payload);
-                String op = request.getString("op");
+                String bridge = request.optString("op", "");
+                String op = bridge.isEmpty() || bridge.equals("activity")
+                        ? request.optString("action", bridge) : bridge;
+                if ((bridge.isEmpty() || bridge.equals("activity")) && !op.startsWith("activity"))
+                    throw new JSONException("invalid run signal");
                 String text = request.optString("text", "");
                 JSONObject result = new JSONObject();
                 switch (op) {
+                    case "activity", "activityPermission", "activityDisable" -> {
+                        String id = request.optString("id", "");
+                        String role = request.optString("role", "");
+                        String title = request.optString("title", "");
+                        String body = request.optString("body", "");
+                        if (op.equals("activity") && (!id.matches("[a-zA-Z0-9:_-]{1,96}")
+                                || !role.matches("active|observer|end")))
+                            throw new JSONException("invalid activity");
+                        boolean granted = getSystemService(android.app.NotificationManager.class)
+                                .areNotificationsEnabled();
+                        result.put("accepted", true).put("permission", granted ? "granted" : "not-granted");
+                        runOnUiThread(() -> {
+                            if (!localRunPage()) return;
+                            if (op.equals("activityPermission")) requestRunAlerts();
+                            else if (op.equals("activityDisable")) {
+                                pendingRunPermission = false;
+                                runAlerts.enable(false);
+                            } else runAlerts.update(id, role, title, body);
+                        });
+                    }
                     case "probe" -> result = probe();
                     case "download" -> result.put("message", models.enqueue(request.getString("url"),
                             request.getString("sha256"), request.getLong("bytes")));
@@ -375,6 +510,20 @@ public final class MainActivity extends Activity {
                             throw new JSONException("invalid count");
                         runOnUiThread(() -> reportLinks(count));
                     }
+                    case "testAction" -> runOnUiThread(() -> action(op, payload));
+                    case "checkAvailable" -> result.put("available", TestActionService.enabled());
+                    case "checkAndroid", "cancelCheck" -> {
+                        String id = request.getString("id");
+                        if (!id.matches("[0-9a-f]{32}")) throw new JSONException("invalid check id");
+                        String goal = request.optString("goal", "").replaceAll("[\\p{Cc}\\p{Cf}]+", " ").trim();
+                        if (op.equals("checkAndroid") && (goal.isEmpty() || goal.length() > 500))
+                            throw new JSONException("invalid check goal");
+                        runOnUiThread(() -> {
+                            if (op.equals("checkAndroid")) startCheck(id, goal);
+                            else if (id.equals(checkSession)) clearCheck();
+                        });
+                    }
+                    case "testSettings", "stopTest" -> runOnUiThread(() -> action(op, ""));
                     case "service", "capture", "share", "settings", "downloads", "enablePeers", "disablePeers", "battery" ->
                             runOnUiThread(() -> action(op, text));
                     default -> throw new JSONException("unsupported");
@@ -411,7 +560,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private boolean granted(Uri uri, int mode) {
+    boolean canChooseFolder() {
+        return visibleForRun() && localRunPage() && picker == null && pendingExport == null && !capturing;
+    }
+
+    void sendFolderReply(String id, String data, boolean done) {
+        if (localRunPage()) {
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('mygent:folder-response',"
+                    + "{detail:{id:" + JSONObject.quote(id) + ",data:" + JSONObject.quote(data)
+                    + ",done:" + done + "}}))", null);
+        }
+    }
+
+    boolean granted(Uri uri, int mode) {
         return uri != null && "content".equals(uri.getScheme())
                 && checkUriPermission(uri, android.os.Process.myPid(), android.os.Process.myUid(),
                 mode) == android.content.pm.PackageManager.PERMISSION_GRANTED;
@@ -420,7 +581,9 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
         Intent choice = result == RESULT_OK ? data : null;
-        if (code == CAPTURE) {
+        if (code == FolderBridge.CHOOSE) {
+            folders.selected(choice);
+        } else if (code == CAPTURE) {
             if (choice == null) {
                 capturing = false;
                 return;
@@ -533,7 +696,10 @@ public final class MainActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        TestActionService.cancel();
         resumed = true;
+        checkAvailabilityChanged();
+        showCheckResult();
         reconcilePeers();
         web.evaluateJavascript("window.dispatchEvent(new Event('mygent:peer-resume'))", null);
         if (pendingFrame != null) {
@@ -553,7 +719,11 @@ public final class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        clearCheck();
+        folders.destroy();
+        runAlerts.clear();
         if (PeerService.owner.get() == this) {
+            TestActionService.cancel();
             PeerService.owner.clear();
             stopService(new Intent(this, PeerService.class));
         }

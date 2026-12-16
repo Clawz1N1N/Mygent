@@ -93,7 +93,7 @@ export function initAccounts(saved, persist) {
     if (!chosen()) picker.add(new Option(t("noModels"),""));
     picker.add(new Option("＋ "+t("add"),"settings"));
     $("choice").textContent=picker.selectedOptions[0].text;
-    const targets=route().map(a=>a.provider==="codex"?"ChatGPT (Codex CLI)":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device");
+    const targets=route().map(a=>a.provider==="codex"?"ChatGPT (Codex CLI)":a.provider==="antigravity"?"Google Antigravity CLI":a.provider==="copilot"?"GitHub Copilot":a.baseUrl?new URL(a.baseUrl).host:"on device");
     $("destination").textContent=targets.length?"Destination → "+targets.join(" → "):"Add or enable a model";
     $("destination").classList.toggle("remote",targets.length>1 || !!chosen()?.baseUrl);
     $("picker").title=$("destination").textContent;
@@ -210,7 +210,7 @@ export function initAccounts(saved, persist) {
     $("cliLabel").hidden=a.provider!=="codex";
     $("cliProfile").value=a.cliProfile||"";
     $("modelName").value=a.model;
-    $("modelName").readOnly=local||a.provider==="browser"||isSubscription(a.provider);
+    $("modelName").readOnly=local||a.provider==="browser";
     $("modelName").parentElement.hidden=local;
     $("localModelLabel").hidden=!local;
     const picker=$("localModel");
@@ -226,7 +226,8 @@ export function initAccounts(saved, persist) {
     }
     $("base").value=a.baseUrl;
     $("base").readOnly=a.provider!=="custom";
-    $("baseLabel").hidden=$("keyLabel").hidden=$("modelName").readOnly;
+    $("baseLabel").hidden=$("keyLabel").hidden=$("modelName").readOnly||isSubscription(a.provider);
+    $("modelName").title=isSubscription(a.provider)?"Use default or enter a model ID from your provider. Custom IDs require the local subscription host.":"";
     $("secret").value="";
     $("secret").placeholder="";
     forgetLabel.hidden=true;
@@ -288,6 +289,7 @@ export function initAccounts(saved, persist) {
     }
     const label=$("nickname").value.trim(), model=provider==="local-hf"?$("localModel").value:$("modelName").value.trim();
     if (!label || !model) return alert("Enter a name and model ID.");
+    if(isSubscription(provider)&&model!==presets.find(p=>p.id===provider).model&&!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model))return alert("Enter the exact subscription model ID.");
     const cliProfile=provider==="codex"?$("cliProfile").value.trim():"";
     if(cliProfile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile))return alert("Use letters, digits, hyphens or underscores for the profile ID.");
     const keepKey=!forgetLabel.hidden&&!forget.checked&&!$("secret").value.trim()&&
@@ -330,14 +332,15 @@ export function initAccounts(saved, persist) {
       if(!$("settings").open)$("settings").showModal();
       draw();
     },
-    connect:(provider,key)=>{
-      const matches=accounts.filter(a=>a.provider===provider&&(isSubscription(provider)?!a.cliProfile:a.oauth));
+    connect:(provider,key,cliProfile="")=>{
+      const matches=accounts.filter(a=>a.provider===provider&&(isSubscription(provider)?(a.cliProfile||"")===cliProfile:a.oauth));
       if(matches.length) {
         if(key)for(const a of matches)secrets.set(a.id,key);
         if(matches[0].enabled)selected=matches[0].id;
         update();
       } else if(isSubscription(provider)) {
         const profile=create(provider);
+        if(cliProfile){profile.cliProfile=cliProfile;profile.label+=" · "+cliProfile}
         accounts.push(profile);
         selected=profile.id;
         update();

@@ -18,11 +18,12 @@ export const presets = Object.freeze([
   ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4.1-mini'],
   ['custom', 'OpenAI-compatible API', 'http://127.0.0.1:8080/v1', 'local-model'],
   ['codex', 'ChatGPT · Codex CLI', '', 'ChatGPT subscription'],
+  ['copilot', 'GitHub Copilot', '', 'Copilot subscription'],
   ['antigravity', 'Google Antigravity', '', 'Antigravity CLI'],
   ['local-hf', 'Hugging Face · local', '', ''],
 ].map(([id, label, baseUrl, model]) => Object.freeze({ id, label, baseUrl, model })));
 
-export const isSubscription = provider => provider === 'codex' || provider === 'antigravity';
+export const isSubscription = provider => ['codex','antigravity','copilot'].includes(provider);
 
 // A local CLI can process one operation at a time. If the user sends while
 // the startup check is running, wait before reserving or submitting a turn.
@@ -30,7 +31,7 @@ const checking=new Map();
 const profileKey=(provider,profile)=>provider+'/'+(profile||'');
 export function readSubscription(provider,profile) {
   if(!isSubscription(provider)||(profile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(profile)))throw Error();
-  const url=provider==='antigravity'?'/bridge/agy-status':'/bridge/status'+(profile?'/'+profile:'');
+  const url=provider==='copilot'?'/bridge/copilot-status':provider==='antigravity'?'/bridge/agy-status':'/bridge/status'+(profile?'/'+profile:'');
   const key=profileKey(provider,profile);
   if(!checking.has(key)) {
     const check=fetch(url,{
@@ -234,7 +235,7 @@ async function attempt({account, history, image, media, extraInput, input, signa
       throw new ProviderError('Use the Mygent subscription host on this computer.');
     if (account.cliProfile && !/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))
       throw new ProviderError('Invalid CLI profile ID.');
-    path = provider === 'antigravity' ? '/bridge/agy-chat' :
+    path = provider==='copilot'?'/bridge/copilot-chat':provider === 'antigravity' ? '/bridge/agy-chat' :
       account.cliProfile ? '/bridge/codex/' + account.cliProfile : '/bridge/codex';
     const check=checking.get(profileKey(provider,account.cliProfile));
     if(check)await check.catch(()=>{});
@@ -277,8 +278,10 @@ async function attempt({account, history, image, media, extraInput, input, signa
   try {
     signal?.throwIfAborted();
     if (isSubscription(provider)) {
+      const customModel=model&&model!==preset.model
+      if(customModel&&!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model))throw new ProviderError('Invalid subscription model ID.')
       const response = await fetch(path, {method:'POST', redirect:'error', credentials:'omit',
-        headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
+        headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1',...(customModel?{'X-Mygent-Model':model}:{})},
         body:JSON.stringify(history), signal, cache:'no-store'});
       if (!response.ok) {
         rejected = true;
@@ -287,11 +290,11 @@ async function attempt({account, history, image, media, extraInput, input, signa
           throw httpError(429);
         }
         throw new ProviderError(response.status === 409 ? 'The CLI is busy. Try again shortly.' :
-          provider === 'antigravity' ? 'Start node tools/subscriptions.mjs and open port 17349. Request limit is 512 KiB.' :
+          provider !== 'codex' ? 'Start node tools/subscriptions.mjs and open port 17349. Request limit is 512 KiB.' :
           'Start mygent codex. Request limit is 512 KiB.');
       }
       const body = await response.json();
-      if (provider === 'antigravity') onLimits?.(account.id, {refresh:true});
+      if (provider !== 'codex') onLimits?.(account.id, {refresh:true});
       else if (body.status) onLimits?.(account.id, {codex: body.status});
       if (body.status?.ordinaryUsageAllowed === false && (!body.error || body.exhausted === true)) {
         for (const w of [body.status.primary, body.status.secondary]) {

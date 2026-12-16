@@ -27,13 +27,13 @@ def archive(name, paths):
 
 archive('Mygent-web.zip', [(a,a.name) for a in assets])
 companions=['tools/control-host.mjs','tools/control-worker.py','tools/control-requirements.txt',
-            'tools/subscriptions.mjs','tools/antigravity.mjs','tools/codex.mjs','tools/mesh-host.mjs','tools/mcp.mjs',
+            'tools/subscriptions.mjs','tools/copilot/package.json','tools/copilot/package-lock.json','tools/copilot/index.mjs','tools/antigravity.mjs','tools/codex.mjs','tools/mesh-host.mjs','tools/mcp.mjs',
             'apps/ios/lab.mjs','apps/ios/prepare_wda.py','docs/control-desktop.md','docs/ios-lab.md',
-            'docs/runtime-providers.md','docs/direct.md','docs/live-workspace.md','README.md','package.json']
+            'docs/runtime-providers.md','docs/direct.md','docs/live-workspace.md','docs/workspace-activity.md','docs/desktop-test.md','docs/android-test-actions.md','docs/peer-files.md','docs/agent-import.md','docs/plugin-studio/SKILL.md','README.md','package.json']
 archive('Mygent-companions.zip', [(a,'apps/web/'+a.name) for a in assets]+[(root/name,name) for name in companions])
 archive('Mygent-ios-project.zip', [(a,'apps/web/'+a.name) for a in assets]+[
     (p, p.relative_to(root).as_posix()) for p in [
-        root/'apps/ios/project.yml', *sorted((root/'apps/ios/Sources').glob('*.swift')),
+        root/'apps/ios/project.yml', root/'apps/ios/Activity.md', *sorted((root/'apps/ios/Sources').glob('*.swift')),
         root/'apps/ios/package_lab.py',root/'apps/ios/test_lab.py',
         root/'docs/runtime-mobile.md',root/'docs/ios-lab.md',root/'apps/ios/lab.mjs',root/'apps/ios/prepare_wda.py'
     ]

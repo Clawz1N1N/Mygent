@@ -59,6 +59,8 @@ export function providerMark(id) {
     path('M13 10Q16 1 19 10','#ea4335',4);
     path('M19 10L22 18','#fbbc04',4);
     path('M22 18Q25 25 29 25','#34a853',4);
+  } else if(id==='copilot'){
+    path('M4 14V9L10 5H22L28 9V14M4 16H2V21L9 26H23L30 21V16H28M8 10H14V16H8ZM18 10H24V16H18ZM12 21V22M20 21V22','currentColor',2);
   } else if(id==='openrouter') {
     path('M3 16C15 16 13 7 27 7M21 2L28 7 21 12M3 16C15 16 13 25 27 25M21 20L28 25 21 30','currentColor',3);
   } else if(id==='anthropic') {
@@ -97,12 +99,20 @@ export function initOAuth({show, connect, addAPI}) {
     return copy;
   }
   const desktop = location.hostname === '127.0.0.1' && location.protocol === 'http:';
+  async function bridge(name,data={}){
+    const response=await fetch('/bridge/'+name,{method:'POST',credentials:'omit',redirect:'error',cache:'no-store',
+      headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:JSON.stringify(data),signal:AbortSignal.timeout(185000)});
+    if(!response.ok)throw Error();
+    return response.json();
+  }
   function cli(provider,name,description,id,path,expected) {
-    action(provider,name,description,id,'Sign in',async()=>{
+    let selector;
+    const card=action(provider,name,description,id,'Sign in',async()=>{
+      const profile=selector?.value||'';
       const help='Start node tools/subscriptions.mjs with the official CLI installed and open http://127.0.0.1:17349/.';
       if(!desktop){status.textContent=help;return}
       status.textContent='Complete the '+name+' sign-in in your browser.';
-      const response=await fetch(path,{
+      const response=await fetch(profile?'/bridge/profile-login/'+profile:path,{
         method:'POST', credentials:'omit', redirect:'error', cache:'no-store',
         headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
         body:'{}', signal:AbortSignal.timeout(185000),
@@ -111,15 +121,63 @@ export function initOAuth({show, connect, addAPI}) {
         status.textContent=response.status===409?'CLI busy. Retry after the current operation.':help;
         return;
       }
-      connect(provider);
-      status.textContent='Connected to the default '+name+' profile.';
+      connect(provider,undefined,profile);
+      status.textContent='Connected to '+name+' · '+(profile||'default profile');
       window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
     });
+    if(provider==='codex'&&desktop){
+      const load=document.createElement('button');
+      load.textContent='Choose another CLI profile';
+      load.id='discoverProfiles';
+      load.onclick=async()=>{
+        try{
+          const profiles=(await bridge('profiles')).profiles;
+          if(!Array.isArray(profiles)||!profiles.length){
+            status.textContent='For multiple accounts, start the host with a profiles.json mapping of IDs to separate Codex home folders.';
+            return;
+          }
+          selector=document.createElement('select');
+          selector.setAttribute('aria-label','ChatGPT CLI profile');
+          selector.add(new Option('Default profile',''));
+          for(const id of profiles)if(/^[a-zA-Z0-9_-]{1,40}$/.test(id))selector.add(new Option(id,id));
+          load.replaceWith(selector);
+        }catch{status.textContent='Use the local subscription host with profiles.json.'}
+      };
+      card.append(load);
+    }
   }
   cli('codex','ChatGPT','Use your ChatGPT subscription through the official Codex CLI on this computer.',
     'codexLogin','/bridge/login','chatgpt');
   cli('antigravity','Google Antigravity','Use the official agy CLI with the local subscription host. Google manages your login, quota and conversation history.',
     'agyLogin','/bridge/agy-login','antigravity');
+  action('copilot','GitHub Copilot','Use the official Copilot SDK on this computer. GitHub plan limits and possible extra charges apply.',
+    'copilotLogin','Sign in',async()=>{
+      const help='Install the optional Copilot SDK in tools/copilot and start node tools/subscriptions.mjs. Open the local client to sign in.';
+      if(!desktop){status.textContent=help;return}
+      const popup=window.open('about:blank','_blank');
+      if(!popup){status.textContent='Allow the GitHub sign-in window and try again.';return}
+      popup.opener=null;
+      try{
+        const {authorize,ticket}=await bridge('copilot-login');
+        const url=new URL(authorize);
+        if(url.origin!=='https://github.com'||url.username||url.password||!ticket)throw Error();
+        popup.location.replace(url.href);
+        status.textContent='Finish signing in at GitHub…';
+        const {result}=await bridge('copilot-finish',{ticket});
+        if(result?.login!=='copilot')throw Error();
+        connect('copilot');
+        status.textContent='Connected to GitHub Copilot.';
+        window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:'copilot'}));
+      }catch{status.textContent=help}
+      finally{popup.close()}
+    });
+  if(!desktop){
+    const link=document.createElement('a');
+    link.href='http://127.0.0.1:17349/#subscriptions';
+    link.target='_blank';link.rel='noopener noreferrer';
+    link.textContent='Open local subscription client ↗';
+    host.append(link);
+  }
   action('openrouter','OpenRouter','Authorize a key for this tab. Save drafts before redirecting. Reloading clears all keys.',
     'openRouterLogin','Sign in', async () => {
       location.assign(await authorizationURL());
@@ -134,6 +192,7 @@ export function initOAuth({show, connect, addAPI}) {
   claude.append(link);
   host.append(status);
   const url = new URL(location.href);
+  if(desktop&&url.hash==='#subscriptions')queueMicrotask(show);
   if (!url.searchParams.has('mygent_login')) return;
   history.replaceState(null, '', location.pathname);
   show();

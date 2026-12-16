@@ -1,0 +1,32 @@
+# Mygent on Android
+
+## Task notifications
+
+Turn on **Task notifications** in Mygent settings and grant the Android notification permission. Task alerts have their own switch. The **Background connection** switch governs the separate live device link. Neither switch enables the other.
+
+- **Active tasks** shows the latest action on this device and a **Stop** action scoped to that task. The Stop button targets the same controller as the in-app control. A command that already ran cannot be undone by cancellation. Ongoing local work started from a visible app can keep its WebView host in a foreground service. Promotion can be denied by Android.
+- **Other devices** shows updates when enabled. Swipe an observer notification away to suppress further updates for that observation. No foreground service is started for observation.
+- Reply previews are optional. Turning them on puts text into the system notification service. Android can display it on the lock screen according to your privacy settings. Notifications request private visibility and local-only delivery.
+
+A task ends its card on completion, page reload, opt-out or loss of the ten-minute activity lease. Android 14+ can allow a user to dismiss an ongoing notification. Mygent respects dismissal and force-stop. It does not restart the process or acquire a wake lock. The app declares the Android special-use service type for active, visible agent turns. Google Play distribution would require a separate declaration and review. See [Android foreground service types](https://developer.android.com/develop/background-work/services/fgs/service-types) and [Android 14 notification behavior](https://developer.android.com/about/versions/14/behavior-changes-all#non-dismissable-notifications).
+
+## Files through the Android picker
+
+**+ → Add folder** requests reviewed read-only agent access. The picker grants access to a folder, not to your entire device. The read-only adapter filters common credential and model filenames, including .env files, SSH directories and GGUF weights. Other files can contain secrets. Choose a dedicated folder and review requests.
+
+**+ → Open editable folder** selects a writable tree. **Files and terminal → Open folder** also selects a writable tree, with agent access initially off. The file editor supports UTF-8 text up to 1 MiB, checks the prior contents and reads back the result. Another app or remote provider may still change a file during a write. Save a backup before important edits. Folder listings are limited to 2,000 entries, paths to 64 components and 1,024 characters. The native adapter refuses to delete directories because some providers implement directory deletion recursively.
+
+Provider identifiers and content URIs remain in the native app. Active grants are referenced by temporary tokens and never enter device sync. Mygent does not request persistent access. Android and document providers can restrict system locations, reject write access or require a network connection for cloud files. See the [Storage Access Framework](https://developer.android.com/training/data-storage/shared/documents-files).
+
+## Reviewed screenshot suggestions
+
+In **Devices → Android → Computer Use → Test a debug app**, open **Suggest one test action from a screenshot**. Supply the exact view IDs from your own debug build and a test goal. Select an enabled model profile with image input. Press **Capture a test frame** and choose **Open in Mygent** from the Android preview. A preview expires after two minutes. The system screenshot picker can include unrelated apps or private information, so inspect every frame carefully.
+
+**Suggest one action** asks before sending this screenshot, the goal and those IDs to the selected provider. It never sends the list of installed apps, accessibility node contents or the local text field as extra context. A screenshot itself may contain visible text. Provider requests may be billed. No fallback account receives the frame.
+
+The suggested action is an editable draft. Only one of the exact IDs you supplied can be selected. The allowed operations are tap, scroll forward, scroll back, and replacement with pre-entered local test text. The model cannot set the text. Select **Choose test app** separately, review the target, then approve **Run once** in the Android banner or cancel. Only non-system debug launcher builds are eligible. Enable the optional service only for the test and disable it afterwards.
+
+## Other device controls
+
+- [Background device connections](../../docs/android-presence.md)
+- [Testing your own development apps](../../docs/android-test-actions.md)

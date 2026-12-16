@@ -67,9 +67,52 @@ async function completed(main,client,text){
   }
 }
 
+async function resumeView(main,client){
+  for(const page of [main,client])await page.click('#devices')
+  for(const page of [main,client])await page.getByLabel(/Enable live workspace/).uncheck()
+  await client.getByLabel('Previous live conversation').waitFor()
+  for(const page of [main,client])await page.getByLabel(/Enable live workspace/).check()
+  await waitForCoordinator(client,'Studio')
+  await client.getByLabel('Reconnected coordinator').selectOption({index:1})
+  await client.getByRole('button',{name:'Resume live view'}).click()
+  await client.waitForFunction(()=>document.querySelector('#liveFeed').textContent.includes('live view restored'))
+  await client.waitForFunction(value=>document.querySelector('#liveFeed').textContent.split(value).length===3,answer)
+  for(const page of [main,client])await page.click('#back')
+}
+
+async function sendReviewedBuild(main,client){
+  const batch=Buffer.alloc(600000,213)
+  const send=main.locator('.peer-files'),receive=client.locator('.peer-files')
+  await send.getByLabel('File recipient').selectOption({index:1})
+  await send.getByLabel('Choose files for transfer').setInputFiles([
+    {name:'build.apk',mimeType:'application/octet-stream',buffer:batch},
+    {name:'notes.md',mimeType:'text/plain',buffer:Buffer.from('project notes')},
+    {name:'private.gguf',mimeType:'application/octet-stream',buffer:Buffer.from('local model')}
+  ])
+  await send.getByText(/2 selected .*1 private or generated paths skipped/).waitFor()
+  await send.getByRole('button',{name:'Offer selected files'}).click()
+  await receive.getByText(/offers 2 files/).waitFor()
+  assert.doesNotMatch(await receive.innerText(),/private\.gguf/)
+  assert.equal(await receive.getByRole('button',{name:'Download ZIP'}).count(),0)
+  await receive.getByRole('button',{name:'Accept files into memory'}).click()
+  await send.getByText(/verified 2 files/).waitFor()
+  const [download]=await Promise.all([
+    client.waitForEvent('download'),
+    receive.getByRole('button',{name:'Download ZIP'}).click()
+  ])
+  const parts=[]
+  for await(const part of await download.createReadStream())parts.push(part)
+  const zip=Buffer.concat(parts)
+  assert.ok(zip.includes(batch))
+  assert.ok(zip.includes('project notes'))
+  assert.ok(!zip.includes('private.gguf'))
+  await receive.getByRole('button',{name:'Discard files'}).click()
+}
+
 async function syncReviewedCopy(main,client,approvals){
   await main.click('#devices')
   await client.click('#devices')
+  await sendReviewedBuild(main,client)
   await main.getByLabel('Package file',{exact:true}).setInputFiles(fileURLToPath(new URL('../examples/upper.wasm',import.meta.url)))
   await main.getByRole('button',{name:'From file',exact:true}).click()
   await main.getByRole('button',{name:'Remove upper',exact:true}).waitFor()
@@ -90,8 +133,10 @@ async function syncReviewedCopy(main,client,approvals){
   }))
   assert.equal((await names(main))[0].label,'Private weights')
   // Decline the first transfer, then accept a second with the same hash.
-  await main.getByRole('button',{name:/Sync with .*Notebook/}).click()
+  const automatic=main.getByLabel(/Send changes to .*Notebook/)
+  await automatic.click()
   await main.getByText(/declined the workspace/).waitFor()
+  assert.equal(await automatic.isChecked(),false)
   assert.equal(approvals[1].some(msg=>msg.includes('Reload now?')),false)
   await main.getByRole('button',{name:/Sync with .*Notebook/}).click()
   await client.getByText(/Saved\. Reload to use imported chats/).waitFor()
@@ -189,16 +234,22 @@ test('Verified WebRTC clients can continue a named coordinator chat after an app
   }
   await main.fill('#prompt',first)
   await main.click('#send')
+  const itinerary=main.locator('dialog.devicePlan')
+  assert.match(await itinerary.innerText(),/Request device .*Notebook/i)
+  await itinerary.getByText('Start steps').click()
+  const approval=client.locator('dialog.stepReview')
+  assert.match(await approval.innerText(),/Studio.*requests device/i)
+  await approval.getByText('Allow once').click()
   await completed(main,client,answer)
   const labels=await main.evaluate(()=>window.locationsSeen.join('\n'))
   assert.match(labels,/On this device[\s\S]*On Notebook[\s\S]*On this device/i)
   assert.doesNotMatch(labels,/undefined|Tablet|Desktop/)
   assert.equal(plans.length,1)
-  assert.deepEqual(plans[0].devices,[{id:1,name:'Notebook',tools:['device']}])
-  assert.match(approvals[0].join('\n'),/Request device .*Notebook/i)
-  assert.match(approvals[1].join('\n'),/Studio.*requests device/i)
+  assert.deepEqual(plans[0].devices.map(({platform,...device})=>device),[{id:1,name:'Notebook',tools:['device']}])
   assert.equal(calls.length,1)
   assert.match(calls[0].messages.at(-1).content,/Notebook.*webAssembly/)
+  await resumeView(main,client)
+  assert.equal(calls.length,1)
   const coordinator=client.locator('#coordinator option').filter({hasText:'Studio'})
   await client.selectOption('#coordinator',await coordinator.getAttribute('value'))
   await client.fill('#prompt',followup)
@@ -216,4 +267,58 @@ test('Verified WebRTC clients can continue a named coordinator chat after an app
   await syncReviewedCopy(main,client,approvals)
   assert.deepEqual(unexpected,[])
   assert.deepEqual(errors,[])
+})
+
+test('A private project step returns only a selected and reviewed excerpt',
+  {skip:!url},async t=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const p=await browser.newPage()
+  const dialogs=[]
+  p.on('dialog',async d=>{dialogs.push(d.message());await d.accept()})
+  await p.goto(url)
+  await p.waitForFunction(()=>!!document.querySelector('#composer').onsubmit)
+  await p.click('#newProject')
+  await p.fill('#projectName','Live files')
+  await p.click('#projectForm .primary')
+  await p.locator('#title').filter({hasText:'Live files'}).waitFor()
+  await p.evaluate(async()=>{
+    const {projectDisk,currentProjectId}=await import('./file-tools.js')
+    const disk=await projectDisk(currentProjectId())
+    await disk.write('readme.txt','reviewed excerpt')
+    await disk.write('draft.txt','unshared draft')
+    await disk.write('.env','private configuration')
+    disk.db?.close()
+  })
+  await p.click('#devices')
+  await p.getByLabel(/Allow approved read-only steps/).check()
+  await p.getByRole('button',{name:'Choose private project files for remote reads'}).click()
+  await p.getByLabel('readme.txt').check()
+  assert.equal(await p.getByLabel('.env').count(),0)
+  const step=async path=>{
+    const result=p.evaluate(async query=>{
+    const {attachLink}=await import('./live.js')
+    const packets=[]
+    const link=attachLink({name:'Test',send:async p=>packets.push(p)})
+    try{
+      await link.receive({v:1,type:'hello',name:'Manual',tools:[]})
+      await link.receive({v:1,type:'step',tool:'projectRead',query,id:'4'.repeat(32)})
+      return packets.find(p=>p.type==='result').output
+    }finally{link.close()}
+    },path)
+    const approval=p.locator('dialog.stepReview')
+    await approval.getByText('Allow once').click()
+    if(path==='readme.txt'){
+      await approval.getByText(/Share this excerpt/).waitFor()
+      dialogs.push(await approval.innerText())
+      await approval.getByText('Allow once').click()
+    }
+    return result
+  }
+  assert.equal(await step('readme.txt'),'reviewed excerpt')
+  assert.ok(dialogs.some(s=>s.includes('Share this excerpt')&&s.includes('reviewed excerpt')))
+  assert.equal(await step('draft.txt'),'Path not shared.')
+  assert.equal(await step('../readme.txt'),'Path not shared.')
+  assert.equal(await step('.env'),'Path not shared.')
+  assert.ok(!dialogs.some(s=>s.includes('unshared draft')||s.includes('private configuration')))
 })

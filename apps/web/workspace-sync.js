@@ -2,11 +2,16 @@ import {node} from './ui.js'
 import {uid} from './store.js'
 import {installed,digest,inspect,install} from './plugins.js'
 import {b64,un64} from './backup.js'
+import {mountPeerFiles,receiveFiles} from './peer-files.js'
 
 const limit=4*1024*1024,frameSize=16384
 const encode=value=>new TextEncoder().encode(JSON.stringify(value))
 const validHash=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s)
 const receive=new Map(),outgoing=new Set(),pendingReview=new Map(),revisions=new Map()
+// Subscription grants are scoped to the current verified link ID. Connecting
+// a peer with the same display name cannot restore permission.
+const subscriptions=new Map()
+let timer
 let listLinks,refresh,output
 function status(message){if(output)output.textContent=message}
 async function bundle(){
@@ -25,21 +30,24 @@ export async function announce(link){
   try{await link.send({kind:'revision',hash:(await bundle()).hash})}
   catch{/* Unavailable stores must not block live sessions. */}
 }
-async function sendBundle(link){
+async function sendBundle(link,subscription){
   if(outgoing.has(link.id))return
   outgoing.add(link.id)
   try{
     const {bytes,hash}=await bundle()
-    if(!confirm('Share chat history, notes, project data, instructions, plugins, skills, API metadata and MCP URLs with '+link.label+'? These may contain private text. Model weights and access credentials are excluded.'))return
+    if(subscription){
+      if(subscription!==subscriptions.get(link.id)||subscription.last===hash||pendingReview.has(link.id))return
+    }else if(!confirm('Share chat history, notes, project data, instructions, plugins, skills, API metadata and MCP URLs with '+link.label+'? These may contain private text. Model weights and access credentials are excluded.'))return
     const id=uid()
     pendingReview.delete(link.id)
     for(let offset=0;offset<bytes.length;offset+=frameSize){
       if(!listLinks().some(l=>l.id===link.id))throw Error('Device disconnected.')
+      if(subscription&&subscription!==subscriptions.get(link.id))return
       const block=bytes.subarray(offset,offset+frameSize)
       const last=offset+block.length===bytes.length
       // A fast peer may acknowledge before the transport promise resolves.
       // Only throttle between frames. Never overwrite a terminal response.
-      if(last)pendingReview.set(link.id,{id,hash})
+      if(last)pendingReview.set(link.id,{id,hash,at:Date.now()})
       await link.send({kind:'profile',id,hash,length:bytes.length,offset,block:b64(block)})
       if(!last){
         status('Sending · '+Math.floor((offset+block.length)/bytes.length*100)+'%')
@@ -51,6 +59,25 @@ async function sendBundle(link){
     pendingReview.delete(link.id)
     throw error
   }finally{outgoing.delete(link.id)}
+}
+
+function update(link){
+  const grant=subscriptions.get(link.id)
+  if(!grant)return
+  const pending=pendingReview.get(link.id)
+  if(pending&&Date.now()-pending.at>180000){
+    subscriptions.delete(link.id)
+    pendingReview.delete(link.id)
+    status('No review response. Automatic updates to '+link.label+' stopped.')
+    refresh()
+    return
+  }
+  if(!pending)sendBundle(link,grant).catch(error=>{
+    if(subscriptions.get(link.id)!==grant)return
+    subscriptions.delete(link.id)
+    status('Updates stopped: '+error.message)
+    refresh()
+  })
 }
 
 async function reviewPackages(items){
@@ -75,6 +102,7 @@ async function reviewPackages(items){
   }
 }
 export async function receiveSync(link,p){
+  if(p.kind==='files')return receiveFiles(link,p)
   if(p.kind==='revision'&&validHash(p.hash)){
     const local=await bundle()
     revisions.set(link.id,local.hash===p.hash?'Up to date':'Workspace differs · review before importing')
@@ -89,7 +117,11 @@ export async function receiveSync(link,p){
     const expected=pendingReview.get(link.id)
     if(!expected||expected.id!==p.id||expected.hash!==p.hash)return
     pendingReview.delete(link.id)
+    const grant=subscriptions.get(link.id)
+    if(grant&&p.kind==='done')grant.last=p.hash
+    if(grant&&p.kind==='declined')subscriptions.delete(link.id)
     status(link.label+(p.kind==='done'?' accepted':' declined')+' the workspace.')
+    refresh()
     return
   }
   if(p.kind!=='profile'||!validHash(p.hash)||typeof p.id!=='string'||!/^[a-f0-9]{32}$/.test(p.id)||
@@ -114,10 +146,14 @@ export async function receiveSync(link,p){
   const {summary,apply}=await previewProfile(profile)
   if(!confirm('Review changes from '+link.label+'\n'+summary+'\nPlugins to review · '+packages.length+'\nMerge as copies? Review imported notes before use.'))
     return link.send({kind:'declined',id:p.id,hash:p.hash})
+  // Don't transitively republish a different device's newly imported data.
+  // A user can re-enable automatic sending after reviewing the new workspace.
+  const paused=subscriptions.size>0
+  if(paused){subscriptions.clear();refresh()}
   await apply()
   await reviewPackages(packages)
   await link.send({kind:'done',id:p.id,hash:p.hash})
-  status('Saved. Reload to use imported chats and review new settings. Save your draft first.')
+  status('Saved. Reload to use imported chats and review new settings. Save your draft first.'+(paused?' Outgoing automatic sync stopped after import.':''))
   if(confirm('Workspace saved. Reload now? Live connections and unsaved drafts will close.'))location.reload()
 }
 export function mountSync(root,getLinks){
@@ -129,17 +165,33 @@ export function mountSync(root,getLinks){
   refresh=()=>{
     list.replaceChildren()
     const links=listLinks()
-    for(const map of [pendingReview,receive,revisions])
+    for(const map of [pendingReview,receive,revisions,subscriptions])
       for(const id of map.keys())if(!links.some(l=>l.id===id))map.delete(id)
+    if(!subscriptions.size&&timer){clearInterval(timer);timer=null}
+    if(subscriptions.size&&!timer)timer=setInterval(()=>listLinks().forEach(update),60000)
     if(!links.length)list.append(node('small','Enable a live link on both devices first.'))
     for(const link of links){
       const action=node('button','Sync with '+link.label)
       action.onclick=()=>sendBundle(link).catch(e=>status(e.message))
-      list.append(action,node('small',revisions.get(link.id)||'Comparing portable data…'))
+      const label=node('label','Send changes to '+link.label+' every minute during this connection')
+      const enable=node('input')
+      enable.type='checkbox'
+      enable.checked=subscriptions.has(link.id)
+      enable.onchange=()=>{
+        if(!enable.checked)subscriptions.delete(link.id)
+        else if(confirm('Automatically share the current workspace and future changes with '+link.label+' until this link closes? This includes chat history, notes, instructions, plugin files, API profile metadata and MCP addresses. Check for private text before enabling. The recipient must approve each import. Local models, files in the private workspace and credentials are not included.')){
+          subscriptions.set(link.id,{})
+          update(link)
+        }
+        refresh()
+      }
+      label.prepend(enable)
+      list.append(action,node('small',revisions.get(link.id)||'Comparing portable data…'),label)
     }
   }
   box.append(list,output)
   root.append(box)
+  mountPeerFiles(root,getLinks,node)
   addEventListener('mygent:links',refresh)
   addEventListener('mygent:turn-complete',()=>{for(const l of getLinks())announce(l)})
   refresh()

@@ -7,6 +7,7 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        ActivityPlugin.shared.install()
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = MygentController()
         window.makeKeyAndVisible()
@@ -39,9 +40,16 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
               let url = message.frameInfo.request.url, LocalAssets.local(url),
               url.path == LocalAssets.start.path, let fields = message.body as? [String: Any]
         else { replyHandler(nil, "Unknown source"); return }
-        if fields["op"] as? String == "liveContainer" {
-            controller.launchGuest(fields, reply: replyHandler)
-        } else {
+        switch fields["op"] as? String {
+        case "activity":
+            ActivityPlugin.shared.handle(fields, reply: replyHandler)
+        case "liveContainer", "liveContainerStatus", "liveContainerHelp":
+            LiveContainerPlugin.handle(fields, from: controller, reply: replyHandler)
+        case "wda":
+            controller.wda.handle(fields, from: controller, reply: replyHandler)
+        case "documents":
+            controller.documents.handle(fields, from: controller, reply: replyHandler)
+        default:
             replyHandler(controller.device(fields), nil)
         }
     }
@@ -51,6 +59,8 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
     private var web: WKWebView!
     private var exportDirectory: URL?
     private let models = ModelTransfer()
+    fileprivate let wda = WebDriverAgentPlugin()
+    fileprivate let documents = DocumentFolderPlugin()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -68,6 +78,14 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
         web = WKWebView(frame: .zero, configuration: config)
         web.navigationDelegate = self
         web.uiDelegate = self
+        ActivityPlugin.shared.onStop = { [weak self] id in
+            guard let self, let page = self.web.url, LocalAssets.local(page),
+                  page.path == LocalAssets.start.path else { return }
+            self.web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('mygent:activity-stop', {detail: {id}}))",
+                                        arguments: ["id": id], in: nil, in: .page) { [weak self] result in
+                if case .failure = result { self?.notice("Open the activity in Mygent to stop it.") }
+            }
+        }
         web.translatesAutoresizingMaskIntoConstraints = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         view.addSubview(web)
@@ -92,7 +110,12 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        documents.revoke()
         webView.load(URLRequest(url: LocalAssets.start))
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        ActivityPlugin.shared.clear()
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -151,46 +174,6 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
         default: return ["error": "Unknown action"]
         }
         return [:]
-    }
-
-    fileprivate func launchGuest(_ fields: [String: Any],
-                                reply: @escaping @MainActor @Sendable (Any?, String?) -> Void) {
-        guard presentedViewController == nil, UIApplication.shared.applicationState == .active,
-              let name = fields["name"] as? String,
-              name.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9_ .-]{0,118}\.app\z"#,
-                         options: .regularExpression) != nil,
-              !name.contains("..") else {
-            reply(["error": "Check the guest filename and return to Mygent."], nil)
-            return
-        }
-        var parts = URLComponents()
-        parts.scheme = "livecontainer"
-        parts.host = "livecontainer-launch"
-        parts.queryItems = [URLQueryItem(name: "bundle-name", value: name)]
-        guard let url = parts.url else {
-            reply(["error": "Invalid guest filename."], nil)
-            return
-        }
-        let prompt = UIAlertController(title: "Open LiveContainer?",
-            message: "Send the guest filename \(name) to the installed handler for livecontainer://. Only continue if you trust that app.",
-            preferredStyle: .alert)
-        prompt.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in
-            reply(["message": "Cancelled."], nil)
-        })
-        prompt.addAction(UIAlertAction(title: "Open", style: .default) { _ in
-            guard UIApplication.shared.applicationState == .active else {
-                reply(["error": "Return to Mygent."], nil)
-                return
-            }
-            UIApplication.shared.open(url, options: [:]) { accepted in
-                if accepted {
-                    reply(["message": "iOS accepted the link. Check the guest in LiveContainer."], nil)
-                } else {
-                    reply(["error": "No app accepted the link. Check that LiveContainer is installed."], nil)
-                }
-            }
-        })
-        present(prompt, animated: true)
     }
 
     private static func environment() -> String {

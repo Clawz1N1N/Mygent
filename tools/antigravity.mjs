@@ -4,10 +4,10 @@ import {mkdtemp, rmdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 
-function run(args,input,cwd) {
+function run(args,input,cwd,signal) {
   const binary=process.env.MYGENT_AGY_BIN || (process.platform==='win32'?'agy.exe':'agy')
   return new Promise((resolve,reject)=>{
-    const child=execFile(binary,args,{cwd,shell:false,windowsHide:true,encoding:'utf8',
+    const child=execFile(binary,args,{cwd,signal,shell:false,windowsHide:true,encoding:'utf8',
       timeout:args[0]==='usage'?14000:180000,maxBuffer:4*1024*1024},
       (error,stdout)=>error?reject(error):resolve(stdout))
     child.stdin.on('error',()=>{}).end(input)
@@ -35,7 +35,7 @@ function quota(stdout) {
   return {login:'antigravity',additional}
 }
 
-export async function antigravity({action,prompt,execute=run}) {
+export async function antigravity({action,prompt,model,signal,execute=run}) {
   const cwd=await mkdtemp(join(tmpdir(),'mygent-agy-'))
   try {
     if(action==='login') {
@@ -49,8 +49,8 @@ export async function antigravity({action,prompt,execute=run}) {
     // approver. Do not enable credits, approve tools, or interpolate argv.
     const settings={toolPermission:'strict',agentMode:'',useG1Credits:false,allowNonWorkspaceAccess:false}
     const input=JSON.stringify({event:'user',message:{content:prompt}})+'\n'
-    const stdout=await execute(['--input-format','stream-json','--output-format','stream-json',
-      '--disable-slash-commands','--settings',JSON.stringify(settings)],input,cwd)
+    const stdout=await execute([...(model?['--model',model]:[]),'--input-format','stream-json','--output-format','stream-json',
+      '--disable-slash-commands','--settings',JSON.stringify(settings)],input,cwd,signal)
     const event=JSON.parse(stdout.trim().split('\n').at(-1))
     const result=event.result
     if(event.event!=='result'||result?.status!=='SUCCESS'||typeof result.response!=='string')throw Error()

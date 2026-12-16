@@ -1,6 +1,7 @@
 import {builtins,requireRight} from './kernel.js'
 import {installed,isolated,digest} from './plugins.js'
 export async function runLocal({text,files=[],signal}){
+  signal?.throwIfAborted()
   const [cmd,...rest]=text.trim().split(/\s+/)
   const query=rest.join(' ')
   if(!cmd.startsWith('/'))return null
@@ -12,6 +13,8 @@ export async function runLocal({text,files=[],signal}){
       '/team 1,2,3 task · research, solve and review',
       '/parallel 1,2 task · independent replies with direct questions',
       '/screen · open computer use',
+      '/plugin description · draft a plugin for review',
+      '/compact · review a local summary without deleting messages',
       '',
       'On this device',
       '/models · list model numbers for /team',
@@ -37,6 +40,7 @@ export async function runLocal({text,files=[],signal}){
       if(!files.length)return 'Attach a text file first.'
       const lines=[]
       for(const file of files){
+        signal?.throwIfAborted()
         const parts=file.text.split(/\r?\n/)
         if(cmd==='/files') lines.push(file.name)
         if(cmd==='/stats')lines.push(file.name+' · lines '+parts.length+' · words '+(file.text.match(/\S+/gu)||[]).length)

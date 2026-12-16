@@ -14,16 +14,20 @@ for await (const part of process.stdin.setEncoding('utf8')) text += part;
 try {
   const details = {};
   const result = process.argv[1] === 'login' ? await loginCodex()
-    : await codex({prompt:text || undefined,onDetails:data=>Object.assign(details,data)});
+    : await codex({prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
   console.log(JSON.stringify({result,...details}));
 } catch (e) {
   console.log(JSON.stringify(bridgeFailure(e)));
 }
 "#
 );
-fn execute(input: &[u8], login: bool) -> std::io::Result<String> {
+fn execute(input: &[u8], login: bool, selection: Option<&str>) -> std::io::Result<String> {
     let mut cmd = Command::new("node");
     cmd.args(["--input-type=module", "-e", BRIDGE]);
+    cmd.env_remove("MYGENT_CODEX_MODEL");
+    if let Some(model) = selection {
+        cmd.env("MYGENT_CODEX_MODEL", model);
+    }
     if login {
         cmd.arg("login");
     }
@@ -99,6 +103,19 @@ pub fn handle(mut req: Request, addr: &str) {
             return;
         }
         let login = req.url() == "/bridge/login";
+        let selection = req
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("X-Mygent-Model"))
+            .map(|h| h.value.as_str().to_owned());
+        if selection.as_ref().is_some_and(|id| {
+            id.len() > 120
+                || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
+                || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/+-".contains(&b))
+        }) {
+            let _ = req.respond(Response::empty(400));
+            return;
+        }
         if login && input != b"{}" {
             let _ = req.respond(Response::empty(400));
             return;
@@ -121,7 +138,7 @@ pub fn handle(mut req: Request, addr: &str) {
         }
         send(
             req,
-            execute(&input, login).unwrap_or_else(|_| {
+            execute(&input, login, selection.as_deref()).unwrap_or_else(|_| {
                 json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
             }),
         );

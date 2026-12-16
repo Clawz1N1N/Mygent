@@ -76,12 +76,16 @@
       <small id="execution" aria-live="polite" hidden></small>
       <div id="notice" role="status" hidden></div>
       <form id="composer">
+        <div id="contextChips" class="row">
+          <button type="button" id="folderChip" data-icon="folder" hidden></button>
+          <button type="button" id="compactChip" data-icon="brain" hidden></button>
+        </div>
         <div class="row" id="files"></div>
         <textarea id="prompt" rows="1" placeholder="Ask Mygent anything…" aria-label="Message" required maxlength="64000"></textarea>
         <div class="row controls">
           <input type="file" hidden multiple id="file">
-          <button type="button" class="icon" id="attach" data-icon="plus" title="Add files"></button>
-          <button type="button" id="openFiles" class="icon" data-icon="terminal" title="Files and terminal"></button>
+          <input type="file" id="folderFiles" hidden webkitdirectory multiple>
+          <button type="button" class="icon" id="attach" data-icon="plus" title="Add files and tools" aria-expanded="false" aria-controls="composerMenu"></button>
           <label id="runMode" class="row" data-icon="route">
             <select id="mode" aria-label="Mode">
               <option value="auto" data-t="auto">Auto</option>
@@ -89,11 +93,11 @@
               <option value="agent" data-t="agent">Agent</option>
               <option value="team" data-t="team">Team</option>
               <option value="parallel">Parallel</option>
+              <option value="plugin">Plugin Studio</option>
               <option value="screen" data-t="screen">Screen</option>
               <option value="local" data-t="commands">Commands</option>
             </select>
           </label>
-          <button type="button" class="icon" id="openControl" data-icon="control" title="Computer use"></button>
           <label id="picker" class="row" data-icon="box">
             <span id="choice"></span><span data-icon="down"></span>
             <select id="model" aria-label="Choose a model"></select>
@@ -114,6 +118,25 @@
   <div id="hubWrap" hidden><div id="hub"></div></div>
   <div id="providerStrip"></div>
 </main>
+<div id="composerMenu" hidden role="group" aria-label="Attachments and tools">
+  <button id="pickFiles" data-icon="file">Add files</button>
+  <button id="pickFolder" data-icon="folderPlus">Add folder</button>
+  <button id="pickWorkspace" data-icon="folder">Open editable folder</button>
+  <hr>
+  <button id="allowCommands" data-icon="route">Agent commands</button>
+  <button id="openFiles" data-icon="terminal">Files and terminal</button>
+  <button id="openControl" data-icon="control">Computer use</button>
+  <button id="compactNow" data-icon="brain">Compact context</button>
+  <button id="menuSkills" data-icon="spark">Skills</button>
+  <button id="menuMcp" data-icon="mcp">MCP tools</button>
+  <button id="menuUsage" data-icon="graph">Usage and limits</button>
+</div>
+<dialog id="compactDialog">
+  <div class="row"><h2 id="compactTitle">Compact context</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
+  <p id="compactHint"></p>
+  <textarea id="compactText" rows="10" maxlength="6000" aria-label="Conversation summary"></textarea>
+  <div class="row"><button id="restoreHistory">Use full history</button><button class="primary push" id="applyCompact">Apply</button></div>
+</dialog>
 <dialog id="fileDialog" class="filePanel">
   <div class="row"><h2>Files &amp; terminal</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
   <div class="row fileBar"><button id="diskPrivate">Project files</button><button id="diskMount">Open folder</button>
@@ -134,6 +157,11 @@
   <div class="row"><strong>Terminal</strong><small>Browser commands · no OS processes</small></div>
   <pre id="terminalLog" role="log"></pre>
   <form class="row" id="terminalForm"><input id="terminalCommand" aria-label="Terminal command" placeholder="ls | sort" autocomplete="off" spellcheck="false"><button>Run</button></form>
+</dialog>
+<dialog id="commandReview">
+  <h2 id="commandReviewTitle"></h2>
+  <pre id="commandReviewText" dir="ltr"></pre>
+  <form method="dialog" class="row"><button value="deny" autofocus>Decline</button><button class="push primary" value="allow">Allow once</button></form>
 </dialog>
 <dialog id="editReview" class="filePanel">
   <h2>Review edit</h2><p id="changeFile"></p>
@@ -178,6 +206,12 @@
       <section data-screen="general" hidden>
         <label><span data-t="language">Language</span><select id="language"></select></label>
         <label class="row"><input type="checkbox" id="motion"><span data-t="motion">Animate the start screen</span></label>
+        <div id="draftSettings">
+          <label class="row"><input id="keepDrafts" type="checkbox" checked><span>Save unsent messages on this device</span></label>
+          <small id="draftNote">Drafts use unencrypted local storage. Only text and mode are retained.</small>
+          <button type="button" id="clearDrafts">Clear message drafts</button>
+        </div>
+        <div id="activitySettings"></div>
         <details><summary>Prompt extensions</summary><p>Enable instructions or tools from trusted installed plugins. Each version requires separate approval.</p><div id="promptAddons"></div></details>
         <button id="policyLink" data-icon="shield">Privacy and controls</button>
         <small>Mygent 0.3.0</small>

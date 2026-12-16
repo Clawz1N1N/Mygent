@@ -73,6 +73,7 @@ test('Computer use previews screenshots and sends only a confirmed, rescaled bat
     })
     await page.goto(url)
     await page.waitForFunction(()=>!!document.querySelector('#openControl')?.onclick)
+    await page.click('#attach')
     await page.click('#openControl')
     const dialog=page.locator('#controlDialog')
     const button=name=>dialog.getByRole('button',{name,exact:true})

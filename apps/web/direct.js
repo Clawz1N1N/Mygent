@@ -65,6 +65,7 @@ async function connect(p){
           if(p.connection!==c)return
           c.link=attachLink({name:p.id,send:async packet=>{
             if(p.connection!==c||session!==c.session)throw Error('Live link closed.')
+            if(packet.kind==='files')c.activeUntil=Date.now()+2500
             await call('live-send',p.id,{token:c.token,session,packet})
           }})
         }
@@ -72,9 +73,12 @@ async function connect(p){
       p.liveStatus.textContent=session?'Live link active':'Waiting for the other device to enable the live link.'
       for(const packet of packets){
         if(p.connection!==c)return
+        if(packet.kind==='files')c.activeUntil=Date.now()+2500
         Promise.resolve(c.link.receive(packet)).catch(()=>{})
       }
-      c.timer=setTimeout(poll,750)
+      // During a reviewed file transfer consume acknowledgements promptly.
+      // Return to idle polling after the last block, including cancellation.
+      c.timer=setTimeout(poll,c.activeUntil>Date.now()?50:750)
     }catch(error){
       if(p.connection===c)disconnect(p,error.message)
     }

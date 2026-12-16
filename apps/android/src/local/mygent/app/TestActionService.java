@@ -1,0 +1,329 @@
+package local.mygent.app;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.KeyguardManager;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.List;
+import java.util.TreeSet;
+import java.util.function.Consumer;
+
+/**
+ * One approved action against a resource ID in a locally selected debug build.
+ * Only Android can bind this service. No node text, screenshots or package
+ * inventory ever cross the WebView bridge. Nothing is queued across restarts.
+ */
+public final class TestActionService extends AccessibilityService {
+    private static volatile TestActionService current;
+    private static volatile String result = "No test action requested.";
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private String target, resource, operation, sample;
+    private int targetUid;
+    private long expires;
+    private LinearLayout banner;
+    private AlertDialog checkDialog;
+    private Consumer<String> onCheck;
+
+    static String status() { return current == null ? "Test actions service is off." : result; }
+    static boolean enabled() { return current != null; }
+    static void cancel() {
+        TestActionService service = current;
+        if (service != null && (service.target != null || service.onCheck != null))
+            service.finishAction("Test cancelled.");
+    }
+
+    static void cancelCheck() {
+        if (current != null && current.onCheck != null) current.finishAction("Check cancelled.");
+    }
+
+    // The operator supplies the resource name here, never the peer or model.
+    static void check(MainActivity owner, String goal, Consumer<String> done) {
+        TestActionService service = current;
+        if (service == null || service.target != null || service.onCheck != null) {
+            done.accept("unavailable");
+            return;
+        }
+        service.onCheck = done;
+        service.main.postDelayed(() -> service.finishAction("Check expired."), 90000);
+        try {
+            android.widget.EditText id = new android.widget.EditText(owner);
+            id.setHint("Local view ID, e.g. save_button");
+            id.setSingleLine();
+            id.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+            id.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+            service.checkDialog = new AlertDialog.Builder(owner)
+                    .setTitle("Read-only Android check")
+                    .setMessage("Remote request (untrusted)\n“" + goal +
+                            "”\n\nChoose a control in your own debug build. Check that it is visible, unique and enabled. No tap, text or screenshot will be sent. Review the result before sharing.")
+                    .setView(id)
+                    .setNegativeButton("Cancel", (d, i) -> cancelCheck())
+                    .setOnCancelListener(d -> cancelCheck())
+                    .setPositiveButton("Choose app", null).show();
+            Button next = service.checkDialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            next.setFilterTouchesWhenObscured(true);
+            next.setOnClickListener(v -> {
+                if (service != current || service.onCheck != done) return;
+                String name = id.getText().toString().trim();
+                if (!name.matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}")) {
+                    id.setError("Enter a resource ID without a package name.");
+                    return;
+                }
+                if (!owner.visibleForRun()) { cancelCheck(); return; }
+                service.checkDialog.dismiss();
+                service.checkDialog = null;
+                try { service.pick(owner, name, "assert", ""); }
+                catch (RuntimeException unavailable) { service.finishAction("Check unavailable."); }
+            });
+        } catch (RuntimeException unavailable) {
+            service.finishAction("Check unavailable.");
+        }
+    }
+
+    @Override protected void onServiceConnected() {
+        current = this;
+        finishAction("Ready for one reviewed test action.");
+        MainActivity owner = PeerService.owner.get();
+        if (owner != null) owner.checkAvailabilityChanged();
+    }
+    @Override public void onInterrupt() { finishAction("Test interrupted."); }
+    @Override public void onDestroy() {
+        if (current == this) current = null;
+        finishAction("Test stopped.");
+        MainActivity owner = PeerService.owner.get();
+        if (owner != null) owner.checkAvailabilityChanged();
+        super.onDestroy();
+    }
+    @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (target == null || banner != null || !target.equals(event.getPackageName())) return;
+        try {
+            if (expired()) { finishAction("Test expired."); return; }
+            showBanner();
+        } catch (RuntimeException failure) {
+            finishAction("Unable to show the test confirmation.");
+        }
+    }
+
+    private static boolean eligible(ApplicationInfo info, Activity owner) {
+        return info != null && info.enabled && !owner.getPackageName().equals(info.packageName)
+                && (info.flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0
+                && (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0;
+    }
+
+    static void choose(MainActivity owner, String id, String op, String text) {
+        TestActionService service = current;
+        if (service == null || service.onCheck != null) return;
+        cancel();
+        if (!id.matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}") ||
+                !List.of("tap","forward","backward","text").contains(op) ||
+                (op.equals("text") && (text.isEmpty() || text.length() > 100 ||
+                        text.matches("(?s).*[\\p{Cc}\\p{Cf}].*")))) {
+            result = "Enter a valid view ID and short sample text.";
+            return;
+        }
+        service.pick(owner, id, op, text);
+    }
+
+    private void pick(MainActivity owner, String id, String op, String text) {
+        TestActionService service = this;
+        Consumer<String> session = onCheck;
+        PackageManager pm = owner.getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        TreeSet<String> candidates = new TreeSet<>();
+        for (ResolveInfo ri : pm.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0))) {
+            if (ri.activityInfo != null && ri.activityInfo.exported && eligible(ri.activityInfo.applicationInfo, owner))
+                candidates.add(ri.activityInfo.packageName);
+        }
+        String[] packages = candidates.toArray(new String[0]);
+        if (packages.length == 0) {
+            if (session != null) finishAction("No debug apps available.");
+            new AlertDialog.Builder(owner).setTitle("No test apps")
+                    .setMessage("Install your own debuggable launcher app. System apps and release builds are excluded.")
+                    .setPositiveButton("Close", null).show();
+            return;
+        }
+        AlertDialog picker = new AlertDialog.Builder(owner).setTitle("Choose your debug test app")
+                .setItems(packages, (dialog, index) -> {
+                    if (service != current || owner.isFinishing() || owner.isDestroyed() || onCheck != session) return;
+                    if (session != null) {
+                        checkDialog = null;
+                        if (!owner.visibleForRun()) { cancelCheck(); return; }
+                    }
+                    String name = packages[index];
+                    try {
+                        ApplicationInfo app = pm.getApplicationInfo(name, 0);
+                        Intent open = pm.getLaunchIntentForPackage(name);
+                        if (!eligible(app, owner) || open == null || open.getComponent() == null ||
+                                !name.equals(open.getComponent().getPackageName())) {
+                            service.finishAction("Test app unavailable.");
+                            return;
+                        }
+                        if (session == null) cancel();
+                        service.target = name;
+                        service.targetUid = app.uid;
+                        service.operation = op;
+                        service.sample = op.equals("text") ? text : "";
+                        service.resource = name + ":id/" + id;
+                        service.expires = SystemClock.elapsedRealtime() + 30000;
+                        service.restrictTo(name);
+                        service.main.postDelayed(() -> service.finishAction("Test expired."), 30000);
+                        result = "Waiting for review in the test app.";
+                        owner.startActivity(open);
+                    } catch (PackageManager.NameNotFoundException | RuntimeException error) {
+                        service.finishAction("Could not open the test app.");
+                    }
+                }).setNegativeButton("Cancel", (dialog, which) -> {
+                    if (session != null && session == onCheck) cancelCheck();
+                }).setOnCancelListener(dialog -> {
+                    if (session != null && session == onCheck) cancelCheck();
+                }).show();
+        if (session != null) checkDialog = picker;
+    }
+
+    private void restrictTo(String name) {
+        AccessibilityServiceInfo info = getServiceInfo();
+        info.packageNames = new String[]{name};
+        setServiceInfo(info);
+    }
+
+    private boolean expired() {
+        return current != this || target == null || SystemClock.elapsedRealtime() >= expires
+                || getSystemService(KeyguardManager.class).isKeyguardLocked();
+    }
+
+    private void showBanner() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.VERTICAL);
+        bar.setBackgroundColor(Color.rgb(32, 32, 32));
+        int gap = Math.round(10 * getResources().getDisplayMetrics().density);
+        bar.setPadding(gap, gap, gap, gap);
+        TextView description = new TextView(this);
+        description.setTextColor(Color.WHITE);
+        description.setText("Mygent test · " + (onCheck == null ? operation : "check visible and enabled") + "\n" + resource +
+                (sample.isEmpty() ? "" : "\nReplace with “" + sample + "”"));
+        bar.addView(description);
+        LinearLayout actions = new LinearLayout(this);
+        bar.addView(actions);
+        Button stop = new Button(this);
+        stop.setText("Cancel");
+        stop.setFilterTouchesWhenObscured(true);
+        stop.setOnClickListener(v -> { if (bar == banner) finishAction("Test cancelled."); });
+        actions.addView(stop);
+        Button run = new Button(this);
+        run.setText(onCheck == null ? "Run once" : "Check once");
+        run.setFilterTouchesWhenObscured(true);
+        run.setEnabled(false);
+        // Avoid consuming the tap that opened the target app.
+        main.postDelayed(() -> run.setEnabled(true), 700);
+        run.setOnClickListener(v -> {
+            if (bar != banner) return;
+            run.setEnabled(false);
+            boolean ok = false;
+            try { ok = perform(); }
+            catch (RuntimeException | PackageManager.NameNotFoundException ignored) { }
+            if (onCheck != null) {
+                if (expired()) { finishAction("Check expired."); return; }
+                finishAction(ok ? "View check passed." : "View check failed.", ok ? "pass" : "fail");
+                android.widget.Toast.makeText(this, "Return to Mygent to review the result.",
+                        android.widget.Toast.LENGTH_SHORT).show();
+            } else finishAction(ok ? "The view accepted the action. Check the result in the test app."
+                        : "Action declined. Check foreground app, view ID, action support and expiry.");
+        });
+        actions.addView(run);
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_SECURE,
+                PixelFormat.OPAQUE);
+        params.gravity = Gravity.TOP;
+        getSystemService(WindowManager.class).addView(bar, params);
+        banner = bar;
+    }
+
+    private boolean perform() throws PackageManager.NameNotFoundException {
+        if (expired()) return false;
+        ApplicationInfo app = getPackageManager().getApplicationInfo(target, 0);
+        if (app.uid != targetUid || (app.flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0 ||
+                (app.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0)
+            return false;
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || !target.equals(root.getPackageName())) return false;
+        List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(resource);
+        if (found.size() != 1) return false;
+        AccessibilityNodeInfo node = found.get(0);
+        if (!node.refresh() || !node.isVisibleToUser() || !node.isEnabled() ||
+                !target.equals(node.getPackageName()) || !resource.equals(node.getViewIdResourceName()) ||
+                node.getWindowId() != root.getWindowId() || node.isPassword() || node.isAccessibilityDataSensitive())
+            return false;
+        if (onCheck != null) {
+            AccessibilityNodeInfo active = getRootInActiveWindow();
+            return "assert".equals(operation) && !expired() && active != null &&
+                    active.getWindowId() == root.getWindowId() && target.equals(active.getPackageName());
+        }
+        int action;
+        Bundle options = new Bundle();
+        switch (operation) {
+            case "tap" -> action = AccessibilityNodeInfo.ACTION_CLICK;
+            case "forward" -> action = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
+            case "backward" -> action = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+            case "text" -> {
+                int input = node.getInputType();
+                if (!node.isEditable() || (input & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
+                        || (input & InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_NORMAL)
+                    return false;
+                action = AccessibilityNodeInfo.ACTION_SET_TEXT;
+                options.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, sample);
+            }
+            default -> { return false; }
+        }
+        AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (expired() || active == null || active.getWindowId() != root.getWindowId() ||
+                !target.equals(active.getPackageName())) return false;
+        return node.performAction(action, options);
+    }
+
+    private void finishAction(String message) {
+        finishAction(message, "cancelled");
+    }
+
+    private void finishAction(String message, String outcome) {
+        Consumer<String> callback = onCheck;
+        onCheck = null;
+        if (checkDialog != null) {
+            try { checkDialog.dismiss(); } catch (RuntimeException ignored) { }
+            checkDialog = null;
+        }
+        main.removeCallbacksAndMessages(null);
+        result = message;
+        target = resource = operation = sample = null;
+        if (banner != null) {
+            try { getSystemService(WindowManager.class).removeViewImmediate(banner); }
+            catch (RuntimeException ignored) { }
+            banner = null;
+        }
+        if (current == this) {
+            try { restrictTo(getPackageName()); }
+            catch (RuntimeException ignored) { disableSelf(); }
+        }
+        if (callback != null) callback.accept(outcome);
+    }
+}

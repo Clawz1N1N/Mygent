@@ -88,7 +88,7 @@ try{
     })
     await page.reload()
     await page.waitForSelector('.folderRow')
-    await page.waitForFunction(()=>document.querySelector('#plugins .panelCount')?.textContent!=='?')
+    await page.waitForFunction(()=>document.querySelector('[data-panel="plugins"] .panelCount')?.textContent!=='?')
     await page.locator('.providerChip').first().waitFor()
     await page.waitForFunction(()=>document.querySelector('#providerStrip').textContent.includes('34%'))
     await page.locator('.providerChip').first().hover()

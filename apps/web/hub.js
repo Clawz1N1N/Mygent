@@ -1,7 +1,8 @@
 import {mountRegistry} from './registry.js'
 import {attachLink,mountLive,peerLabel} from './live.js'
-import {cloudTargets,transfer} from './cloud.js'
+import {cloudTargets,transfer,mountWorkspaceBackup,saveWorkspaceArchive,reviewWorkspaceArchive} from './cloud.js'
 import {installed,install,uninstall,github,inspect,digest} from './plugins.js'
+import {mountAgentImport,templateControls} from './agent-import.js'
 import {encrypt,decrypt,download,payload} from './backup.js'
 import {Peer} from './mesh.js'
 import {alertsPanel} from './alerts.js'
@@ -49,8 +50,10 @@ function backupLog(label){
   changed()
 }
 function packages(root){
-  const {box,field,button,report,finish}=section(root,'Plugins','Local SKILL.md and Wasm ABI 1. GitHub imports require a raw.githubusercontent.com URL pinned to a commit. Verify source and SHA-256.')
+  const {box,field,button,report,finish}=section(root,'Plugins','Import a package from another agent, a single SKILL.md or Wasm ABI 1. Single-file GitHub imports require a raw.githubusercontent.com URL pinned to a commit.')
   box.dataset.hub='plugins'
+  mountAgentImport(box,draw)
+  addEventListener('mygent:plugin-installed',draw)
   const file=field('Package file','file')
   file.accept='.md,.wasm'
   const url=field('Or GitHub URL','url')
@@ -67,12 +70,15 @@ function packages(root){
   function draw(){
     changed()
     list.replaceChildren()
-    for(const p of installed())button('Remove '+p.id,()=>{
-      if(confirm('Remove '+p.id+'?')){uninstall(p.id);draw()}
-    },list)
+    for(const p of installed()){
+      const row=p.kind==='skill'?templateControls(list,p):list
+      button('Remove '+p.id,()=>{
+        if(confirm('Remove '+p.id+'?')){uninstall(p.id);draw()}
+      },row)
+    }
   }
   draw()
-  node(box,'p','Use /run to inspect instructions. To share them with the model, add SKILL.md under Skills.')
+  node(box,'p','Use /run to inspect instructions, or Use once for an editable draft. Approve trusted extensions in Settings → General → Prompt extensions.')
   finish()
 }
 function sync(root,api,receive){
@@ -145,7 +151,7 @@ function sync(root,api,receive){
   finish()
 }
 function backup(root,api,receive){
-  const {box,field,button,report,finish}=section(root,'Encrypted backup','Exports all chat texts. Keys, project folders, notes and settings stay here. Keep the password of at least 12 characters to restore your history.')
+  const {box,field,button,report,finish}=section(root,'Encrypted backup','Choose a chat archive or a workspace with project context. Keep the password of at least 12 characters to restore your data.')
   box.dataset.hub='backups'
   const pass=field('Archive password','password')
   button('Save to device',async()=>{
@@ -154,23 +160,37 @@ function backup(root,api,receive){
     backupLog('Export requested')
     report('Archive generated')
   })
+  button('Save workspace to device',async()=>{
+    const archive=await saveWorkspaceArchive(pass.value)
+    download('mygent-workspace.json',archive)
+    backupLog('Workspace export requested')
+    report('Workspace archive generated')
+  })
   const file=field('Restore from file','file')
   button('Open archive',async()=>{
+    if(workspaceBusy())throw Error('Stop automatic backups or wait for the current transfer first.')
     const f=file.files[0]
     if(!f||f.size>8388608)throw Error('Choose an archive up to 8 MiB')
-    report(await receive(await decrypt(await f.text(),pass.value)))
+    const input=await f.text()
+    if(JSON.parse(input)?.format==='mygent-workspace-v1'){
+      const preview=await reviewWorkspaceArchive(input,pass.value)
+      if(!confirm(preview.summary+'\nMerge as local copies?'))return report('Import cancelled')
+      await preview.apply()
+      report('Workspace imported. Save drafts and reload to review new notes and instructions.')
+    }else report(await receive(await decrypt(input,pass.value)))
   })
   node(box,'h3','Cloud storage')
   const target=field('Service','select')
   for(const it of cloudTargets)node(target,'option',it.label).value=it.id
   const hint=node(box,'p')
   const url=field('File URL or ID')
-  const token=field('Access token · this transfer only','password')
+  const token=field('Access token · this transfer or active schedule','password')
   url.oninput=()=>{token.value=''}
   root.addEventListener('hide-hub',()=>{pass.value=token.value=url.value=''})
   target.onchange=()=>{url.value=token.value='';hint.textContent=cloudTargets[target.selectedIndex].hint}
   target.onchange()
   async function cloud(action){
+    if(workspaceBusy())throw Error('Stop automatic backups or wait for the current transfer first.')
     const opts={action,target:target.value,url:url.value.trim(),token:token.value.trim(),filename:'mygent.json',signal:AbortSignal.timeout(60000)}
     token.value=''
     if(opts.target==='s3')url.value=''
@@ -184,6 +204,7 @@ function backup(root,api,receive){
   }
   button('Upload backup',()=>cloud('put'))
   button('Restore backup',()=>cloud('get'))
+  const workspaceBusy=mountWorkspaceBackup({box,root,pass,target,url,token,backupLog})
   finish()
 }
 export async function mountHub(root,api){

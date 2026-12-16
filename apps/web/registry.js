@@ -39,18 +39,26 @@ function features(kernelReady){
     rows.push({id:'web.'+id,kind:'feature',group:'Bundled features',label,status,source:files,
       access,removable:false,...extra})
   }
-  add('files','Workspace files and terminal','file-tools.js','Private project files or a folder opened by the user. Model edits require review.')
+  add('files','Workspace files and terminal','file-tools.js, composer-tools.js','Private project files or a folder opened by the user. Model edits require review.')
   add('prompts','Prompt composition and context','prompt-context.js','Trusted plugin instructions, selected notes and recent turns.')
-  add('parallel','Parallel conversations','parallel.js','Messages between approved participants.')
+  add('parallel','Parallel conversations','parallel.js, participants.js','Messages between approved participants.')
   add('ios-lab','iOS test tools','ios-lab.js','Approved tests with an available companion.')
+  add('wda','WebDriverAgent · iOS','ios-lab.js','Requires a separately signed WebDriverAgentRunner. Local, approved test actions only.',native&&device==='iOS'?'iOS host':'iOS or paired Mac required')
+  add('livecontainer','LiveContainer · iOS','ios-lab.js','Open a user-selected guest through the installed LiveContainer application.',native&&device==='iOS'?'iOS host':'iOS required')
+  add('ios-files','iOS folder access','ios-files.js','Folders selected in the iOS document picker.',native&&device==='iOS'?'iOS host':'iOS required')
+  add('android-files','Android folder access','android-files.js','Folders selected through the Android document picker.',native&&device==='Android'?'Android host':'Android required')
+  add('android-control','Android app testing','mobile.js','Reviewed testing on selected Android development apps.',native&&device==='Android'?'Android host':'Android required')
   add('strip','Provider status','provider-strip.js','Availability and subscription quota checks.')
   add('kernel','WebAssembly kernel','kernel.js, kernel.wasm, standard.json','Resolves dependencies and checks module permissions.',kernelReady?'Loaded':'Not ready')
   add('workspace','Workspace and navigation','app.js, workspace.js, ui.js, panels.js, lang.js','Workspace preferences and local language settings.')
+  add('drafts','Unsent messages','drafts.js','Local drafts for each chat and project. No file contents or mesh uploads.')
+  add('plugin-studio','Plugin Studio','plugin-studio.js','Draft and review plugin packages before installing them.')
+  add('activity','Live task activity','activity.js','Local stop controls and opt-in status notifications.')
   add('store','Chat history','store.js','Stores conversations in this browser.',ready(globalThis.indexedDB))
   add('projects','Projects and memory','projects.js, notes.js','Local project, profile and chat notes.')
   add('skills','Skill learning','learning.js','Creates skill drafts for review.')
   add('commands','Local commands','local.js','Text and explicitly attached files, subject to kernel permissions.')
-  add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js','Local package storage and optional pinned GitHub imports.')
+  add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js, agent-import.js, agent-packages.js','Local package storage and optional pinned GitHub imports.')
   add('workflow','Agent and team workflows','workflow.js','Selected model profiles and supplied context.')
   add('profiles','Model profiles','accounts.js, providers.js','Configured providers and model requests.',
     enabled==null?'Bundled':count(enabled,'enabled profile'),{integrations:presets.map(p=>p.label)})
@@ -75,16 +83,16 @@ function features(kernelReady){
     mcpSessions?count(mcpSessions().length,'session'):'Bundled')
   add('mesh','Verified WebRTC transfer','mesh.js, pq.js','Confirmed peer transfers of chats or selected files.',
     !globalThis.RTCPeerConnection?'Unavailable':peerSessions?count(peerSessions().length,'verified peer'):'Available')
-  add('live','Live workspace','live.js','Shared turns and approved read-only operations on paired devices.',
+  add('live','Live workspace','live.js, device-plan.js, live-inbox.js, remote-console.js, desktop-test.js','Shared turns and approved read-only operations on paired devices.',
     has('#coordinator')?.value?'Remote coordinator selected':'Local coordinator')
-  add('sync','Workspace sync','workspace-sync.js, profile-sync.js','Approved profile and plugin imports on live links.')
+  add('sync','Workspace sync','workspace-sync.js, profile-sync.js, peer-files.js','Approved profile and plugin imports on live links.')
   add('key-share','API key transfer','key-share.js','One manually entered API key on a confirmed live link. Matching disabled HTTPS profile required.')
   add('direct','Local device bridge','direct.js','Paired devices on the local host.',
     peers?count(peers,'online peer'):local&&flag('data-direct')?'No online peers':'Host not detected')
   add('mobile','Native mobile bridge','mobile.js','Device information, downloads, sharing and approved screenshots.',
     native?device+' bridge':'Mobile app required',{integrations:['Android','iOS','Shizuku access request on Android']})
   add('backup','Encrypted backups','backup.js, hub.js','Export or import chat history with a password.',ready(globalThis.crypto?.subtle))
-  add('cloud','Cloud transfers','cloud.js','One requested transfer of an encrypted archive.',
+  add('cloud','Cloud transfers','cloud.js','Encrypted chat transfers and optional session-only scheduled workspace backups.',
     nav?.onLine===false?'Offline':'Bundled',{integrations:cloudTargets.map(t=>t.id)})
   add('alerts','Notifications and recovery','alerts.js','Optional system and Telegram notifications, local recovery advice.',
     globalThis.Notification?'OS permission · '+Notification.permission:'No OS notifications')

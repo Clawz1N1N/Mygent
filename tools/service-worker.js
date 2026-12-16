@@ -30,3 +30,22 @@ self.addEventListener('fetch',event=>{
     return await cache.match(url.href)||fetch(r)
   })())
 })
+
+async function activityAction(event,type){
+  const note=event.notification,data=note.data
+  if(data?.kind!=='mygent-activity'||typeof data.id!=='string')return
+  const tabs=await self.clients.matchAll({type:'window'})
+  for(const tab of tabs)if(tab.url.startsWith(scope)){
+    tab.postMessage({type,id:data.id,tag:note.tag})
+  }
+}
+self.addEventListener('notificationclick',event=>{
+  if(event.notification.data?.kind!=='mygent-activity')return
+  if(event.action==='stop'&&event.notification.data.role==='active'){
+    event.notification.close()
+    event.waitUntil(activityAction(event,'stop-activity'))
+  }else event.waitUntil(self.clients.matchAll({type:'window'}).then(tabs=>tabs.find(t=>t.url.startsWith(scope))?.focus()))
+})
+self.addEventListener('notificationclose',event=>{
+  if(event.notification.data?.role==='observer')event.waitUntil(activityAction(event,'dismiss-activity'))
+})

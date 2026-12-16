@@ -1,3 +1,5 @@
+import {activity,endActivity} from './activity.js'
+import {uid} from './store.js'
 import {node,icon} from './ui.js'
 import {describe,localBatch,visualPlan,instructions,validateActions} from './control-core.js'
 import {generate} from './providers.js'
@@ -168,6 +170,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
     else coordinates.textContent=''
   }
   function stop(){
+    if(active)endActivity(active.activityId)
     epoch++
     active?.abort();active=null
     clearTimeout(timer);clearTimeout(frameTimer)
@@ -184,11 +187,13 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   async function task(info,fn){
     if(active)return
     const local=++epoch,job=new AbortController()
+    job.activityId=uid()
+    activity(job.activityId,{title:'Computer use',status:info,stop:()=>{if(active===job)stop()}})
     active=job;status.textContent=info;paint()
     const check=()=>{if(epoch!==local)throw new DOMException('Stopped','AbortError')}
     try{await fn(job.signal,check)}
     catch(e){if(epoch===local)status.textContent=message(e)}
-    finally{if(epoch===local){active=null;paint()}}
+    finally{endActivity(job.activityId);if(epoch===local){active=null;paint()}}
   }
   async function connect(){
     await task('Connecting…',async(signal,check)=>{

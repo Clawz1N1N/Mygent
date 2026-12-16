@@ -1,3 +1,5 @@
+import {removeParticipants} from './participants.js'
+import {hasDraft,chatKey,newKey,removeDraft} from './drafts.js'
 import {$,node,icon,button} from './ui.js'
 import {t} from './lang.js'
 import {uid,transact} from './store.js'
@@ -13,6 +15,7 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
     const wrap=node('div',null,'chatRow row')
     const open=node('button')
     open.title=chat.title
+    open.classList.toggle("hasDraft",hasDraft(chatKey(chat.id)))
     open.append(node('span',chat.title))
     open.onclick=()=>openChat(chat)
     wrap.classList.toggle('active',active()===chat)
@@ -47,6 +50,8 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
     menu.append(button('trash','Delete chat',async()=>{
       if(!requireIdle()||!confirm('Delete this chat, its notes and attachments from this device?'))return
       try{if(db)await transact(db,s=>s.delete(chat.id))}catch{return onError()}
+      removeDraft(chatKey(chat.id))
+      removeParticipants(chat.id)
       chats.splice(chats.indexOf(chat),1)
       if(active()===chat)openChat(null)
       else draw()
@@ -66,6 +71,7 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
       const header=node('div',null,'row folderRow')
       const folder=node('button')
       folder.append(node('span',p.name))
+      folder.classList.toggle('hasDraft',hasDraft(newKey(p.id)))
       icon(folder,'folder')
       folder.setAttribute('aria-expanded',String(!folded.has(p.id)||!!query))
       folder.onclick=()=>{if(!folded.delete(p.id))folded.add(p.id);draw()}
@@ -110,6 +116,9 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
     for(const c of affected)c.projectId=''
     projects.splice(projects.indexOf(editing),1)
     if(draft===editing.id)draft=''
+    removeDraft(newKey(editing.id))
+    removeParticipants('draft.'+editing.id)
+    dispatchEvent(new CustomEvent('mygent:project-deleted',{detail:editing.id}))
     $('projectDialog').close()
     draw()
   }

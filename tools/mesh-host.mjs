@@ -93,7 +93,7 @@ async function remote(p,identity,path,limit=max){
 const leaseMs=20000,packetLimit=32*1024,maxPackets=128,queueLimit=2*1024**2
 const uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/
 function validPacket(packet){
-  return packet?.v===1&&['hello','progress','prompt','step','result','rejected','sync'].includes(packet.type)
+  return packet?.v===1&&['hello','progress','prompt','receipt','step','step-status','stop-request','step-stopped','cancel-step','result','rejected','sync'].includes(packet.type)
     &&Buffer.byteLength(JSON.stringify(packet))<=packetLimit
 }
 function liveSessions(peers,identity){

@@ -117,13 +117,14 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
       const chunks=[]
       for await(const chunk of req)chunks.push(chunk)
       const data=JSON.parse(Buffer.concat(chunks).toString())
-      check(shape(data,{status:[],start:['consent'],stop:['session'],act:['session','frame','actions'],frame:['session','target']}[op]))
+      check(shape(data,{status:[],start:['consent','previewOnly'],stop:['session'],act:['session','frame','actions'],frame:['session','target']}[op]))
       if(active&&active.expiresAt<=now())stop(active)
       if(op==='status')return send(200,{available:true,platform:process.platform,ttlMs,frameTtlMs})
       if(op==='start'){
         check(data.consent===true,403,'Explicit consent required.')
         check(!active,409,'Another session is active.')
-        active={worker:worker(),session:token(),expiresAt:Infinity,busy:false}
+        check(data.previewOnly===undefined||data.previewOnly===true)
+        active={worker:worker(),session:token(),expiresAt:Infinity,busy:false,previewOnly:data.previewOnly===true}
       }else{
         check(active&&data.session===active.session,403,'Invalid or expired session.')
       }
@@ -134,13 +135,13 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
       res.once('close',()=>{if(!res.writableFinished)stop(s)})
       try{
         if(op==='start'){
-          const {targets}=await s.worker.call({op})
+          const {targets}=await s.worker.call(s.previewOnly?{op,previewOnly:true}:{op})
           check(s===active,409,'Session ended.')
           check(targets.length,409,'No windows are available.')
           s.targets=new Set(targets.map(t=>t.id))
           s.expiresAt=now()+ttlMs
           s.timer=setTimeout(()=>stop(s),ttlMs).unref()
-          return send(200,{session:s.session,expiresAt:s.expiresAt,targets})
+          return send(200,{session:s.session,expiresAt:s.expiresAt,targets,...(s.previewOnly?{previewOnly:true}:{})})
         }
         if(op==='frame'){
           check(s.targets.has(data.target)&&(!s.target||s.target===data.target),403,'The window does not belong to this session.')
@@ -149,9 +150,14 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
           const issued=now()
           const {width,height,bytes}=await s.worker.call({op,target:s.target})
           check(s===active&&now()<s.expiresAt,409,'Session ended.')
+          if(s.previewOnly){
+            stop(s)
+            return send(200,bytes,'image/jpeg')
+          }
           s.frame={id:token(),issued,width,height}
           return send(200,bytes,'image/jpeg',{'X-Frame-Id':s.frame.id,'X-Frame-Width':width,'X-Frame-Height':height})
         }
+        check(!s.previewOnly,403,'Read-only window check.')
         const f=s.frame
         check(f&&data.frame===f.id&&now()-f.issued<frameTtlMs,409,'Refresh the frame before acting.')
         let actions

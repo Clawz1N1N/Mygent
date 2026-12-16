@@ -6,6 +6,7 @@ import {readFile,readdir,realpath,stat} from 'node:fs/promises'
 import {isAbsolute,resolve,join} from 'node:path'
 import {fileURLToPath,pathToFileURL} from 'node:url'
 import {bridgeFailure,codex,loginCodex} from './codex.mjs'
+import {createCopilot} from './copilot/index.mjs'
 import {antigravity} from './antigravity.mjs'
 const root=fileURLToPath(new URL('../apps/web/',import.meta.url))
 const mime={js:'text/javascript',html:'text/html; charset=utf-8',css:'text/css',svg:'image/svg+xml',wasm:'application/wasm',json:'application/json',webmanifest:'application/manifest+json',txt:'text/plain'}
@@ -22,7 +23,7 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,profiles=new Map([['',undefined]]),invoke=codex,login=loginCodex,agy=antigravity}={}){
+export async function serve({port=17349,profiles=new Map([['',undefined]]),invoke=codex,login=loginCodex,agy=antigravity,copilot=createCopilot()}={}){
   const files=new Set(await readdir(root))
   const busy=new Set()
   const app=http.createServer(async(req,res)=>{
@@ -43,33 +44,44 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
       }
       if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['x-mygent-client']!=='desktop-v1'||
         req.headers['content-type']!=='application/json')return send(403)
-      const match=/^\/bridge\/(status|codex|login|agy-status|agy-login|agy-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
+      const match=/^\/bridge\/(profiles|profile-login|status|codex|login|agy-status|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
       const id=match?.[2]||''
       const google=match?.[1].startsWith('agy-')
-      if(!match||(google?!!id:!profiles.has(id)))return send(404)
+      const github=match?.[1].startsWith('copilot-')
+      if(!match||(google||github||match[1]==='profiles'?!!id:!profiles.has(id)))return send(404)
       const size=Number(req.headers['content-length'])
       if(!Number.isInteger(size)||size>524288||size<2)return send(413)
       const chunks=[]
       for await(const chunk of req)chunks.push(chunk)
       const data=JSON.parse(Buffer.concat(chunks).toString())
-      const chat=['codex','agy-chat'].includes(match[1])
-      if(!chat&&((match[1]==='login'&&id)||JSON.stringify(data)!=='{}'))return send(400)
+      const chat=['codex','agy-chat','copilot-chat'].includes(match[1])
+      if(match[1]==='copilot-finish'){
+        if(typeof data?.ticket!=='string'||!/^[a-f0-9-]{36}$/.test(data.ticket))return send(400)
+      }else if(!chat&&((match[1]==='login'&&id)||JSON.stringify(data)!=='{}'))return send(400)
+      if(match[1]==='profiles')return send(200,{profiles:[...profiles.keys()].filter(Boolean)})
+      if(match[1]==='profile-login'&&!id)return send(400)
       let prompt
+      const model=req.headers['x-mygent-model']
+      if(model!==undefined&&(!chat||typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model)))return send(400)
       if(chat){
         if(!Array.isArray(data)||!data.length||data.some(m=>!['user','assistant','system'].includes(m?.role)||typeof m.content!=='string'))return send(400)
         prompt='Reply only to the final user request in this JSON transcript. Never use tools.\n'+JSON.stringify(data.map(({role,content})=>({role,content})))
       }
-      const lock=google?'agy:':id
+      const lock=github?'copilot:':google?'agy:':id
       if(busy.has(lock))return send(409)
       busy.add(lock)
+      const cancel=new AbortController()
+      const {signal}=cancel
+      res.once('close',()=>{if(!res.writableFinished)cancel.abort()})
       try{
-        if(google)return send(200,await agy({action:match[1].slice(4),prompt}))
+        if(github)return send(200,await copilot({action:match[1].slice(8),prompt,ticket:data.ticket,model,signal}))
+        if(google)return send(200,await agy({action:match[1].slice(4),prompt,...(chat?{signal}:{}),...(model?{model}:{})}))
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)
-        const launch=(bin,args,opts)=>spawn(bin,args,{...opts,env})
-        if(match[1]==='login')return send(200,{result:await login({launch})})
+        const launch=(bin,args,opts)=>spawn(bin,args,{...opts,env,signal})
+        if(match[1]==='login'||match[1]==='profile-login')return send(200,{result:await login({launch})})
         const details={}
-        const result=await invoke({prompt,timeout:prompt?180000:14000,launch,
+        const result=await invoke({prompt,...(model?{selection:model}:{}),timeout:prompt?180000:14000,launch,
           onDetails:d=>Object.assign(details,d)})
         send(200,{result,...details})
       }catch(e){
@@ -85,5 +97,5 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
 }
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
   const app=await serve({profiles:await loadProfiles(process.argv[2])})
-  console.log('Mygent · Codex & Antigravity · http://127.0.0.1:'+app.address().port+'/')
+  console.log('Mygent · Codex, Antigravity & GitHub Copilot · http://127.0.0.1:'+app.address().port+'/')
 }

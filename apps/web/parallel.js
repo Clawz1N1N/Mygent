@@ -3,7 +3,7 @@ import {compact} from './prompt-context.js'
 
 export function author(a){
   if(!a)return 'Mygent'
-  const source=['codex','antigravity'].includes(a.provider)?'SUBS':['local-hf','browser','ollama'].includes(a.provider)?'LOCAL':'API'
+  const source=['codex','antigravity','copilot'].includes(a.provider)?'SUBS':['local-hf','browser','ollama'].includes(a.provider)?'LOCAL':'API'
   return [...new Set([a.modelLabel||a.model,a.label,a.provider,source].filter(Boolean))].join(' · ')
 }
 

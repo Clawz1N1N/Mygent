@@ -1,4 +1,6 @@
-/** One explicitly requested transfer. No persistent credentials or background sync. */
+import {b64,un64} from './backup.js'
+const workspaceFormat='mygent-workspace-v1'
+/** Transports for explicit transfers and opt-in session-only schedules. */
 export const cloudTargets = [
   { id: 'google', label: 'Google Drive', hint: 'ID файлу для читання або заміни. Залиште порожнім для нового файлу. Потрібен токен Google Drive.' },
   { id: 'onedrive', label: 'OneDrive', hint: 'Токен Microsoft Graph. Файл у корені диска, URL залиште порожнім.' },
@@ -17,7 +19,7 @@ function checkedArchive(text) {
   }
   let archive;
   try { archive = JSON.parse(text); } catch {}
-  if (archive?.format !== 'mygent-archive-v1' || Object.keys(archive).length !== 4 ||
+  if (!['mygent-archive-v1',workspaceFormat].includes(archive?.format) || Object.keys(archive).length !== 4 ||
       !['salt', 'iv', 'ciphertext'].every(name =>
         typeof archive[name] === 'string' && /^[a-zA-Z0-9+/]+={0,2}$/.test(archive[name])) ||
       !/^[a-zA-Z0-9+/]{22}==$/.test(archive.salt) || archive.iv.length !== 16 ||
@@ -170,4 +172,198 @@ export async function transfer({ target, action, url = '', token = '', filename 
     if (error instanceof CloudError) throw error;
     throw new CloudError('Не вдалося передати копію. Перевірте з’єднання, CORS та відповідь сховища.');
   }
+}
+
+// Same PBKDF2 parameters as chat archives. A distinct authenticated format
+// prevents a workspace from being restored as a chat-only archive or vice versa.
+const utf8=new TextEncoder()
+const aad=utf8.encode(workspaceFormat)
+async function materialFor(password){
+  if(typeof password!=='string'||password.length<12)throw Error('Use a passphrase of at least 12 characters.')
+  return crypto.subtle.importKey('raw',utf8.encode(password),'PBKDF2',false,['deriveKey'])
+}
+async function archiveKey(material,salt,usage){
+  return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
+    {name:'AES-GCM',length:256},false,[usage])
+}
+async function seal(raw,material){
+  const salt=crypto.getRandomValues(new Uint8Array(16))
+  const iv=crypto.getRandomValues(new Uint8Array(12))
+  const key=await archiveKey(material,salt,'encrypt')
+  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},key,raw)
+  return checkedArchive(JSON.stringify({format:workspaceFormat,salt:b64(salt),iv:b64(iv),ciphertext:b64(new Uint8Array(encrypted))}))
+}
+
+export async function reviewWorkspaceArchive(input,password){
+  const archive=JSON.parse(checkedArchive(input))
+  if(archive.format!==workspaceFormat)throw Error('This is a chat backup. Use the chat restore controls.')
+  const material=await materialFor(password)
+  const key=await archiveKey(material,un64(archive.salt),'decrypt')
+  let data
+  try{
+    const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:un64(archive.iv),additionalData:aad},key,un64(archive.ciphertext))
+    data=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(raw))
+  }catch{throw Error('The passphrase is incorrect or the archive is damaged.')}
+  const {previewProfile}=await import('./profile-sync.js')
+  return previewProfile(data)
+}
+
+// Only the pre-existing portable allowlist can supply the plaintext. Never
+// enumerate application storage, OAuth sessions, filesystem roots or drafts.
+async function profileBytes(){
+  const {snapshotProfile}=await import('./profile-sync.js')
+  return utf8.encode(JSON.stringify(await snapshotProfile()))
+}
+
+export async function saveWorkspaceArchive(password){
+  return seal(await profileBytes(),await materialFor(password))
+}
+
+export function mountWorkspaceBackup({box,root,pass,target,url,token,backupLog}){
+  const add=(parent,tag,text)=>{
+    const el=document.createElement(tag)
+    if(text)el.textContent=text
+    parent.append(el)
+    return el
+  }
+  const panel=add(box,'details')
+  const heading=add(panel,'summary','Workspace backup and schedule')
+  add(panel,'p','Uses the archive password and storage fields above. Includes saved chats, projects, notes, instructions, skills, portable API settings and MCP addresses. Excludes files, local models, keys, login sessions and drafts. Chats and notes may themselves contain sensitive text.')
+  add(panel,'p','Use a separate destination from the chat backup. OneDrive and Dropbox use mygent-workspace.json. Google Drive needs a file ID for scheduled updates. For S3 use separate signed PUT and GET links.')
+  const every=add(add(panel,'label','Upload when data changes'),'select')
+  for(const [id,label] of [['turn','After completed turns'],['5','Every five minutes'],['15','Every fifteen minutes'],['60','Hourly'],['both','After turns and every fifteen minutes']])
+    add(every,'option',label).value=id
+  add(panel,'p','Starting uploads immediately and keeps this destination, access token and a non-exportable encryption key in memory for this tab. Closing or reloading ends the schedule. The OS may suspend background work. Stop before changing destinations.')
+  const controls=add(panel,'div')
+  const status=add(panel,'output','Automatic backups off')
+  status.setAttribute('role','status')
+  const report=message=>{status.textContent=message}
+  const button=(label,fn)=>{
+    const el=add(controls,'button',label)
+    el.type='button'
+    el.onclick=()=>fn()
+    return el
+  }
+  let session=null,manual=null
+  const start=button('Start automatic backup',()=>begin(true))
+  const stopButton=button('Stop automatic backup',()=>stop())
+  const once=button('Upload workspace',()=>begin(false))
+  const restore=button('Review cloud workspace',()=>readCloud())
+  function draw(){
+    const active=!!session||!!manual
+    start.disabled=once.disabled=restore.disabled=every.disabled=active
+    target.disabled=url.disabled=token.disabled=active
+    heading.textContent='Workspace backup and schedule'+(session?.scheduled?' · '+session.label+' · active':'')
+    stopButton.hidden=!session
+  }
+  function options(){
+    return {target:target.value,url:url.value.trim(),token:token.value.trim(),filename:'mygent-workspace.json'}
+  }
+  function clear(){
+    token.value=pass.value=''
+    if(target.value==='s3')url.value=''
+  }
+  function stop(message='Automatic backups off'){
+    const s=session
+    if(!s)return
+    session=null
+    clearTimeout(s.after)
+    clearInterval(s.timer)
+    s.controller?.abort()
+    s.config=null
+    s.material=null
+    draw()
+    report(message)
+  }
+  function enqueue(){
+    const s=session
+    if(!s||!s.scheduled||!['turn','both'].includes(s.frequency))return
+    clearTimeout(s.after)
+    s.after=setTimeout(()=>run(s),8000)
+  }
+  async function run(s){
+    if(!s||session!==s)return
+    if(s.controller){s.queued=true;return}
+    const controller=s.controller=new AbortController()
+    const signal=controller.signal
+    const timeout=setTimeout(()=>controller.abort(),90000)
+    try{
+      const raw=await profileBytes()
+      signal.throwIfAborted()
+      const fingerprint=b64(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)))
+      if(s.last===fingerprint)return
+      const body=await seal(raw,s.material)
+      signal.throwIfAborted()
+      if(session!==s)return
+      report('Uploading encrypted workspace to '+s.label+'…')
+      const result=await transfer({...s.config,action:'put',body,signal})
+      if(session!==s)return
+      s.last=fingerprint
+      backupLog('Workspace · '+s.label)
+      const msg=s.label+' · '+new Date().toLocaleString()+' · '+result
+      if(s.scheduled)report('Automatic backup active · '+msg)
+      else stop(msg)
+    }catch(error){
+      if(session===s)stop('Backup stopped · '+(signal.aborted?'Transfer timed out.':error.message))
+    }finally{
+      clearTimeout(timeout)
+      s.controller=null
+      if(s.queued&&session===s){s.queued=false;queueMicrotask(()=>run(s))}
+    }
+  }
+  async function begin(scheduled){
+    if(session||manual)return
+    const config=options()
+    const label=cloudTargets.find(t=>t.id===config.target).label
+    const frequency=every.value
+    const cadence=every.selectedOptions[0].textContent
+    let destination
+    try{
+      if(config.target==='google'){
+        if(scheduled&&!config.url)throw Error('Upload a workspace once first, then enter its Google Drive ID.')
+        destination=config.url||'new file'
+      }else if(['onedrive','dropbox'].includes(config.target))destination=config.filename
+      else destination=checkedUrl(config.url,config.target!=='s3').origin+' · selected file'
+    }catch(error){report(error.message);return}
+    if(!confirm((scheduled?'Start automatic encrypted backups in this tab? '+cadence+'.':'Upload an encrypted workspace now?')+
+      '\n'+label+' · '+destination+'\nThis can replace the selected file. Include all saved chats, projects, notes, skills, instructions and portable settings?'))return
+    const s=session={scheduled,frequency,label,config}
+    draw()
+    try{
+      const key=materialFor(pass.value)
+      clear()
+      const material=await key
+      if(session!==s)return
+      s.material=material
+      if(scheduled&&frequency!=='turn')
+        s.timer=setInterval(()=>run(s),60000*(frequency==='both'?15:Number(frequency)))
+      await run(s)
+    }catch(error){if(session===s)stop(error.message)}
+  }
+  async function readCloud(){
+    if(session||manual)return
+    const config=options()
+    const password=pass.value
+    if(password.length<12){report('Enter the original archive password.');return}
+    manual=new AbortController()
+    const {signal}=manual
+    const timeout=setTimeout(()=>manual?.abort(),60000)
+    draw();clear()
+    try{
+      report('Reading encrypted workspace…')
+      const input=await transfer({...config,action:'get',signal})
+      const preview=await reviewWorkspaceArchive(input,password)
+      signal.throwIfAborted()
+      if(!confirm(preview.summary+'\nMerge this workspace as local copies?')){report('Import cancelled');return}
+      await preview.apply()
+      report('Imported. Save drafts and reload to review imported notes and instructions.')
+      if(confirm('Reload now? Save any unsent work first. Live connections will close.'))location.reload()
+    }catch(error){report(signal.aborted?'Read cancelled or timed out.':error.message)}
+    finally{clearTimeout(timeout);manual=null;draw()}
+  }
+  draw()
+  window.addEventListener('mygent:turn-complete',enqueue)
+  window.addEventListener('pagehide',()=>{stop();manual?.abort();clear()})
+  root.addEventListener('hide-hub',()=>manual?.abort())
+  return ()=>!!session||!!manual
 }

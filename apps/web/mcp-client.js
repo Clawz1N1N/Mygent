@@ -6,19 +6,151 @@ const saved=()=>{try{return JSON.parse(localStorage.getItem(storageKey)||'[]')}c
 const changed=()=>dispatchEvent(new Event('mygent:status'))
 export const connected=()=>[...sessions.values()].map(s=>s.url.host+' · '+s.tools.length+' tools')
 
+// Grants refer to actual in-memory session and tool objects. Neither the
+// endpoint nor the saved address can grant permissions to a new connection.
+const grants=new Set(),lifetime=15*60*1000
+const valid=grant=>grants.has(grant)&&Date.now()<grant.until&&
+  sessions.get(grant.client.url.href)===grant.client&&grant.client.tools.includes(grant.tool)
+const object=v=>!!v&&typeof v==='object'&&!Array.isArray(v)
+const bytes=s=>new TextEncoder().encode(s).length
+const visible=s=>s.replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu,
+  c=>'\\u'+c.charCodeAt(0).toString(16).padStart(4,'0'))
+const refreshGrants=()=>dispatchEvent(new Event('mygent:mcp-grants'))
+function revoke(client,tool){
+  for(const grant of grants){
+    if(client&&grant.client!==client||tool&&grant.tool!==tool)continue
+    grants.delete(grant)
+    clearTimeout(grant.expiry)
+    grant.controller.abort()
+  }
+  refreshGrants()
+}
+addEventListener('pagehide',()=>revoke())
+
+function review(title,reason,text,buttonLabel,signal){
+  return new Promise(resolve=>{
+    if(signal?.aborted)return resolve(false)
+    const dialog=node('dialog')
+    dialog.setAttribute('aria-label',title)
+    const deny=node('button','Decline'),approve=node('button',buttonLabel,'primary push')
+    const row=node('div',null,'row'),preview=node('pre',visible(text))
+    preview.dir='ltr'
+    preview.tabIndex=0
+    deny.autofocus=true
+    const cancel=()=>dialog.close()
+    deny.onclick=cancel
+    approve.onclick=()=>dialog.close('allow')
+    row.append(deny,approve)
+    dialog.append(node('h2',title),node('p',reason),preview,row)
+    dialog.onclose=()=>{
+      signal?.removeEventListener('abort',cancel)
+      dialog.remove()
+      resolve(!signal?.aborted&&dialog.returnValue==='allow')
+    }
+    document.body.append(dialog)
+    dialog.showModal()
+    signal?.addEventListener('abort',cancel,{once:true})
+  })
+}
+
+async function grantTool(client,tool){
+  if(!tool||!/^[a-zA-Z0-9._-]{1,128}$/.test(tool.name)||!object(tool.inputSchema)||
+     tool.inputSchema.type!=='object')throw Error('Agent tools need a short tool name and an object input schema.')
+  const info={name:tool.name,inputSchema:tool.inputSchema}
+  if(typeof tool.description==='string')info.description=tool.description.slice(0,500)
+  const json=JSON.stringify(info)
+  if(bytes(json)>8192||client.privateData(json))throw Error('Tool metadata cannot be shared. Use the manual client.')
+  if(!await review('Offer an MCP tool to Agent mode?',client.url.href+
+    ' · The selected models may receive these untrusted schema details for 15 minutes in this tab. Each call and each returned result needs separate approval.',
+    JSON.stringify(info,null,2),'Offer for 15 minutes'))return
+  if(sessions.get(client.url.href)!==client||!client.tools.includes(tool)||client.refreshing)throw Error('Connection changed. Review again.')
+  revoke(client,tool)
+  if(grants.size>=8||[...grants].reduce((n,g)=>n+bytes(JSON.stringify(g.info)),bytes(json))>12000)
+    throw Error('Revoke another tool first. At most eight tools and 12 KB of shared metadata.')
+  const grant={client,tool,info,until:Date.now()+lifetime,controller:new AbortController()}
+  grants.add(grant)
+  grant.expiry=setTimeout(()=>{if(grants.has(grant))revoke(client,tool)},lifetime)
+  refreshGrants()
+}
+
+function resultPreview(result){
+  if(!object(result))return null
+  const parts=(Array.isArray(result.content)?result.content:[]).filter(p=>p?.type==='text'&&typeof p.text==='string')
+    .map(p=>p.text)
+  if(typeof result.text==='string')parts.push(result.text)
+  if(object(result.structuredContent))parts.push(JSON.stringify(result.structuredContent))
+  if(!parts.length)return null
+  const text=visible((result.isError?'MCP tool reported an error.\n':'')+parts.join('\n'))
+  return text.length<=10000?text:text.slice(0,9950)+'\n[Remaining output omitted]'
+}
+
+// Snapshot aliases once per Agent request. A later grant cannot reactivate
+// an earlier prompt's tool ID. Never automatically replay a tools/call.
+export function agentMcp(){
+  const entries=[...grants].filter(valid)
+  if(!entries.length)return null
+  const tools=new Map(entries.map((g,i)=>['t'+(i+1),g]))
+  const blocked=new Set()
+  return {
+    instructions:JSON.stringify([...tools].map(([id,g])=>({id,...g.info}))),
+    async invoke(action,signal){
+      signal?.throwIfAborted()
+      const grant=tools.get(action?.id)
+      if(!grant||!valid(grant)||blocked.has(grant))return 'MCP permission unavailable. Do not retry.'
+      const {client,tool}=grant
+      if(action.tool!=='mcp'||!object(action.arguments))return 'Invalid MCP request. Use an arguments object.'
+      const json=JSON.stringify(action.arguments)
+      if(bytes(json)>16384||client.privateData(json))return 'Arguments cannot be submitted.'
+      const args=JSON.parse(json)
+      const required=tool.inputSchema.required
+      if(Array.isArray(required)&&required.some(k=>!Object.hasOwn(args,k)))return 'Required arguments missing.'
+      const cancelled=signal?AbortSignal.any([grant.controller.signal,signal]):grant.controller.signal
+      const name=tool.name+' on '+client.url.href
+      blocked.add(grant)
+      const approved=await review('Run this MCP tool?',name+
+        ' · Review every argument. This action may change external data. Only one call will be made.',
+        JSON.stringify(args,null,2),'Run once',cancelled)
+      signal?.throwIfAborted()
+      if(!approved||!valid(grant))return 'MCP call declined or permission revoked. Do not retry.'
+      let result
+      try{result=await client.call(tool.name,args,cancelled)}
+      catch{
+        signal?.throwIfAborted()
+        return 'MCP call failed or was interrupted. The effect is unknown. Do not retry.'
+      }
+      signal?.throwIfAborted()
+      if(!valid(grant))return 'Permission expired after the MCP call. Output withheld.'
+      const text=resultPreview(result)
+      if(!text||client.privateData(text))return 'MCP call returned no shareable text. Do not retry.'
+      const share=await review('Share this result with the model?',name+
+        ' · The call already ran. Review this untrusted text before sending it. Non-text attachments and metadata are excluded.',
+        text,'Share once',cancelled)
+      signal?.throwIfAborted()
+      if(!share||!valid(grant))return 'MCP call finished. Output withheld. Do not retry.'
+      blocked.delete(grant)
+      return text
+    }
+  }
+}
+
 export async function connectMcp(address,token,request=fetch){
   const url=new URL(address)
   if(url.username||url.password||url.hash||url.search||
     !(url.protocol==='https:'||url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))throw Error('Use HTTPS or a local HTTP endpoint without credentials or query parameters.')
-  let id=0,session,version='2025-06-18'
-  async function send(method,params={},notify=false){
+  let id=0,session,client,version='2025-06-18'
+  const closed=new AbortController()
+  async function send(method,params={},notify=false,cancellation){
+    const signals=[closed.signal,AbortSignal.timeout(30000)]
+    if(cancellation)signals.push(cancellation)
+    const signal=AbortSignal.any(signals)
+    signal.throwIfAborted()
     const headers={'Content-Type':'application/json',Accept:'application/json, text/event-stream'}
     if(session)headers['Mcp-Session-Id']=session
     if(method!=='initialize')headers['MCP-Protocol-Version']=version
     if(token)headers.Authorization='Bearer '+token
     const msg={jsonrpc:'2.0',method,params}
     if(!notify)msg.id=++id
-    const res=await request(url,{method:'POST',headers,redirect:'error',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000),body:JSON.stringify(msg)})
+    const res=await request(url,{method:'POST',headers,redirect:'error',cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal,body:JSON.stringify(msg)})
     if(!res.ok)throw Error('MCP HTTP '+res.status)
     if(notify){await res.body?.cancel();return}
     if(method==='initialize')session=res.headers.get('Mcp-Session-Id')
@@ -38,6 +170,10 @@ export async function connectMcp(address,token,request=fetch){
           const data=stream?chunk.split(/\r?\n/).filter(v=>v.startsWith('data:')).map(v=>v.slice(5)).join('\n'):chunk
           if(!data)continue
           const result=JSON.parse(data)
+          if(client&&result?.method==='notifications/tools/list_changed'){
+            client.tools=[]
+            revoke(client)
+          }
           if(result.jsonrpc!=='2.0'||result.id!==msg.id)continue
           if(result.error)throw Error(result.error.message||'MCP error')
           return result.result
@@ -50,18 +186,45 @@ export async function connectMcp(address,token,request=fetch){
   if(!['2025-03-26','2025-06-18','2025-11-25'].includes(init.protocolVersion))throw Error('Unsupported MCP version')
   version=init.protocolVersion
   await send('notifications/initialized',{},true)
-  const client={url,tools:[],async refresh(){
-    const tools=[]
-    let cursor
-    for(let page=0;page<50;page++){
-      const result=await send('tools/list',cursor?{cursor}:{})
-      if(!Array.isArray(result.tools)||!result.tools.every(t=>typeof t.name==='string'))throw Error('Invalid MCP tool list')
-      tools.push(...result.tools)
-      if(!result.nextCursor){client.tools=tools;return}
-      cursor=result.nextCursor
+  client={url,tools:[],refreshing:false,
+    privateData:text=>[token,session,url.href].some(secret=>secret&&
+      (text.includes(secret)||text.includes(JSON.stringify(secret).slice(1,-1)))),
+    close(){
+      closed.abort()
+      client.tools=[]
+      revoke(client)
+    },
+    async refresh(){
+      if(client.refreshing)throw Error('Refresh already in progress.')
+      client.refreshing=true
+      client.tools=[]
+      revoke(client)
+      try{
+        const tools=[],names=new Set()
+        let cursor
+        for(let page=0;page<50;page++){
+          const result=await send('tools/list',cursor?{cursor}:{})
+          if(!Array.isArray(result.tools))throw Error('Invalid MCP tool list')
+          for(const tool of result.tools){
+            if(!tool||typeof tool.name!=='string'||!tool.name||names.has(tool.name))throw Error('Invalid or duplicate MCP tool name')
+            names.add(tool.name)
+            tools.push(tool)
+          }
+          if(!result.nextCursor){client.tools=tools;return}
+          cursor=result.nextCursor
+        }
+        throw Error('Too many tool pages')
+      }finally{client.refreshing=false}
+    },
+    async call(name,args,signal){
+      if(client.refreshing||!client.tools.some(t=>t.name===name))throw Error('MCP tool unavailable.')
+      try{return await send('tools/call',{name,arguments:args},false,signal)}
+      catch(error){
+        revoke(client)
+        throw error
+      }
     }
-    throw Error('Too many tool pages')
-  },call:(name,args)=>send('tools/call',{name,arguments:args})}
+  }
   await client.refresh()
   return client
 }
@@ -78,7 +241,7 @@ export function manageMcp(){
     dialog.append(label)
     return input
   }
-  dialog.append(header,node('p','Streamable HTTP · Connect only to trusted servers. Credentials stay in this tab. Tool results are displayed here.'))
+  dialog.append(header,node('p','Streamable HTTP · Connect only to trusted servers. Credentials stay in this tab. Agent mode receives only the tools you explicitly offer.'))
   const url=field('Server URL','url'),token=field('Bearer token (optional)','password')
   const list=node('div'),output=node('pre'),catalog=node('select')
   const save=node('label','Remember address for workspace sync (token excluded)')
@@ -106,14 +269,39 @@ export function manageMcp(){
     output.textContent='Connecting…'
     try{output.textContent=await fn()||''}catch(e){output.textContent=e.message}finally{b.disabled=false}
   }
+  let updateLabels=[]
+  const update=()=>{for(const show of updateLabels)show()}
+  addEventListener('mygent:mcp-grants',update)
   function draw(){
+    updateLabels=[]
     list.replaceChildren()
     for(const [key,client] of sessions){
       const select=node('select'),args=node('textarea'),schema=node('pre')
       select.setAttribute('aria-label','Tool')
       args.setAttribute('aria-label','JSON arguments')
       for(const tool of client.tools)select.add(new Option(tool.name,tool.name))
-      select.onchange=()=>{schema.textContent=JSON.stringify(client.tools[select.selectedIndex]?.inputSchema,null,2)||'';args.value='{}'}
+      const offer=node('button','Offer to Agent'),status=node('small')
+      const selected=()=>client.tools[select.selectedIndex]
+      const currentGrant=()=>[...grants].find(g=>g.client===client&&g.tool===selected()&&valid(g))
+      function show(){
+        const grant=currentGrant()
+        offer.disabled=!selected()||client.refreshing
+        offer.textContent=grant?'Revoke Agent access':'Offer to Agent'
+        status.textContent=grant?'Agent access until '+new Date(grant.until).toLocaleTimeString()+' · This tab only':
+          'Manual only · Agent access expires after 15 minutes, refresh or disconnect.'
+      }
+      updateLabels.push(show)
+      offer.onclick=()=>run(offer,async()=>{
+        const tool=selected()
+        if(currentGrant())revoke(client,tool)
+        else await grantTool(client,tool)
+        show()
+      })
+      select.onchange=()=>{
+        schema.textContent=visible(JSON.stringify(selected()?.inputSchema,null,2)||'')
+        args.value='{}'
+        show()
+      }
       select.onchange()
       const call=node('button','Run tool'),disconnect=node('button','Disconnect'),check=node('button','Refresh')
       call.disabled=!select.length
@@ -122,11 +310,19 @@ export function manageMcp(){
         if(!params||Array.isArray(params)||typeof params!=='object')throw Error('Enter a JSON object')
         if(confirm('Run '+select.value+' on '+key+' with these arguments?\n'+args.value))return JSON.stringify(await client.call(select.value,params),null,2)
       })
-      check.onclick=()=>run(check,async()=>{try{await client.refresh()}catch(e){sessions.delete(key);throw e}finally{draw()}})
-      disconnect.onclick=()=>{sessions.delete(key);draw()}
+      check.onclick=()=>run(check,async()=>{try{await client.refresh()}catch(e){
+        if(sessions.get(key)===client)sessions.delete(key)
+        client.close()
+        throw e
+      }finally{draw()}})
+      disconnect.onclick=()=>{
+        if(sessions.get(key)===client)sessions.delete(key)
+        client.close()
+        draw()
+      }
       const row=node('div',null,'row')
       row.append(call,check,disconnect)
-      list.append(node('h3',key),select,schema,args,row)
+      list.append(node('h3',key),select,schema,offer,status,args,row)
     }
     changed()
   }
@@ -135,16 +331,21 @@ export function manageMcp(){
     const key=token.value
     token.value=''
     const client=await connectMcp(url.value,key)
+    if(!dialog.open){client.close();return}
     if(remember.checked){
       localStorage.setItem(storageKey,JSON.stringify([...new Set([...saved(),client.url.href])]))
       options()
     }
+    sessions.get(client.url.href)?.close()
     sessions.set(client.url.href,client)
     draw()
   })
   dialog.append(connect,list,output)
   document.body.append(dialog)
-  dialog.onclose=()=>dialog.remove()
+  dialog.onclose=()=>{
+    removeEventListener('mygent:mcp-grants',update)
+    dialog.remove()
+  }
   draw()
   dialog.showModal()
 }

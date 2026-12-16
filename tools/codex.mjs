@@ -93,7 +93,7 @@ export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
 }
 
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
-export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetails } = {}) {
+export async function codex({ prompt, selection, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
   const child = launch(codexBinary(), [
     'app-server', '--stdio',
@@ -136,7 +136,7 @@ export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetai
 
   try {
     await request('initialize', {
-      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.2.0' }, capabilities: null,
+      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.3.0' }, capabilities: null,
     });
     send({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
@@ -153,7 +153,7 @@ export async function codex({ prompt, launch = spawn, timeout = 180_000, onDetai
     }
 
     const { thread, model } = await request('thread/start', {
-      ephemeral: true, modelProvider: 'openai', sandbox: 'read-only', approvalPolicy: 'never',
+      ...(selection?{model:selection}:{}), ephemeral: true, modelProvider: 'openai', sandbox: 'read-only', approvalPolicy: 'never',
       developerInstructions: 'Reply to the supplied text only. Do not use tools or inspect files.',
     });
     const { turn } = await request('turn/start', {

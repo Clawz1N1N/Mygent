@@ -1,7 +1,7 @@
 """Prepare a clean, pinned Xcode workspace for manual signing and testing."""
+import argparse
 from pathlib import Path
 from subprocess import PIPE, run
-import sys
 import xml.etree.ElementTree as ET
 
 REVISION = "532b093ce86376ad0130d225a8a122171564b38e"
@@ -21,7 +21,24 @@ def configure(scheme):
     tree.write(scheme, encoding="UTF-8", xml_declaration=True)
 
 
-def prepare(folder):
+def make_workspace(folder, mygent, wda):
+    """Reference two independent projects rather than copying signed products."""
+    document = ET.Element("Workspace", version="1.0")
+    for project in (mygent, wda):
+        path = project.resolve(strict=True)
+        if path.suffix != ".xcodeproj" or not (path / "project.pbxproj").is_file():
+            raise ValueError("Generate the Mygent and WebDriverAgent projects first")
+        ET.SubElement(document, "FileRef", location="absolute:" + str(path))
+    workspace = folder / "MygentLab.xcworkspace"
+    workspace.mkdir()
+    ET.ElementTree(document).write(workspace / "contents.xcworkspacedata",
+                                   encoding="UTF-8", xml_declaration=True)
+    return workspace
+
+
+def prepare(folder, mygent=None):
+    if mygent and not (mygent / "project.pbxproj").is_file():
+        raise ValueError("Run XcodeGen in apps/ios first")
     folder.mkdir()
     def git(*args):
         return run(["git", *args], cwd=folder, check=True, text=True, stdout=PIPE).stdout.strip()
@@ -36,10 +53,14 @@ def prepare(folder):
     project = folder / "packages/webdriveragent/WebDriverAgent.xcodeproj"
     configure(project / "xcshareddata/xcschemes/WebDriverAgentRunner.xcscheme")
     print("Open in Xcode, review loopback settings and select your development team")
-    print(project.resolve())
+    print((make_workspace(folder, mygent, project) if mygent else project).resolve())
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: python3 apps/ios/prepare_wda.py NEW_DIRECTORY")
-    prepare(Path(sys.argv[1]).expanduser())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("new_directory", type=Path)
+    parser.add_argument("--with-mygent", action="store_true",
+                        help="Create a combined workspace including apps/ios/Mygent.xcodeproj")
+    args = parser.parse_args()
+    mygent = Path(__file__).resolve().parent / "Mygent.xcodeproj"
+    prepare(args.new_directory.expanduser(), mygent if args.with_mygent else None)

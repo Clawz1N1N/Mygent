@@ -1,0 +1,234 @@
+// Foreign manifests describe data only. They cannot select an interpreter,
+// contact another repository or grant access to the local computer.
+import {digest,github} from './plugins.js'
+
+const encoder=new TextEncoder()
+const record=o=>o&&typeof o==='object'&&!Array.isArray(o)
+const safe=path=>typeof path==='string'&&path.length<=500&&
+  !/[\x00-\x1f\x7f\\:?#%\u202a-\u202e\u2066-\u2069]/u.test(path)&&
+  path.split('/').every(p=>p&&p!=='.'&&p!=='..')
+const excluded=/(^|\/)(\.git|node_modules|\.venv|__pycache__|vendor|dist|build|target|\.env|credentials|secrets)(\/|$)/i
+
+export function localSource(files){
+  const entries=[]
+  if(!files.length||files.length>20000)throw Error('Choose a folder or files (up to 20,000 entries).')
+  const root=files[0].webkitRelativePath?.split('/')[0]||''
+  for(const file of files){
+    const rel=file.webkitRelativePath
+    if(root&&!rel?.startsWith(root+'/'))throw Error('Choose one folder at a time.')
+    const path=root?rel.slice(root.length+1):file.name
+    entries.push({path,size:file.size,read:async()=>file})
+  }
+  return {name:root||'local',source:'Local files',entries}
+}
+
+async function gitJson(url){
+  const response=await fetch(url,{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(30000)})
+  if(!response.ok)throw Error('GitHub HTTP '+response.status+'. For a private or rate-limited repository, choose a local folder.')
+  const reader=response.body.getReader(),chunks=[]
+  let total=0
+  while(true){
+    const {done,value}=await reader.read()
+    if(done)break
+    total+=value.length
+    if(total>6*1024*1024){await reader.cancel();throw Error('Large repository. Choose a local plugin folder instead.')}
+    chunks.push(value)
+  }
+  return JSON.parse(await new Blob(chunks).text())
+}
+
+export async function repositorySource(input){
+  const match=/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/([a-f\d]{40})(?:\/(.*?))?)?\/?$/i.exec(input.trim())
+  if(!match||!safe(match[1]+'/'+match[2])||(match[4]&&!safe(match[4])))
+    throw Error('Enter a public https://github.com/owner/repo or /tree/<full commit SHA>/folder URL.')
+  const repo=match[1]+'/'+match[2]
+  const api='https://api.github.com/repos/'+repo
+  const commit=match[3]||(await gitJson(api+'/commits/HEAD')).sha
+  if(!/^[a-f0-9]{40}$/i.test(commit))throw Error('No valid GitHub revision.')
+  const prefix=match[4]?match[4]+'/':''
+  const tree=await gitJson(api+'/git/trees/'+commit+'?recursive=1')
+  if(tree.truncated||!Array.isArray(tree.tree))throw Error('Incomplete GitHub listing. Import a local folder instead.')
+  const entries=[]
+  for(const item of tree.tree){
+    if(item.type!=='blob'||!['100644','100755'].includes(item.mode)||!item.path.startsWith(prefix))continue
+    const path=item.path.slice(prefix.length)
+    if(!safe(path))continue
+    entries.push({path,size:item.size,read:()=>github('https://raw.githubusercontent.com/'+repo+'/'+commit+'/'+item.path.split('/').map(encodeURIComponent).join('/'))})
+  }
+  return {name:match[4]?.split('/').at(-1)||match[2],source:repo+' @ '+commit,entries}
+}
+
+const families={claude:'Claude Code',codex:'Codex',hermes:'Hermes',cursor:'Cursor',antigravity:'Antigravity',kimi:'Kimi',devin:'Devin',muse:'Muse'}
+function manifest(path){
+  const named=/(^|\/)\.(claude|codex|hermes|cursor|antigravity|kimi|devin|muse)-plugin\/plugin\.(json|ya?ml)$/i.exec(path)
+  if(named)return {family:families[named[2].toLowerCase()],root:path.slice(0,named.index+(named[1]?1:0))}
+  const generic=/(^|\/)(plugin\.ya?ml|plugin\.json|gemini-extension\.json|opencode\.jsonc?)$/i.exec(path)
+  if(generic)return {family:/^opencode/i.test(generic[2])?'OpenCode':/^gemini/i.test(generic[2])?'Gemini':/ya?ml$/i.test(path)?'Hermes':'Plugin',root:path.slice(0,generic.index+(generic[1]?1:0))}
+}
+function standardKind(path){
+  if(/(^|\/)SKILL\.md$/i.test(path))return 'skill'
+  if(/(^|\/)(\.?mcp\.jsonc?|config\.toml)$/i.test(path))return 'config'
+  if(/(^|\/)(AGENTS|CLAUDE|GEMINI|SOUL|copilot-instructions)\.md$/i.test(path))return 'instructions'
+  if(/(^|\/)agents?\/.+\.(md|toml)$/i.test(path)||/\.agent\.md$/i.test(path))return 'agent'
+  if(/(^|\/)(commands?|prompts|workflows)\/.+\.(md|toml)$/i.test(path)||/\.prompt\.md$/i.test(path))return 'command'
+  if(/(^|\/)(\.cursor\/rules|\.claude\/rules|\.windsurf\/rules)\/.+\.mdc?$/i.test(path)||/\.instructions\.md$/i.test(path))return 'rule'
+}
+function jsonConfig(text,path){
+  if(path.endsWith('.jsonc'))text=text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
+    v=>v.startsWith('"')?v:' ').replace(/"(?:\\.|[^"\\])*"|,(?=\s*[\]}])/g,v=>v===','?'':v)
+  const data=JSON.parse(text)
+  if(!record(data))throw Error('Expected a JSON object')
+  return data
+}
+function scalar(text,key,sep=':'){
+  const raw=new RegExp('^'+key+'[ \\t]*'+sep+'[ \\t]*(.*)$','m').exec(text)?.[1].trim()||''
+  if(raw.startsWith('"'))try{return JSON.parse(raw)}catch{}
+  return raw.replace(/^(['"])(.*)\1$/,'$2')
+}
+function tomlText(text,key){
+  const block=new RegExp('^'+key+'[ \\t]*=[ \\t]*("""|\\x27\\x27\\x27)([\\s\\S]*?)\\1','m').exec(text)
+  return block?block[2].trim():scalar(text,key,'=')
+}
+function markdown(text){
+  const first=/^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(text)
+  if(!first)return {body:text}
+  return {name:scalar(first[1],'name'),description:scalar(first[1],'description'),body:text.slice(first[0].length)}
+}
+function slug(text){
+  return text.toLowerCase().replace(/[^a-z0-9_.-]+/g,'-').replace(/^[.-]+|[.-]+$/g,'')||'item'
+}
+function safeMcp(raw){
+  if(typeof raw!=='string'||raw.length>512||/[?#\\\s{}$]/.test(raw))return
+  try{
+    const u=new URL(raw)
+    if(u.username||u.password||!(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname)))return
+    if(/(?:^|\/)(?:sk-|ghp_|token\/|key\/|[a-z0-9_-]{32,})/i.test(decodeURIComponent(u.pathname)))return
+    return u.href
+  }catch{}
+}
+
+// Resolve conventional layouts and explicit relative paths inside the chosen
+// tree. Multiple manifests in one package share the same files.
+export async function scanPackage({name,source,entries}){
+  const warnings=[],items=[],servers=[],packages=[],locations=[],roots=new Map()
+  const available=new Map()
+  let budget=0,count=0
+  const warn=message=>{if(warnings.length<80)warnings.push(message)}
+  for(const entry of entries){
+    if(!safe(entry.path)||excluded.test(entry.path))continue
+    if(available.has(entry.path))throw Error('Duplicate path. Select a single plugin folder.')
+    available.set(entry.path,entry)
+  }
+  const read=async path=>{
+    const entry=available.get(path)
+    if(!Number.isInteger(entry.size)||entry.size<0||entry.size>262144){warn('Skipped oversized file · '+path);return}
+    budget+=entry.size
+    if(++count>192||budget>4194304)throw Error('Select a smaller plugin folder (192 inputs and 4 MiB maximum).')
+    const file=await entry.read()
+    if(file.size!==entry.size)throw Error('Source changed during review. Scan again.')
+    const raw=await file.arrayBuffer()
+    let text
+    try{text=new TextDecoder('utf-8',{fatal:true}).decode(raw).replaceAll('\r\n','\n').trim()}
+    catch{warn('Skipped non UTF-8 data · '+path);return}
+    if(!text||text.includes('\0')){warn('Skipped empty or binary file · '+path);return}
+    return {text,hash:await digest(raw)}
+  }
+  const addServer=(id,value,path)=>{
+    if(servers.length>=128)throw Error('Too many MCP endpoints. Select a smaller package.')
+    const url=record(value)&&!value.command&&value.type!=='local'&&safeMcp(value.url)
+    if(!url){warn('Unsupported or sensitive MCP configuration skipped · '+path);return}
+    if(!servers.some(s=>s.url===url))servers.push({name:id.slice(0,96),url,path})
+  }
+  const addServers=(config,path)=>{
+    const map=config.mcpServers??config.mcp??(standardKind(path)==='config'?config:null)
+    if(record(map))for(const [id,value] of Object.entries(map))addServer(id,value,path)
+  }
+  const addText=async(path,kind,data,raw)=>{
+    const body=typeof data.body==='string'?data.body.trim():''
+    if(!body||items.length>=128){warn('Skipped empty or excess item · '+path);return}
+    const title=typeof data.name==='string'&&data.name||path.split('/').at(-1).replace(/\.(mdc?|toml)$/i,'')
+    const origin=[...roots.keys()].filter(root=>path.startsWith(root)).sort((a,b)=>b.length-a.length)[0]
+    const prefix=roots.get(origin)||name
+    const tail=slug(title==='SKILL'?path.split('/').at(-2)||name:title)
+    const id='ext.'+slug(prefix).slice(0,24)+'.'+kind+'.'+tail.slice(0,31)+'.'+(await digest(encoder.encode(path))).slice(0,12)
+    const description=(typeof data.description==='string'&&data.description||kind+' · '+path).slice(0,600)
+    const normalized='---\nname: '+id+'\ndescription: '+JSON.stringify(description)+'\n---\n'+body
+    if(encoder.encode(normalized).length>262144){warn('Normalized text exceeds 256 KiB · '+path);return}
+    items.push({id,kind,title:title.slice(0,128),description,body,path,source,sourceHash:raw.hash,normalized})
+  }
+  for(const path of available.keys()){
+    const info=manifest(path)
+    if(!info)continue
+    const raw=await read(path)
+    if(!raw)continue
+    const yaml=/ya?ml$/i.test(path)
+    let config
+    try{config=yaml?{name:scalar(raw.text,'name'),version:scalar(raw.text,'version')}:jsonConfig(raw.text,path)}
+    catch{warn('Cannot parse manifest · '+path);continue}
+    const packageName=typeof config.name==='string'&&config.name||info.root.split('/').at(-2)||name
+    const version=typeof config.version==='string'?config.version:''
+    packages.push({family:info.family,name:packageName.slice(0,128),version:version.slice(0,48),path,hash:raw.hash})
+    if(!roots.has(info.root))roots.set(info.root,packageName)
+    if(config.hooks||config.plugin||config.tools||/^provides_hooks:/m.test(raw.text))warn('Executable hooks and external dependencies skipped · '+path)
+    for(const [key,kind] of Object.entries({skills:'skill',commands:'command',agents:'agent',instructions:'instructions',mcpServers:'config'})){
+      const paths=Array.isArray(config[key])?config[key]:[config[key]]
+      for(const location of paths){
+        if(typeof location!=='string')continue
+        const rel=location.replace(/^\.\//,'').replace(/\/$/,'')
+        if(!safe(rel)){warn('Unsupported external path or glob · '+path);continue}
+        if(locations.length>=256)throw Error('Too many manifest locations.')
+        locations.push({path:info.root+rel,kind})
+      }
+    }
+    addServers(config,path)
+    if(info.family==='OpenCode')for(const [section,attr] of [['command','template'],['agent','prompt']]){
+      if(!record(config[section]))continue
+      for(const [key,definition] of Object.entries(config[section])){
+        const body=definition?.[attr]
+        if(typeof body==='string'&&!body.startsWith('{file:'))await addText(path+'#'+section+'.'+key,section,{name:key,description:definition.description,body},raw)
+      }
+    }
+  }
+  let ignored=0
+  for(const path of available.keys()){
+    if(manifest(path))continue
+    if(/(^|\/)(hooks|scripts|extensions|plugins)\/|(?:\.[cm]?[jt]s|\.py|\.sh|\.exe|\.dll)$/i.test(path))ignored++
+    const custom=locations.find(l=>path===l.path||path.startsWith(l.path+'/'))
+    let kind=standardKind(path)
+    if(!kind&&custom&&((custom.kind==='config'&&/\.jsonc?$/i.test(path))||
+      (custom.kind!=='config'&&custom.kind!=='skill'&&/\.(?:md|toml)$/i.test(path))))kind=custom.kind
+    if(!kind)continue
+    const raw=await read(path)
+    if(!raw)continue
+    const toml=/\.toml$/i.test(path)
+    if(kind==='config'){
+      if(toml){
+        const blocks=raw.text.split(/^\[mcp_servers\.([a-z0-9_.-]+)\][ \t]*$/im)
+        for(let i=1;i<blocks.length;i+=2){
+          const section=blocks[i+1].split(/^\[/m)[0]
+          addServer(blocks[i],{url:scalar(section,'url','='),command:scalar(section,'command','=')},path)
+        }
+      }else{
+        let cfg
+        try{cfg=jsonConfig(raw.text,path)}catch{warn('Invalid MCP file · '+path);continue}
+        addServers(cfg,path)
+      }
+      continue
+    }
+    const data=toml?{name:scalar(raw.text,'name','='),description:scalar(raw.text,'description','='),body:tomlText(raw.text,kind==='agent'?'developer_instructions':'prompt')}:markdown(raw.text)
+    await addText(path,kind,data,raw)
+  }
+  if(ignored)warn(ignored+' possible script, hook or native files ignored. No external code is executed.')
+  return {packages,items,servers,warnings,source}
+}
+
+export function renderDraft(pkg,args){
+  const input=args.trim()
+  let used=false
+  const body=pkg.body.replace(/\$ARGUMENTS\b|\$([1-9]\d?)\b|\{\{args\}\}/g,(_,index)=>{
+    used=true
+    return index?(input.split(/\s+/)[Number(index)-1]||''):input
+  })
+  return 'Use the following '+(pkg.format||'skill')+' template ('+pkg.id+') within current permissions.\n\n'+body+
+    (!used&&input?'\n\nTask\n'+input:'')
+}

@@ -106,7 +106,7 @@ function subscription(box, state, refresh, label, provider) {
   const status = state.status;
   if (state.error) box.append(node('small', state.error));
   if (!status) return;
-  const access = status.login === 'antigravity' ? 'Quota checked' : status.login !== 'chatgpt' ? 'Signed out of ChatGPT' :
+  const access = provider==='copilot'?(status.login==='copilot'?'GitHub · '+(status.username||'Signed in'):'Sign in with GitHub'):status.login === 'antigravity' ? 'Quota checked' : status.login !== 'chatgpt' ? 'Signed out of ChatGPT' :
     status.ordinaryUsageAllowed === false ? 'Requests blocked' :
     status.ordinaryUsageAllowed ? 'Requests permitted' : 'Access unconfirmed';
   box.append(node('small', join([access, 'Checked ' + full.format(state.at)])));
@@ -261,7 +261,7 @@ export function initUsage(chats, current, route) {
     const list = new Map();
     for (const a of route.accounts()) {
       if (!a.enabled || !isSubscription(a.provider)) continue;
-      const key = a.provider==='antigravity'?'agy:':a.cliProfile || '';
+      const key = a.provider==='copilot'?'copilot:':a.provider==='antigravity'?'agy:':a.cliProfile || '';
       if (!sessions.has(key)) sessions.set(key, {});
       if (!list.has(key)) list.set(key, {key,provider:a.provider,label:a.label,state:sessions.get(key)});
     }
@@ -305,7 +305,7 @@ export function initUsage(chats, current, route) {
   async function refresh({key, provider, state:codex}) {
     if (codex.checking) return;
     const agy=provider==='antigravity';
-    const help=agy?'Open the local subscription host (node tools/subscriptions.mjs) and check agy login.':
+    const help=provider==='copilot'?'Start the local subscription host with the GitHub Copilot SDK installed.':agy?'Open the local subscription host (node tools/subscriptions.mjs) and check agy login.':
       'Start mygent codex and check your Codex CLI login.';
     if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') {
       codex.error = help;
@@ -317,7 +317,7 @@ export function initUsage(chats, current, route) {
     route.healthChanged?.();
     draw();
     try {
-      const {busy,status}=await readSubscription(provider,agy?'':key);
+      const {busy,status}=await readSubscription(provider,provider==='codex'?key:'');
       if (busy) {
         codex.error = 'CLI busy. Refresh after the response.';
         return;
@@ -335,7 +335,7 @@ export function initUsage(chats, current, route) {
     }
   }
   route.subscription = (a,recheck=false) => {
-    const key=a.provider==='antigravity'?'agy:':a.cliProfile||'';
+    const key=a.provider==='copilot'?'copilot:':a.provider==='antigravity'?'agy:':a.cliProfile||'';
     const entry=connected().find(item=>item.key===key);
     if(entry&&recheck)refresh(entry);
     return entry?.state;

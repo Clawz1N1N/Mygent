@@ -1,6 +1,38 @@
 # iOS test lab
 
-Mygent includes the test panel and the native LiveContainer handoff. The WebDriverAgent (WDA) test runner and LiveContainer are separate, optional programs. Use the WDA path to test a development build on stock iOS with **no LiveContainer installed**. A normal iOS app cannot keep controlling another foreground app through its own WKWebView. The Mac hosts the panel for these tests.
+Mygent includes two Swift plugins. [WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated local XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects an installed guest. The plugins compile into Mygent. The signed WebDriverAgent (WDA) runner and LiveContainer itself are independent, optional programs. WDA can test an ordinary development build with **no LiveContainer installed**.
+
+## Review a paired agent’s test request
+
+1. Set up the dedicated signed runner following one of the workflows below. On the iPhone, enter the bundle ID of your own development build **before** choosing **Check runner**. On the Mac, use the helper's pairing code, check the target and select **Start test**. The Mac helper owns that session until you end it.
+2. Enable **Allow reviewed iOS checks from verified coordinators** in the lab and **Allow reviewed app checks on this device** in the connection settings. Pair with the coordinator and verify both devices. Close the settings dialog and keep Mygent visible. Lab consent lasts 15 minutes on this client. Changing the target or code, ending a test, leaving the page or a runner error revokes consent.
+3. Read the requested goal as untrusted text. Only the local operator chooses the app, accessibility IDs and assertions. For example, for a welcome screen, ask for **Visible** on `welcomeTitle`, **Enabled** on `continueButton` and **No matches** on `errorBanner`. Each request accepts one to four assertions. Visible and enabled each require a unique match. The other choices check for exactly one match or zero matches.
+4. Decline or run the checks. The iPhone asks you to confirm again before it launches or activates the approved build. Each lookup checks the current WDA session and foreground app before and after reading the UI. A transition between these checks is still possible. The paired operation cannot tap, enter text, capture the screen or read field values. Review the report before sharing it with the coordinator and its models. Only the assertion order, types and pass/fail outcomes appear in the report. The accessibility IDs stay on the test client.
+
+**Stop here** cancels the review or outstanding checks. An already submitted operation may finish. On the phone, Mygent attempts to close its temporary session even after cancellation. iOS can suspend the app or delay stop delivery. Return to Mygent and inspect the runner if interrupted. The Mac keeps its manually started session open. Use **Check runner** again if necessary, then **End test**. Neither workflow requires a publicly exposed WDA endpoint.
+
+## Open a project folder from Files
+
+In the native Mygent app use **+ → Open editable folder** or **Files and terminal → Open folder**. Choose a dedicated, locally downloaded directory in Files. The native picker requests in-place access through the file provider. Cloud-only files, unsupported providers, links and special files may be unavailable. The editor and reviewed Agent commands work on UTF-8 text files up to 1 MiB. The list supports up to 2,000 entries per folder. A save checks for conflicting edits and reads back the result. A simultaneous change by another app can still race the write. Use a separate copy of important data.
+
+**Export** opens the Files save picker. **Project files** returns to private storage and releases the previous folder selection. A new selection replaces the earlier grant. Mygent holds the selected URL in memory and uses security-scoped access for the duration of a coordinated operation. No bookmark is written to disk. Reopen the folder after a restart. The grant, paths and file contents are excluded from workspace sync unless you explicitly share content.
+
+## Test directly on the iPhone or simulator
+
+This experimental route requires Xcode to launch the runner. It uses no USB proxy or Node server. The [Mac workflow](#run-a-test-from-a-mac) is more reliable for longer tests because moving another app to the foreground can suspend Mygent.
+
+1. Use a dedicated test device, Apple development signing and your own installed test app. Generate the Mygent project and a workspace with the two independent Xcode projects. From the repo root run
+
+   ```sh
+   (cd apps/ios && xcodegen generate --spec project.yml)
+   python3 apps/ios/prepare_wda.py "$HOME/MygentLab" --with-mygent
+   open "$HOME/MygentLab/MygentLab.xcworkspace"
+   ```
+
+2. Review the downloaded runner and check that its scheme uses loopback. Install Mygent and start the signed **WebDriverAgentRunner** using **Product → Test** as described below. Leave Xcode running. Return to the installed Mygent app on the same device and open **Devices → iOS test lab**. Select **Check runner**. This requires an idle local runner on port 8100.
+3. Enter your test app bundle identifier. Every step asks for native confirmation, opens one session, checks the foreground app, attempts the reviewed operation, then attempts to reactivate Mygent and end the session. A short iOS background task requests time for that single step. The OS can deny or expire it. If the app stays in the foreground, manually return to Mygent. After a timeout check what happened before retrying, and restart the runner from Xcode if the session remains open.
+4. **Find element**, **Tap once**, **Swipe** and **Type text** require exactly one matching accessibility ID. A swipe acts on the selected element. Text input accepts only a single line of up to 128 UTF-8 bytes and checks for standard non-secure text fields, search fields or text views. Use public test data only. **Screenshot** returns a local JPEG preview with a maximum edge of 1600 pixels. Use **Open in Screen** to review it before separately approving any visual model request. Suggestions never run automatically on the phone.
+5. Stop the Xcode test when finished. The on-device WDA service has no client authentication. Use an isolated test device without untrusted apps or pages and never expose the port on a network.
 
 ## Run a test from a Mac
 
@@ -15,7 +47,7 @@ Keep the Mac and test device isolated from untrusted apps and web content. WDA i
 
 ## Optional LiveContainer handoff on iPhone or iPad
 
-With the native Mygent iOS app, use the **guest filename** from the launch link of an already configured, trusted test guest, for example `Example.app`. Choose **Open guest** and review the native prompt. The bridge constructs only `livecontainer://livecontainer-launch?bundle-name=Example.app`. It accepts a single ASCII .app filename, with no directory, additional URL, install command or container override. iOS opening a URL cannot verify which app registered the scheme or whether the guest launched. If there is no handler, Mygent reports that result. Use the signed WDA flow above to test without a guest launcher.
+In the native Mygent iOS app, choose **Check LiveContainer**. If no handler is installed, **Official setup guide** opens the upstream installation instructions after a native confirmation. Paste a trusted guest's launch link and choose **Read launch link**, or enter the .app filename and optionally its data container name. Choose **Open guest** and review both fields in the native prompt. The bridge constructs a fresh `livecontainer://livecontainer-launch?bundle-name=Example.app` link with an optional `container-folder-name` query item. It rejects duplicate fields, paths, forwarded URLs and install commands. The native confirmation checks the names again. iOS cannot verify which app registered the scheme or whether the guest launched.
 
 The [LiveContainer project documentation](https://livecontainer.github.io/docs/intro) covers its independent distribution and supported devices. A guest lives inside LiveContainer. Its filename cannot be used as the installed bundle ID of a standalone app for WDA. Mygent does not install, load or re-sign guest code.
 

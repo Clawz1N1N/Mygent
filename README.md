@@ -19,6 +19,16 @@ Mygent keeps the chat interface, project data and orchestration on your device. 
 
 **0.3.0 preview** · 29 languages for the main controls · 7 composer modes · 6 cloud backup targets · [Verification and limits](docs/verification-0.3.md)
 
+## Development branch
+
+The changes below are source only. The download links, screenshots and verification report describe the 0.3.0 preview. The development branch has no new release build or test results.
+
+- [Coordinate devices](docs/live-workspace.md) from any approved client. During a handoff, **Stop on [device]** interrupts one worker. **Stop on main** cancels the whole turn.
+- [Move project files and binaries](docs/peer-files.md) directly between peers. Local models and voice weights stay on their original device.
+- Drafts stay on the device. Manage them under **Settings → General**. Use **+** to attach a folder, enable reviewed commands or compact the conversation.
+- Use **Plugin Studio** or type **/plugin** to create and review a [plugin recipe](docs/plugin-studio/SKILL.md). [Import existing agent packages](docs/agent-import.md) as reviewed templates.
+- [Explore the source changes and platform requirements](docs/workspace-activity.md).
+
 ## Get started
 
 1. [Open the web app](https://clawz1n1n.github.io/Mygent/) in a modern browser. Wait for **Ready offline** before disconnecting. Try `/help` without any account. GitHub Pages serves static files. The browser runs the application.
@@ -30,7 +40,7 @@ Mygent keeps the chat interface, project data and orchestration on your device. 
 |---|---|
 | Local | Search [Hugging Face](docs/catalog.md) for public GGUF repositories. Start at 9B parameters, change the slider or numeric field, and scan additional pages. Pick an eligible single-file model. Install it, then choose **Set as dispatcher** or **Use in chat**. Ollama and Browser AI are optional. |
 | API | Choose a provider or an OpenAI-compatible base URL. Enter a key, fetch models, select the ones you want, then review reasoning, input formats and token limits. Some endpoints omit metadata or block browser requests. See [media inputs](docs/media-input.md). |
-| OAuth | OpenRouter redirects to its own sign-in page using PKCE. It authorizes a billable API key. ChatGPT uses the official Codex CLI. Google Antigravity uses the official `agy` CLI. For both desktop subscriptions start `node tools/subscriptions.mjs` and open [the local client](http://127.0.0.1:17349/). Claude is available through Anthropic API billing. Consumer Claude sign-in stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
+| OAuth | OpenRouter redirects to its own sign-in page using PKCE. It authorizes a billable API key. ChatGPT uses the official Codex CLI. Google Antigravity uses the official `agy` CLI. GitHub Copilot has an optional local [SDK adapter](docs/workspace-activity.md). For desktop subscriptions start `node tools/subscriptions.mjs` and open [the local client](http://127.0.0.1:17349/). Claude is available through Anthropic API billing. Consumer Claude sign-in stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
 | Voice | In **Settings → Voice input** download the [Whisper Tiny pack](docs/speech.md). The microphone transcribes into an editable draft on this device. |
 
 ![Connected subscriptions with fictional account labels and quota data](media/providers.png)
@@ -50,7 +60,7 @@ The bottom strip groups enabled accounts by provider. Hover or tap a capsule for
 |---|---|
 | Give two models independent work | Select Parallel or enter `/parallel 1,2 task`. Check numbers with `/models`. Participants can ask each other a bounded question. Messages show the sender and recipient. |
 | Hand off between stages | Use `/team 1,2,3 task` for research, solution and review. Auto can use a local dispatcher to propose roles and recover from supported errors. |
-| Work with files | Open the terminal icon. Create, edit and export text files, or use pipelines like `cat notes.txt \| grep release \| sort`. Enable reviewed access for Agent mode. [Browser file boundaries](docs/browser-workspace.md) |
+| Work with files | Open **+ → Files and terminal**. Create, edit and export text files, or use pipelines like `cat notes.txt \| grep release \| sort`. Enable reviewed access for Agent mode. [Browser file boundaries](docs/browser-workspace.md) |
 | Extend behavior | Open **Plugins** to inspect kernel modules, bundled features and installed packages. Review trusted instructions and Wasm transforms under **Settings → General → Prompt extensions**. Use **Skills** for SKILL.md, 15 Superpowers skills and reviewed drafts. [Module inventory](docs/registry.md) · [Prompt assembly](docs/prompt-design.md) |
 | Connect tools | Open **MCP** for a Streamable HTTP server. Inspect the tool schema, enter JSON and confirm a call. `node tools/mcp.mjs --help` covers the separate desktop client. |
 | Inspect a screen | Choose Screen to review a shared frame or screenshot. [Desktop control](docs/control-desktop.md) requires the optional local companion, an interactive desktop and explicit approval. [Design sources](docs/computer-use.md) |
@@ -64,7 +74,7 @@ The bottom strip groups enabled accounts by provider. Hover or tap a capsule for
 
 ## Devices
 
-Pair trusted devices in **Devices**, compare verification codes and enable live access at both ends. The sending device coordinates by default. Select another coordinator in **Run from** to use the current device as a client. The location indicator follows the active step. Remote work currently covers device capabilities and a limited set of reviewed text-file operations.
+Pair trusted devices in **Devices**, compare verification codes and enable live access at both ends. The sending device coordinates by default. Select another coordinator in **Run from** to use the current device as a client. The location indicator follows the active step. A reviewed plan can use up to eight ordered device steps, including selected text operations and supported local visual or accessibility assertions.
 
 [Live workspace](docs/live-workspace.md) · [Profile sync](docs/profile-sync.md) · [Android background connection](docs/android-presence.md) · [iOS test lab](docs/ios-lab.md)
 

@@ -1,0 +1,174 @@
+import {inspect,installBatch,installed} from './plugins.js'
+import {localSource,repositorySource,scanPackage,renderDraft} from './agent-packages.js'
+
+function element(parent,tag,text){
+  const node=document.createElement(tag)
+  if(text!==undefined)node.textContent=text
+  parent.append(node)
+  return node
+}
+function preview(parent,title,text){
+  const details=element(parent,'details')
+  element(details,'summary',title)
+  const box=element(details,'textarea')
+  box.readOnly=true
+  box.rows=6
+  box.value=text
+  box.setAttribute('aria-label',title)
+  return details
+}
+function action(parent,label,fn,status){
+  const button=element(parent,'button',label)
+  button.type='button'
+  button.onclick=async()=>{
+    button.disabled=true
+    try{await fn()}catch(error){status.textContent=error.message}
+    finally{button.disabled=false}
+  }
+  return button
+}
+function checkbox(parent,title){
+  const label=element(parent,'label')
+  const check=element(label,'input')
+  check.type='checkbox'
+  label.append(' '+title)
+  return check
+}
+function saveAddresses(addresses){
+  const key='mygent.mcp.servers.v1'
+  const saved=JSON.parse(localStorage.getItem(key)||'[]')
+  const next=[...new Set([...saved,...addresses])]
+  if(next.length>128)throw Error('Remove some saved MCP addresses first.')
+  localStorage.setItem(key,JSON.stringify(next))
+  dispatchEvent(new Event('mygent:status'))
+}
+
+function review(root,scan,draw){
+  const {packages,items,servers,warnings,source}=scan
+  root.replaceChildren()
+  element(root,'p',source)
+  for(const info of packages){
+    const row=element(root,'details')
+    element(row,'summary',[info.family,info.name,info.version].filter(Boolean).join(' · '))
+    element(row,'p',info.path+' · SHA-256 '+info.hash)
+  }
+  if(warnings.length){
+    const note=element(root,'details')
+    element(note,'summary','Skipped or unsupported content · '+warnings.length)
+    for(const text of warnings)element(note,'p',text)
+  }
+  if(!items.length&&!servers.length){
+    element(root,'p','No portable instructions or MCP addresses were found. This importer cannot run foreign plugin code.')
+    return
+  }
+  if(items.length){
+    element(root,'h4','Instruction templates · '+items.length)
+    element(root,'p','Review each template. Installation does not send messages or activate prompt extensions. Replacements revoke existing grants.')
+    const status=element(root,'output')
+    const old=new Set(installed().map(p=>p.id))
+    const list=element(root,'div')
+    const choices=items.map(item=>{
+      const check=checkbox(list,item.kind+' · '+item.title+(old.has(item.id)?' · replace':''))
+      const details=preview(list,'Review '+item.path,item.body)
+      element(details,'p',item.description)
+      element(details,'p',item.id+' · Source SHA-256 '+item.sourceHash)
+      return {item,check}
+    })
+    action(root,'Select all templates',()=>choices.forEach(c=>c.check.checked=true),status)
+    action(root,'Clear selection',()=>choices.forEach(c=>c.check.checked=false),status)
+    action(root,'Install selected templates',async()=>{
+      const chosen=choices.filter(c=>c.check.checked)
+      if(!chosen.length)throw Error('Select at least one template.')
+      const modules=[]
+      for(const {item} of chosen){
+        const parsed=await inspect(new File([item.normalized],'SKILL.md'))
+        if(parsed.id!==item.id||parsed.body!==item.body)throw Error('Template changed during conversion. Review the source.')
+        modules.push({...parsed,format:item.kind,source,path:item.path,sourceHash:item.sourceHash})
+      }
+      const current=installed()
+      const replacing=modules.filter(m=>current.some(p=>p.id===m.id)).map(m=>m.id)
+      if(!confirm('Install '+modules.length+' inactive templates from '+source+'?'+
+        (replacing.length?'\nReplace these modules and revoke their approvals?\n'+replacing.join('\n'):'')))return
+      installBatch(modules)
+      draw()
+      status.textContent='Installed '+modules.length+' templates. Choose Use once below, or approve instructions in Settings → General → Prompt extensions.'
+      for(const c of choices)c.check.checked=false
+    },status)
+  }
+  if(servers.length){
+    element(root,'h4','MCP addresses · '+servers.length)
+    element(root,'p','Addresses can be shared in workspace sync. Reject URLs containing secrets. Headers, commands and credentials are excluded.')
+    const choices=servers.map(s=>({url:s.url,check:checkbox(root,s.name+' · '+s.url+' · '+s.path)}))
+    const status=element(root,'output')
+    action(root,'Save selected addresses',()=>{
+      const selected=choices.filter(c=>c.check.checked).map(c=>c.url)
+      if(!selected.length)throw Error('Select at least one address.')
+      if(!confirm('Save these MCP addresses without connecting?\n'+selected.join('\n')))return
+      saveAddresses(selected)
+      status.textContent='Saved. Open MCP to connect manually.'
+      for(const c of choices)c.check.checked=false
+    },status)
+  }
+}
+
+export function mountAgentImport(box,draw){
+  const panel=element(box,'details')
+  element(panel,'summary','Import from other agents')
+  element(panel,'p','Read skills, commands, agent instructions, rules and MCP addresses from Claude Code, Codex, OpenCode, Hermes and other packages. No scripts or install hooks run.')
+  const picker=(title,directory)=>{
+    const input=element(element(panel,'label',title),'input')
+    input.type='file'
+    input.multiple=true
+    if(directory)input.setAttribute('webkitdirectory','')
+    else input.accept='.md,.mdc,.toml,.yaml,.yml,.json,.jsonc'
+    return input
+  }
+  const folder=picker('Plugin folder',true)
+  const files=picker('Or portable files',false)
+  const url=element(element(panel,'label','Or public GitHub repository'),'input')
+  url.type='url'
+  url.placeholder='https://github.com/obra/superpowers'
+  url.autocomplete='off'
+  element(panel,'p','Use a repository URL or /tree/<full commit SHA>/folder. An unpinned URL resolves to the current commit before any plugin files are read.')
+  const status=element(panel,'output')
+  const result=document.createElement('div')
+  let request=0
+  async function load(source){
+    const id=++request
+    result.replaceChildren()
+    status.textContent='Reading package…'
+    try{
+      const data=await scanPackage(await source())
+      if(request!==id)return
+      status.textContent=''
+      review(result,data,draw)
+    }catch(error){if(request===id)status.textContent=error.message}
+  }
+  folder.onchange=()=>load(()=>localSource(folder.files))
+  files.onchange=()=>load(()=>localSource(files.files))
+  action(panel,'Review repository',()=>load(()=>repositorySource(url.value)),status)
+  action(panel,'Clear review',()=>{
+    request++
+    folder.value=files.value=url.value=status.textContent=''
+    result.replaceChildren()
+  },status)
+  panel.append(result)
+}
+
+export function templateControls(list,pkg){
+  const detail=preview(list,(pkg.format||'skill')+' · '+pkg.id,pkg.body)
+  if(pkg.path)element(detail,'p',pkg.source+' · '+pkg.path+' · Source SHA-256 '+pkg.sourceHash)
+  const args=element(element(detail,'label','Task or arguments'),'textarea')
+  const status=element(detail,'output')
+  action(detail,'Use once',()=>{
+    const composer=document.getElementById('prompt')
+    if(composer.value.trim())throw Error('Save or clear your current draft first.')
+    const draft=renderDraft(pkg,args.value)
+    if(draft.length>composer.maxLength)throw Error('This template is too long. Shorten it before importing.')
+    composer.value=draft
+    document.getElementById('back').click()
+    composer.dispatchEvent(new Event('input',{bubbles:true}))
+    composer.focus()
+    args.value=''
+  },status)
+}

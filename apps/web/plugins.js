@@ -1,7 +1,15 @@
 import {inspectSkill,call,builtins} from './kernel.js'
 const storage='mygent.modules.v1'
+const grants='mygent.prompt-grants.v1'
 export function installed(){return JSON.parse(localStorage.getItem(storage)||'[]')}
+function revoke(ids){
+  if(!localStorage.getItem(grants))return
+  const allowed=JSON.parse(localStorage.getItem(grants))
+  for(const id of ids)delete allowed[id]
+  localStorage.setItem(grants,JSON.stringify(allowed))
+}
 export function uninstall(id){
+  revoke([id])
   localStorage.setItem(storage,JSON.stringify(installed().filter(m=>m.id!==id)))
 }
 export async function digest(bytes){
@@ -39,8 +47,15 @@ export async function inspect(file){
   return {id:parsed.name,hash,kind:'skill',description:parsed.description,body:parsed.body}
 }
 export function install(pkg){
-  const next=[...installed().filter(m=>m.id!==pkg.id),pkg]
+  installBatch([pkg])
+}
+export function installBatch(packages){
+  if(!packages.length)return
+  const ids=new Set(packages.map(p=>p.id))
+  const next=[...installed().filter(m=>!ids.has(m.id)),...packages]
   call({op:'resolve',modules:[...builtins(),...next.map(({id,kind})=>({id,kind,api:1}))]})
+  // Reinstalling a previously trusted version must not reactivate its grant.
+  revoke(ids)
   localStorage.setItem(storage,JSON.stringify(next))
 }
 export async function isolated(pkg,text,validate=false,signal){

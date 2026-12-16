@@ -23,9 +23,11 @@ export function runner(bundleId,send=fetch){
   check(typeof bundleId==='string'&&bundleId.length<=200&&/^[\w-]+(?:\.[\w-]+)+$/.test(bundleId)&&!/^com\.apple\./i.test(bundleId),
     'Specify the bundle ID of your own test app, e.g. local.mygent.app')
   let id=null
-  async function call(path,body,method=body?'POST':'GET'){
+  async function call(path,body,method=body?'POST':'GET',signal){
+    signal?.throwIfAborted()
+    const timeout=AbortSignal.timeout(30000)
     const response=await send('http://127.0.0.1:8100'+path,{
-      method,redirect:'error',signal:AbortSignal.timeout(30000),
+      method,redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
       ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
     }).catch(()=>{throw new Error('Check the Xcode runner and USB forwarding to 127.0.0.1:8100.')})
     const data=await parse(response.body,path.endsWith('/screenshot')?16*1024*1024:256*1024)
@@ -34,20 +36,23 @@ export function runner(bundleId,send=fetch){
     return data
   }
   const validId=value=>typeof value==='string'&&/^[A-Za-z0-9-]{1,96}$/.test(value)
-  async function state(){
-    const {sessionId,value}=await call('/status')
+  async function state(signal){
+    const {sessionId,value}=await call('/status',undefined,'GET',signal)
     check(value?.ready===true&&value.os?.version&&(sessionId===null||validId(sessionId)),'WebDriverAgent is not ready')
     if(id!==sessionId)id=null
     check(!sessionId||id,'Another test owns this runner. Use a dedicated runner.')
     return {bundleId,active:!!id,system:value.os.name+' '+value.os.version}
   }
-  async function foreground(){
-    const info=await call('/session/'+id+'/wda/activeAppInfo')
+  async function foreground(signal){
+    const info=await call('/session/'+id+'/wda/activeAppInfo',undefined,'GET',signal)
     check(info.sessionId===id&&info.value?.bundleId===bundleId,'Bring '+bundleId+' to the foreground first.')
   }
-  return async({op,element})=>{
-    check(['status','start','end','capture','find','tap'].includes(op),'Unknown test operation')
-    const status=await state()
+  return async({op,element,text,direction,checks},signal)=>{
+    check(['status','start','end','capture','find','tap','type','swipe','check'].includes(op),'Unknown test operation')
+    if(op==='swipe')check(['up','down','left','right'].includes(direction),'Choose a swipe direction.')
+    if(op==='type')check(typeof text==='string'&&text.length&&Buffer.byteLength(text)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text),
+      'Enter up to 128 bytes of single-line public test text.')
+    const status=await state(signal)
     if(op==='status')return status
     if(op==='start'){
       check(!id,'Test already started')
@@ -60,6 +65,30 @@ export function runner(bundleId,send=fetch){
     }
     check(id,'Start a test first.')
     const base='/session/'+id
+    if(op==='check'){
+      check(Array.isArray(checks)&&checks.length>=1&&checks.length<=4&&checks.every(item=>
+        ['unique','visible','enabled','absent'].includes(item?.expect)&&typeof item.element==='string'&&
+        item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
+      const passed=[]
+      for(const item of checks){
+        await foreground(signal)
+        const list=await call(base+'/elements',{using:'accessibility id',value:item.element},'POST',signal)
+        check(list.sessionId===id&&Array.isArray(list.value),'Runner changed or element lookup failed.')
+        if(item.expect==='absent')passed.push(list.value.length===0)
+        else if(list.value.length!==1)passed.push(false)
+        else if(item.expect==='unique')passed.push(true)
+        else{
+          const ref=list.value[0]?.['element-6066-11e4-a52e-4f735466cecf']??list.value[0]?.ELEMENT
+          check(validId(ref),'Invalid element reference')
+          const path=item.expect==='visible'?'displayed':'enabled'
+          const result=await call(base+'/element/'+ref+'/'+path,undefined,'GET',signal)
+          check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
+          passed.push(result.value)
+        }
+        await foreground(signal)
+      }
+      return {...status,passed}
+    }
     if(op==='end'){
       await call(base,null,'DELETE')
       id=null
@@ -73,13 +102,22 @@ export function runner(bundleId,send=fetch){
       check(typeof value==='string'&&value.startsWith('iVBORw0KGgo')&&!/[^a-zA-Z0-9+/=]/.test(value),'Expected PNG screenshot')
       return {...status,png:value}
     }
-    check(typeof element==='string'&&element.trim()&&element.length<=128&&!/[\x00-\x1f]/.test(element),'Enter an accessibility ID')
+    check(typeof element==='string'&&element.trim()&&Buffer.byteLength(element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(element),'Enter an accessibility ID')
     await foreground()
     const {value}=await call(base+'/elements',{using:'accessibility id',value:element})
     check(Array.isArray(value)&&value.length===1,'Expected exactly one matching element')
     const uuid=value[0]?.['element-6066-11e4-a52e-4f735466cecf']??value[0]?.ELEMENT
     check(validId(uuid),'Invalid element reference')
-    if(op==='tap'){
+    if(op==='type'){
+      const field=await call(base+'/element/'+uuid+'/name')
+      check(['XCUIElementTypeTextField','XCUIElementTypeTextView','XCUIElementTypeSearchField'].includes(field.value),
+        'Choose a standard non-secure text field.')
+      await foreground()
+      await call(base+'/element/'+uuid+'/value',{text})
+    }else if(op==='swipe'){
+      await foreground()
+      await call(base+'/wda/element/'+uuid+'/swipe',{direction})
+    }else if(op==='tap'){
       await foreground()
       await call(base+'/element/'+uuid+'/click',{})
     }
@@ -108,7 +146,12 @@ export async function serve({bundleId,origin,port=17351,send}){
       return reply(403,{error:'Check your pairing code.'})
     if(busy)return reply(409,{error:'A test action is still running.'})
     busy=true
-    try{reply(200,await run(await parse(req,2048)))}
+    const controller=new AbortController()
+    res.once('close',()=>controller.abort())
+    try{
+      const input=await parse(req,2048)
+      reply(200,await run(input,input.op==='check'?controller.signal:undefined))
+    }
     catch(e){reply(400,{error:e.message})}
     finally{busy=false}
   })

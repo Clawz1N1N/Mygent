@@ -1,7 +1,13 @@
+import {initParticipants} from './participants.js'
+import {agentMcp} from './mcp-client.js'
+import {initDrafts,chatKey,newKey,hasDraft} from './drafts.js'
+import {studioPrompt,studioControls,initStudio} from './plugin-studio.js'
+import {initActivity,activity,endActivity} from './activity.js'
+import {initComposerTools,conversation} from './composer-tools.js'
 import {parallel,author} from './parallel.js'
 import {initPromptSettings,extensions,compact} from './prompt-context.js'
 import {initFiles} from './file-tools.js'
-import {initLive,relay,liveAudience,beginTurn,liveUpdate,chooseStep,finishTurn} from './live.js'
+import {initLive,relay,liveAudience,beginTurn,liveUpdate,chooseStep,finishTurn,taskStatus} from './live.js'
 import {initProjects} from './projects.js'
 import {initLanguage,t} from './lang.js'
 import {initSpeech} from './speech.js'
@@ -48,11 +54,28 @@ initSpeech()
 const route=initAccounts(config("accounts"),persist);
 const usage=initUsage(chats,()=>current,route);
 initPromptSettings();
+initActivity();
+const drafts=initDrafts(prompt,$("mode"),notify);
+window.addEventListener("mygent:project-deleted",e=>{drafts.resetProject(e.detail);resize()});
 import('./provider-strip.js').then(m=>m.initProviderStrip(route)).catch(()=>{$("providerStrip").textContent="Provider status unavailable."});
 initBudgets(route);
 const dispatcher=initDispatcher(route);
+function screenReport(text,records){
+  if(!records.length)return;
+  const entry={id:uid(),title:"Screen control",updated:Date.now(),messages:[
+    {role:"assistant",content:text,local:true,time:Date.now(),usage:records}
+  ]};
+  chats.push(entry);
+  persist(entry);
+  drawHistory();
+  usage.draw();
+}
+if(/MygentAndroid/.test(navigator.userAgent)){
+  import('./mobile.js').then(m=>m.configureAndroidPlanner({route,onLimits:usage.onLimits,onReport:screenReport}))
+    .catch(()=>notify("Android test suggestions unavailable."));
+}
 window.addEventListener("mygent:screen",e=>{
-  if(/Mygent(Android|IOS)/.test(navigator.userAgent)&&typeof e.detail?.url==="string"&&
+  if((/Mygent(Android|IOS)/.test(navigator.userAgent)||(location.protocol==="http:"&&["127.0.0.1","localhost"].includes(location.hostname)))&&typeof e.detail?.url==="string"&&
       e.detail.url.length<6000000&&e.detail.url.startsWith("data:image/jpeg;base64,")){
     $("openControl").onclick(null,e.detail.url);
   }
@@ -62,16 +85,7 @@ $("openControl").onclick=async(_,snapshotUrl)=>{
   hideRail();
   try{
     const {openControl}=await import("./control.js");
-    await openControl({route,snapshotUrl,recover:dispatcher.recover,onLimits:usage.onLimits,onReport:(text,records)=>{
-      if(!records.length)return;
-      const entry={id:uid(),title:"Screen control",updated:Date.now(),messages:[
-        {role:"assistant",content:text,local:true,time:Date.now(),usage:records}
-      ]};
-      chats.push(entry);
-      persist(entry);
-      drawHistory();
-      usage.draw();
-    }});
+    await openControl({route,snapshotUrl,recover:dispatcher.recover,onLimits:usage.onLimits,onReport:screenReport});
   }catch(e){notify(e.message)}
 };
 async function saveProfile(next){
@@ -122,6 +136,8 @@ $("limitsLink").onclick=()=>document.querySelector('.budget-open').click();
 $("models").addEventListener("click",hideRail);
 const projects=initProjects({entries,db,chats,active:()=>current,profile:()=>context,openChat,requireIdle,onError:storageError,usage})
 const drawHistory=projects.draw
+window.addEventListener('mygent:drafts',drawHistory)
+window.addEventListener('storage',e=>{if(e.key?.startsWith('mygent.draft.v1.'))drawHistory()})
 const workspaceAccess=initFiles({project:()=>current?.projectId??projects.draft(),attach:file=>{
   if(files.length>=6||new TextEncoder().encode(file.text).length>256000)throw Error("Attach up to six files of 256 KB each.")
   files.push(file)
@@ -195,6 +211,19 @@ function renderReply(body,m){
   const line=[m.exchanges?.length?"":m.author,m.compressed?"Context shortened · "+m.compressed+" previous messages":""
   ].filter(Boolean).join(" · ");
   if(line)body.before(node("div",line,"turnByline"))
+  if(m.pluginDraft)studioControls(body,m.content);
+  if(m.journey?.length){
+    const route=node('details',null,'deviceJourney');
+    route.append(node('summary',(document.documentElement.lang==='uk'?'Кроки на пристроях':'Device steps')+' · '+m.journey.length));
+    const list=node('ol');
+    for(const item of m.journey){
+      const row=node('li');
+      row.append(node('strong',item.name+' · '+item.platform),node('small',[item.tool,item.outcome,(item.elapsed/1000).toFixed(1)+' s'].join(' · ')));
+      list.append(row);
+    }
+    route.append(list);
+    body.before(route);
+  }
 }
 function message(m,index) {
   const el=node("article",null,m.role);
@@ -224,6 +253,8 @@ function openChat(chat,draft) {
   if(!requireIdle()) return;
   projects.setDraft(draft);
   current=chat;
+  composerTools.reset();
+  participants.refresh();
   showHub(false);
   feed.hidden=!chat;
   $("chat").classList.toggle("start",!chat);
@@ -232,22 +263,33 @@ function openChat(chat,draft) {
   notify(chat?.restored?"Use /resume followed by your task to include restored history. Otherwise only new messages are shared.":"");
   files=[];
   drawFiles();
-  prompt.value="";
+  drafts.open(chat,projects.draft());
   resize();
   drawHistory();
   feed.scrollTop=feed.scrollHeight;
   if(!phone.matches) prompt.focus();
 }
 $("fresh").onclick=()=>openChat(null);
+const composerTools=initComposerTools({chat:()=>current,save:async data=>{
+  try{await transact(db,s=>s.put(data,data.id));return true}catch{storageError();return false}
+},notify,workspace:workspaceAccess,idle:requireIdle});
+const participants=initParticipants(route,()=>current,()=>projects.draft());
+initStudio();
+const resumeDraft=drafts.resume(entries);
+if(resumeDraft)openChat(...resumeDraft);
+else drafts.open(null);
+resize();
 initPanels(()=>context,requireIdle);
 initLive((name,text,chatId)=>{
-  if(task||files.length||prompt.value.trim()||!route().length||document.querySelector("dialog[open]"))return false;
+  if(task||files.length||composerTools.attached()||workspaceAccess()||prompt.value.trim()||!route().length||document.querySelector("dialog[open]"))return "queued";
   const chat=chatId?chats.find(c=>c.id===chatId):null;
   if(chatId&&!chat)return false;
+  if(hasDraft(chat?chatKey(chat.id):newKey()))return "queued";
   if(!confirm("Client "+name+" requests a message in "+(chat?.title||"a new chat")+" using your selected models. Review the request before sending.\n\n"+text))return false;
   openChat(chat);
   $("coordinator").value="";
   $("mode").value="chat";
+  participants.refresh();
   prompt.value=text;
   $("composer").requestSubmit();
   return true;
@@ -330,7 +372,7 @@ function drawFiles() {
     $("files").append(item);
   }
 }
-$("attach").onclick=()=>$("file").click();
+
 $("read").onclick=()=>{
   if(!prompt.value) prompt.value="/stats";
   $("file").click();
@@ -361,19 +403,23 @@ prompt.onkeydown=e=>{
   }
 };
 $("commands").onclick=()=>{
+  if(prompt.value.trim())return notify("Save or send your current draft before opening /help.");
   prompt.value="/help";
   $("composer").requestSubmit();
 };
 function busy(controller) {
   task=controller;
   prompt.readOnly=!!task;
-  for(const id of ["model","attach","mode","effort","mic","models","coordinator","openFiles"]) $(id).disabled=!!task;
+  for(const id of ["model","attach","mode","effort","mic","models","coordinator","openFiles","participants"]) $(id).disabled=!!task;
   $("send").title=task?"Stop":"Send";
+  $("send").formNoValidate=!!task;
   icon($("send"),task?"stop":"up");
 }
 function appendUser(m) {
   if(!current) {
-    current={id:uid(),projectId:projects.draft(),title:m.content.slice(0,68),messages:[]};
+    const id=uid();
+    participants.moveTo(id);
+    current={id,projectId:projects.draft(),title:m.content.slice(0,68),messages:[]};
     chats.push(current);
   }
   current.messages.push(m);
@@ -388,15 +434,29 @@ function appendUser(m) {
 $("composer").onsubmit=async e=>{
   e.preventDefault();
   if(task) {task.abort();return}
-  let text=prompt.value.trim();
+  const originalDraft=prompt.value;
+  let text=originalDraft.trim();
   if(!text)return;
+  if(text==="/compact"){composerTools.preview();return}
   if($("coordinator").value){
-    if(files.length)return notify("Client prompts accept plain text only.");
-    try{if(await relay(text)){prompt.value="";resize();notify()}}
+    if(files.length||composerTools.attached())return notify("Client prompts accept plain text only.");
+    const target=$("coordinator").value,chat=current,project=projects.draft();
+    try{
+      if(await relay(text)&&!task&&target===$("coordinator").value&&chat===current&&project===projects.draft()&&originalDraft===prompt.value){
+        drafts.erase();prompt.value="";resize();notify();drawHistory()
+      }
+    }
     catch(error){notify(error.message)}
     return;
   }
+  if(/^\/plugin(?:\s|$)/.test(text)){
+    text=text.slice(7).trim();
+    $("mode").value="plugin";
+    $("mode").dispatchEvent(new Event("change"));
+    if(!text)return notify("Describe the plugin you want to build.");
+  }
   const mode=$("mode").value;
+  const pluginMode=mode==="plugin"&&!text.startsWith("/");
   const media=files.filter(f=>f.kind);
   const texts=files.filter(f=>!f.kind);
   if(media.length&&(!["chat","auto"].includes(mode)||text.startsWith("/")))return notify("Use Chat for media attachments.");
@@ -404,15 +464,15 @@ $("composer").onsubmit=async e=>{
     if(mode==="local")text="/"+text;
     else if(["agent","screen"].includes(mode))text="/"+mode+" "+text;
     else if(mode==="team"||mode==="parallel"){
-      const ids=route.profiles().slice(0,3).map((_,i)=>i+1)
-      if(ids.length<2)return notify("Add at least two models to use Team.")
+      const ids=participants.ids()
+      if(ids.length<2)return notify("Choose two or three active profiles in Participants.")
       text="/"+mode+" "+ids.join(",")+" "+text
     }
   }
   if(/^\/screen(?:\s|$)/.test(text)){
     await $("openControl").onclick();
     const field=document.querySelector("#controlDialog textarea");
-    if(field){field.value=text.slice(7).trim();prompt.value="";resize()}
+    if(field){field.value=text.slice(7).trim();drafts.erase();prompt.value="";resize()}
     return;
   }
   const isParallel=/^\/parallel(?:\s|$)/.test(text);
@@ -432,6 +492,8 @@ $("composer").onsubmit=async e=>{
   if(!media.length&&mode==="auto"&&!text.startsWith("/")&&!current?.messages.some(m=>m.local===false)){
     const planning=new AbortController();
     busy(planning);
+    const planningId=uid();
+    activity(planningId,{title:"Mygent",status:"Planning locally…",stop:()=>planning.abort()});
     notify("Planning locally…");
     try{
       proposed=await dispatcher.plan(text,planning.signal);
@@ -439,7 +501,7 @@ $("composer").onsubmit=async e=>{
       isTeam=!!proposed;
       notify();
     }catch(error){return notify(planning.signal.aborted?"Planning stopped":error.message)}
-    finally{busy(null)}
+    finally{endActivity(planningId);busy(null)}
   }
   if(isAgent&&!text.slice(6).trim()) return notify("Add a task after /agent");
   const accounts=proposed?.accounts??route();
@@ -453,13 +515,16 @@ $("composer").onsubmit=async e=>{
   const routeId=JSON.stringify(accounts.map(a=>[a.id,a.baseUrl,a.model]));
   const changed=current?.messages.some(m=>m.local===false)&&current.routeId!==routeId;
   const live=liveAudience();
-  const workspace=isAgent?workspaceAccess():null;
-  if(!local&&(changed||files.length||isAgent||isTeam||resume||live.audience.length)) {
-    const targets=accounts.map((a,i)=>(proposed?.roles?.[i]?proposed.roles[i]+" → ":"")+a.label+" · "+(a.provider==="codex"?"ChatGPT":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device")+" · "+(a.modelLabel||a.model)+(a.fallback?" (backup)":"")).join("\n");
-    const cost=resume?"Include the full restored history, including old local commands. ":isAgent?(workspace?"Up to five steps. Review each workspace action. ":"Up to five steps with read access to attachments. "):isParallel?"Participants work concurrently. Each can ask one other participant and follow up, up to three requests per participant. ":isTeam?"Sequential roles, up to "+accounts.length+" steps. ":"";
+  if(!local&&composerTools.attached()&&!isAgent)return notify("Use Agent mode to work with the folder, or remove it.");
+  const workspace=isAgent?composerTools.access():null;
+  const mcp=isAgent?agentMcp():null;
+  if(!local&&(changed||files.length||isAgent||isTeam||resume||live.audience.length||live.planning)) {
+    const targets=accounts.map((a,i)=>(proposed?.roles?.[i]?proposed.roles[i]+" → ":"")+a.label+" · "+(a.provider==="copilot"?"GitHub Copilot":a.provider==="codex"?"ChatGPT":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device")+" · "+(a.modelLabel||a.model)+(a.fallback?" (backup)":"")).join("\n");
+    const cost=resume?"Include the full restored history, including old local commands. ":isAgent?(workspace?"Up to five steps. Review each workspace action in "+workspace.scope+". ":"Up to five steps with read access to attachments. "):isParallel?"Participants work concurrently. Each can ask one other participant and follow up, up to three requests per participant. ":isTeam?"Sequential roles, up to "+accounts.length+" steps. ":"";
     const reserve=isTeam&&!isParallel&&accounts.some(a=>a.fallback)?"A backup member may take over a role if a limit is reached. ":"";
-    const share=live.audience.length?"Share this prompt, progress and reply with "+live.label+"? "+(live.planning?"Allow an additional model request to select a device step?":"")+"\n":"";
-    if(!confirm(share+(proposed?.source?proposed.source+"\n":"")+cost+reserve+(media.length?"Include media in this turn, approved retries and backups · "+media.map(f=>JSON.stringify(f.name)).join(", ")+" (not stored in chat history)\n":"")+"Send context, history and attachments to these models?\n"+targets))return;
+    const share=(live.audience.length?"Share this prompt, progress and reply with "+live.label+"? Each listed live client can stop this turn or its active device step.\n":"")+
+      (live.planning?"Allow one additional model request to plan up to eight reviewed device steps?\n":"");
+    if(!confirm(share+(mcp?"Include the approved MCP tool names and schemas with these requests? Calls and returned data need separate review.\n":"")+(proposed?.source?proposed.source+"\n":"")+cost+reserve+(media.length?"Include media in this turn, approved retries and backups · "+media.map(f=>JSON.stringify(f.name)).join(", ")+" (not stored in chat history)\n":"")+"Send context, history and attachments to these models?\n"+targets))return;
   }
   const controller=new AbortController();
   const {signal}=controller;
@@ -469,7 +534,10 @@ $("composer").onsubmit=async e=>{
   // A reload during dispatch must not include unfinished turns in the next request.
   const user={role:"user",content,local:true,time:Date.now(),command:local,files:attachments.length};
   appendUser(user);
-  if(!local)beginTurn(live,current,text);
+  drafts.sent(current);
+  drawHistory();
+  if(!local)beginTurn(live,current,text,controller);
+  else activity(current.id,{title:"On this device",status:text.split(/\s+/)[0],stop:()=>controller.abort()});
   const reply={role:"assistant",content:"",local,usage:[]};
   const started=performance.now();
   const body=message(reply);
@@ -482,15 +550,16 @@ $("composer").onsubmit=async e=>{
     if(!await kernel) throw Error("Kernel unavailable. Check access to kernel.wasm.");
     if(attachments.length)requireRight("mygent.files","attachment.read");
     if(local) {
+      signal.throwIfAborted();
       reply.content=text==="/models"?(route.profiles().map((p,i)=>(i+1)+" · "+p.label+" · "+(p.modelLabel||p.model)).join("\n")||"No active models"):
         await projects.command(text)??await runLocal({text,files:attachments,signal})??"Unknown command. Try /help.";
       notify("Completed on device");
     } else {
       const skill=context.skills.find(s=>s.id===context.skill)?.body??"";
       const notes=projects.recall(text)
-      const addon=await extensions({mode:isParallel?"parallel":isTeam?"team":isAgent?"agent":"chat",project:!!current.projectId,notes:!!notes,media:media.length,live:live.audience.length,workspace:!!workspace})
-      const system=compose({instructions:context.instructions,memory:notes,skill,goal:text,extensions:addon.text});
-      const messages=[{role:"system",content:system},...current.messages.filter(m=>m===user || m.local===false).map(({role,content})=>({role,content}))];
+      const addon=await extensions({mode:pluginMode?"plugin":isParallel?"parallel":isTeam?"team":isAgent?"agent":"chat",project:!!current.projectId,notes:!!notes,media:media.length,live:live.audience.length,workspace:!!workspace})
+      const system=compose({instructions:context.instructions,memory:notes,skill,goal:text,extensions:addon.text})+(pluginMode?"\n"+studioPrompt():"");
+      const messages=[{role:"system",content:system},...[...conversation(current),user].map(({role,content})=>({role,content}))];
       if(resume){
         const previous=current.messages.filter(m=>m.local===undefined).map(({role,content})=>({role,content}));
         const archive=JSON.stringify(previous);
@@ -500,9 +569,10 @@ $("composer").onsubmit=async e=>{
       }
       if(isTeam)messages.at(-1).content=proposed.goal+content.slice(text.length);
       if(isAgent)messages.at(-1).content=text.slice(6).trim();
-      await chooseStep({messages,signal,invoke:history=>generate({accounts:[accounts[0]],messages:history,signal,
+      await chooseStep({messages,signal,onStep:step=>(reply.journey??=[]).push(step),invoke:history=>generate({accounts:[accounts[0]],messages:history,signal,
         onUsage:record=>reply.usage.push(record),onLimits:usage.onLimits,onStatus:notify})});
-      reply.compressed=compact(messages,accounts);
+      signal.throwIfAborted();
+      reply.compressed=compact(messages,accounts)+(current.compaction?.count||0);
       const stream=delta=>{
         if(signal.aborted) return;
         const pinned=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90;
@@ -512,15 +582,17 @@ $("composer").onsubmit=async e=>{
         if(pinned) feed.scrollTop=feed.scrollHeight;
       };
       const execute=isParallel?parallel:isTeam?team:isAgent?agent:generate;
-      const result=await execute({accounts,messages,signal,workspace,plugin:addon.plugin,projectSearch:isAgent?projects.searchAccess():null,
+      const result=await execute({accounts,messages,signal,workspace,mcp,plugin:addon.plugin,projectSearch:isAgent?projects.searchAccess():null,
         onExchange:item=>{
           const from=typeof item.from==="string"?item.from:author(item.from);
           const to=typeof item.to==="string"?item.to:item.to?author(item.to):"You";
           (reply.exchanges??=[]).push({from,to,stage:item.stage,content:item.content})
-        },onStatus:notify,onToken:stream,onStage:stream,files:texts,media,mediaConfirmed:media.length>0,
+        },onStatus:status=>{notify(status);taskStatus(status)},onToken:stream,onStage:stream,files:texts,media,mediaConfirmed:media.length>0,
         onRecovery:dispatcher.recover,roles:proposed?.roles,teamFallback:true,
         onUsage:record=>reply.usage.push(record),onLimits:usage.onLimits});
+      signal.throwIfAborted();
       reply.content=result.text;
+      if(pluginMode)reply.pluginDraft=true;
       const actual=accounts.find(a=>a.id===result.accountId)||accounts[0];
       const used=reply.usage.findLast(r=>r.accountId===actual.id);
       reply.author=author({...actual,modelLabel:used?.model||actual.modelLabel});
@@ -542,8 +614,8 @@ $("composer").onsubmit=async e=>{
       const [advice,delivery]=await Promise.all([localAdvice(error.message),alertFailure()]);
       notify([error.message+hint,advice,delivery].filter(Boolean).join(" "));
     }
-    if(!signal.aborted) prompt.value=text;
-    if(!reply.content&&reply.usage.length)reply.content=signal.aborted?"Stopped.":"Could not finish the response.";
+    if(!signal.aborted) prompt.value=originalDraft;
+    if(!reply.content&&(reply.usage.length||reply.journey?.length))reply.content=signal.aborted?"Stopped.":"Could not finish the response.";
     if(!reply.content) body.parentNode.remove();
   } finally {
     const pinned=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90;
@@ -555,11 +627,13 @@ $("composer").onsubmit=async e=>{
       learning.attach(body.parentNode,user,reply);
       current.messages.push(reply);
     }
+    if(local)endActivity(current.id);
     finishTurn(succeeded,reply.content);
     if(pinned||succeeded&&local) feed.scrollTop=feed.scrollHeight;
     persist(current);
     usage.draw();
     busy(null);
+    if(prompt.value)drafts.save();
     resize();
     if(!phone.matches) prompt.focus();
     if(succeeded&&!local) {

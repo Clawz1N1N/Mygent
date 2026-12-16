@@ -1,4 +1,6 @@
 // Browser workspace. Separate project roots, no OS paths or process execution.
+import {hasIOSDisk,selectIOSDisk} from './ios-files.js'
+import {hasAndroidDisk,selectAndroidDisk} from './android-files.js'
 const max=1048576
 const bytes=s=>new TextEncoder().encode(s)
 export function resolvePath(cwd,raw='.'){
@@ -188,6 +190,8 @@ export function parseLine(text){
 }
 export async function terminal(disk,line,approve){
   const {pipeline,redirect}=parseLine(line)
+  if(disk.readOnly&&(redirect||pipeline.some(([cmd])=>['mkdir','touch','rm','cp','mv'].includes(cmd))))
+    throw Error('Read-only attachment. Open an editable folder before changing files.')
   const permission=message=>{if(!approve(message))throw Error('Cancelled')}
   let data=''
   for(const [i,[cmd,...args]] of pipeline.entries()){
@@ -243,7 +247,10 @@ export async function terminal(disk,line,approve){
   return disk.write(redirect.file,(redirect.append?old??'':'')+data,old)
 }
 
+let getProject=()=>''
+export function currentProjectId(){return getProject()||''}
 export function initFiles({project,attach}){
+  getProject=project
   const get=id=>document.getElementById(id)
   let disk,projectId,original=null,opened='',dirty=false,external=false,enabled=false
   get('applyEdit').onclick=()=>get('editReview').close('apply')
@@ -271,7 +278,8 @@ export function initFiles({project,attach}){
   function permit(value){enabled=get('agentFiles').checked=value}
   async function reset(picked){
     const nextProject=project()
-    const next=picked?new Disk(picked):await projectDisk(nextProject)
+    const next=picked instanceof Disk?picked:picked?new Disk(picked):await projectDisk(nextProject)
+    await disk?.close?.()
     disk?.db?.close()
     projectId=nextProject
     disk=next
@@ -289,8 +297,10 @@ export function initFiles({project,attach}){
     }else await refresh()
   })
   get('diskPrivate').onclick=protect(async()=>{if(leave())await reset()})
-  get('diskMount').hidden=!window.showDirectoryPicker
-  get('diskMount').onclick=protect(async()=>{if(leave())await reset(await window.showDirectoryPicker({mode:'readwrite'}))})
+  const canMount=hasAndroidDisk()||hasIOSDisk()||!!window.showDirectoryPicker
+  const pick=()=>hasAndroidDisk()?selectAndroidDisk(Disk):hasIOSDisk()?selectIOSDisk(Disk):window.showDirectoryPicker({mode:'readwrite'})
+  get('diskMount').hidden=!canMount
+  get('diskMount').onclick=protect(async()=>{if(leave())await reset(await pick())})
   get('newText').onclick=()=>{if(leave())load()}
   get('saveText').onclick=protect(async()=>{
     const file=disk.path(path.value)
@@ -306,6 +316,10 @@ export function initFiles({project,attach}){
     path.value=f.name;dirty=true;get('importText').value=''
   })
   get('exportText').onclick=()=>{
+    if(hasIOSDisk()&&window.webkit.messageHandlers.mygentSave){
+      window.webkit.messageHandlers.mygentSave.postMessage({filename:base(path.value)||'note.txt',text:editor.value})
+      return
+    }
     const a=document.createElement('a')
     a.download=base(path.value)||'note.txt'
     a.href=URL.createObjectURL(new Blob([editor.value],{type:'text/plain'}))
@@ -331,16 +345,54 @@ export function initFiles({project,attach}){
     print('$ '+line)
     try{print(await terminal(disk,line,msg=>confirm(msg)));await refresh()}catch(error){print(error.message)}
   }
-  return function access(){
-    if(!enabled||!disk||projectId!==project())return null
-    const scope=disk
-    return async(action,signal)=>{
+  async function reviewCommand(title,text,signal){
+    const review=get('commandReview')
+    get('commandReviewTitle').textContent=title
+    get('commandReviewText').textContent=text
+    review.returnValue=''
+    return new Promise(resolve=>{
+      const abort=()=>review.close()
+      const done=()=>{
+        signal?.removeEventListener('abort',abort)
+        resolve(review.returnValue==='allow'&&!signal?.aborted)
+      }
       signal?.throwIfAborted()
-      if(scope!==disk||projectId!==project()||!enabled)throw Error('Workspace access changed')
+      signal?.addEventListener('abort',abort,{once:true})
+      review.addEventListener('close',done,{once:true})
+      review.showModal()
+    })
+  }
+  function access(attached=null){
+    if(!attached&&(!enabled||!disk||projectId!==project()))return null
+    const scope=attached||disk
+    const rootLabel=attached?'Read-only attachment · '+attached.label:external?'Editable folder · '+disk.root.name:'Private project'
+    const operation=async(action,signal)=>{
+      function checkAccess(){
+        signal?.throwIfAborted()
+        if(!attached&&(scope!==disk||projectId!==project()||!enabled))throw Error('Workspace access changed')
+      }
+      checkAccess()
+      if(action.tool==='terminal'){
+        const line=action.command
+        if(typeof line!=='string'||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(line))throw Error('Invalid command')
+        parseLine(line)
+        if(!await reviewCommand('Run this browser command?',rootLabel+' · '+scope.cwd+'\n\n'+line,signal))return 'Declined'
+        checkAccess()
+        let result
+        try{result=await terminal(scope,line,msg=>confirm(msg))}
+        catch(error){result='Command failed · '+error.message}
+        checkAccess()
+        if(!attached){print('$ '+line);print(result)}
+        const limited=result.length>11975?result.slice(0,11975)+'\n[output truncated]':result
+        if(!await reviewCommand('Share this result with the model?',limited||'(no output)',signal))return 'Command attempted. Output withheld by user.'
+        checkAccess()
+        return limited
+      }
+      if(scope.readOnly&&action.tool==='write')return 'Read-only attachment. No change made.'
       const file=scope.path(action.path)
       if(!['list','read','write'].includes(action.tool))throw Error('Unknown workspace operation')
       const write=action.tool==='write'
-      if(!confirm((write?'Review proposed edit of ':'Share '+action.tool+' result with the selected model for ')+JSON.stringify(file)+'?'))return 'Declined'
+      if(!confirm((write?'Review proposed edit of ':'Share '+action.tool+' result with the selected model for ')+JSON.stringify(file)+' in '+rootLabel+'?'))return 'Declined'
       if(action.tool==='list')return (await scope.list(file)).join('\n')
       if(!write)return scope.read(file)
       const prior=await scope.prior(file)
@@ -362,5 +414,29 @@ export function initFiles({project,attach}){
       if(opened===file&&!dirty)load(file,next)
       return saved
     }
+    operation.readOnly=!!scope.readOnly
+    operation.scope=rootLabel
+    return operation
   }
+  access.forDisk=scope=>access(scope)
+  access.canMount=canMount
+  if(hasAndroidDisk())access.pickReadOnly=()=>selectAndroidDisk(Disk,true)
+  access.revoke=()=>permit(false)
+  access.enable=async()=>{
+    if(!disk||projectId!==project()){
+      if(!leave())return false
+      await reset()
+    }
+    if(!confirm('Enable reviewed file and browser commands for this conversation in '+(external?disk.root.name:'private project files')+'? Every requested action needs approval.'))return false
+    permit(true)
+    return true
+  }
+  access.mount=async()=>{
+    if(!leave())return false
+    const picked=await pick()
+    await reset(picked)
+    permit(true)
+    return true
+  }
+  return access
 }

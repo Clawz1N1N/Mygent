@@ -1,0 +1,316 @@
+import UIKit
+import ImageIO
+import UniformTypeIdentifiers
+
+private final class WDANetworkGuard: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
+private struct LabError: LocalizedError {
+    let reason: String
+    init(_ reason: String) { self.reason = reason }
+    var errorDescription: String? { reason }
+}
+
+/// A reviewed step or set of assertions against the developer's dedicated WDA XCTest
+/// runner on the same iPhone or simulator. No general HTTP or WebDriver proxy.
+@MainActor
+final class WebDriverAgentPlugin {
+    private var busy = false
+    private var background = UIBackgroundTaskIdentifier.invalid
+    private var work: Task<Void, Never>?
+    private var checkID: String?
+    private var cancelReview: (() -> Void)?
+
+    func handle(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
+        if fields["action"] as? String == "cancelCheck" {
+            if let id = fields["checkId"] as? String, id == checkID {
+                work?.cancel()
+                cancelReview?()
+            }
+            reply(["ok": true], nil)
+            return
+        }
+        guard !busy, UIApplication.shared.applicationState == .active, host.presentedViewController == nil else {
+            reply(["error": "Close other dialogs and wait for the current test."], nil)
+            return
+        }
+        let step: WDAStep
+        do { step = try WDAStep(fields) }
+        catch { reply(["error": error.localizedDescription], nil); return }
+        let confirm = UIAlertController(title: "WebDriverAgent · local test",
+            message: step.review + "\nUse only your own build and trusted runner on this device. Never enter secrets.",
+            preferredStyle: .alert)
+        busy = true
+        checkID = step.checkID
+        let cancel = { [weak self] in
+            guard let self, self.cancelReview != nil else { return }
+            self.cancelReview = nil
+            self.checkID = nil
+            self.busy = false
+            reply(["message": "Cancelled.", "cancelled": true], nil)
+        }
+        cancelReview = { [weak confirm] in
+            confirm?.dismiss(animated: false)
+            cancel()
+        }
+        confirm.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancel() })
+        confirm.addAction(UIAlertAction(title: "Continue", style: .default) { _ in
+            guard self.cancelReview != nil else { return }
+            self.cancelReview = nil
+            guard UIApplication.shared.applicationState == .active else {
+                self.busy = false
+                self.checkID = nil
+                reply(["error": "Return to Mygent."], nil)
+                return
+            }
+            self.background = UIApplication.shared.beginBackgroundTask(withName: "Complete approved local test") {
+                self.work?.cancel()
+                self.finishBackground()
+            }
+            self.work = Task {
+                defer {
+                    self.finishBackground()
+                    self.work = nil
+                    self.checkID = nil
+                    self.busy = false
+                }
+                guard self.background != .invalid else {
+                    reply(["error": "Unable to reserve time to complete the test."], nil)
+                    return
+                }
+                do { reply(try await step.execute(), nil) }
+                catch is CancellationError { reply(["cancelled": true, "message": "Check stopped."], nil) }
+                catch let error as LabError { reply(["error": error.reason], nil) }
+                catch {
+                    reply(["error": "Check the signed runner on 127.0.0.1:8100. A step may have run. Inspect the app and restart the runner before retrying."], nil)
+                }
+            }
+        })
+        host.present(confirm, animated: true)
+    }
+
+    private func finishBackground() {
+        if background != .invalid {
+            let task = background
+            background = .invalid
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+}
+
+private struct WDAStep {
+    let action: String
+    let bundle: String
+    let guest: String
+    let element: String
+    let text: String
+    let direction: String
+    let review: String
+    private(set) var checkID: String? = nil
+    private var checks = [(element: String, expect: String)]()
+
+    init(_ fields: [String: Any]) throws {
+        action = fields["action"] as? String ?? ""
+        bundle = fields["bundleId"] as? String ?? ""
+        guest = Bundle.main.bundleIdentifier ?? ""
+        element = fields["element"] as? String ?? ""
+        text = fields["text"] as? String ?? ""
+        direction = fields["direction"] as? String ?? ""
+        if action == "status" {
+            review = "Check the dedicated runner at 127.0.0.1:8100?"
+            return
+        }
+        guard !guest.isEmpty, bundle.utf8.count <= 200, !bundle.lowercased().hasPrefix("com.apple."),
+              bundle.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil
+        else { throw LabError("Enter the bundle ID of your own installed test app.") }
+        let heading = "Launch or activate \(bundle).\n"
+        if action == "capture" {
+            review = heading + "Capture the whole device screen, including overlays, for local preview?"
+            return
+        }
+        let forbidden = CharacterSet.controlCharacters.union(.newlines)
+            .union(CharacterSet(charactersIn: "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
+        if action == "check" {
+            guard let id = fields["checkId"] as? String,
+                  id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
+                  let list = fields["checks"] as? [[String: String]], (1...4).contains(list.count)
+            else { throw LabError("Choose one to four assertions.") }
+            var labels = [String]()
+            for item in list {
+                guard let name = item["element"], let expectation = item["expect"],
+                      ["unique", "visible", "enabled", "absent"].contains(expectation),
+                      name.utf8.count <= 128, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      name.rangeOfCharacter(from: forbidden) == nil
+                else { throw LabError("Invalid assertion.") }
+                checks.append((name, expectation))
+                labels.append("• \(expectation) · \(name)")
+            }
+            checkID = id
+            review = heading + "Run these read-only checks?\n" + labels.joined(separator: "\n")
+            return
+        }
+        guard !element.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              element.utf8.count <= 128, element.rangeOfCharacter(from: forbidden) == nil
+        else { throw LabError("Enter one accessibility ID.") }
+        switch action {
+        case "find": review = heading + "Find “\(element)”?"
+        case "tap": review = heading + "Tap “\(element)” once?"
+        case "swipe" where ["up","down","left","right"].contains(direction):
+            review = heading + "Swipe \(direction) on “\(element)”?"
+        case "type" where !text.isEmpty && text.utf8.count <= 128 && text.rangeOfCharacter(from: forbidden) == nil:
+            review = heading + "Type “\(text)” in “\(element)”?"
+        default: throw LabError("Invalid action or text. Enter up to 128 bytes of single-line test text.")
+        }
+    }
+
+    func execute() async throws -> [String: Any] {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.httpShouldSetCookies = false
+        settings.urlCredentialStorage = nil
+        settings.httpCookieStorage = nil
+        settings.urlCache = nil
+        settings.timeoutIntervalForResource = 12
+        settings.connectionProxyDictionary = [:]
+        let client = URLSession(configuration: settings, delegate: WDANetworkGuard(), delegateQueue: nil)
+        defer { client.invalidateAndCancel() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(21))
+        typealias JSON = [String: Any]
+        func call(_ path: String, _ body: JSON? = nil, delete: Bool = false) async throws -> JSON {
+            try Task.checkCancellation()
+            if !delete && ContinuousClock.now >= deadline {
+                throw LabError("Test timed out. Verify the app before retrying.")
+            }
+            var request = URLRequest(url: URL(string: "http://127.0.0.1:8100" + path)!)
+            request.httpMethod = delete ? "DELETE" : body == nil ? "GET" : "POST"
+            if let body {
+                request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            let limit = path.hasSuffix("/screenshot") ? 16 * 1024 * 1024 : 256 * 1024
+            let (bytes, response) = try await client.bytes(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  response.expectedContentLength <= Int64(limit) else {
+                throw LabError("Runner rejected a step. Inspect the test before retrying.")
+            }
+            var data = Data()
+            for try await byte in bytes {
+                guard data.count < limit else { throw LabError("Runner response too large.") }
+                data.append(byte)
+            }
+            guard let json = try JSONSerialization.jsonObject(with: data) as? JSON, json["value"] != nil,
+                  (json["value"] as? JSON)?["error"] == nil else { throw LabError("Unexpected WebDriverAgent response.") }
+            return json
+        }
+        let info = try await call("/status")
+        guard let value = info["value"] as? JSON, value["ready"] as? Bool == true, value["os"] is JSON,
+              info["sessionId"] is NSNull else { throw LabError("Runner busy or unavailable. Use an idle dedicated runner.") }
+        if action == "status" { return ["message": "Dedicated WebDriverAgent runner ready.", "ready": true] }
+        let capabilities: JSON = ["bundleId": bundle, "forceAppLaunch": false, "shouldTerminateApp": false]
+        try Task.checkCancellation()
+        // Once session creation is sent, recover its ID even during a stop so
+        // the dedicated runner can be released. No assertion runs after stop.
+        let id = try await Task {
+            let created = try await call("/session", ["capabilities": ["alwaysMatch": capabilities, "firstMatch": [JSON()]]])
+            guard let id = created["sessionId"] as? String, Self.isID(id),
+                  (created["value"] as? JSON)?["sessionId"] as? String == id else {
+                throw LabError("Missing session ID. Restart the runner.")
+            }
+            return id
+        }.value
+        let base = "/session/" + id
+        func foreground() async throws {
+            let result = try await call(base + "/wda/activeAppInfo")
+            guard result["sessionId"] as? String == id,
+                  (result["value"] as? JSON)?["bundleId"] as? String == bundle
+            else { throw LabError("The test app is no longer in the foreground.") }
+        }
+        func perform() async throws -> JSON {
+            if action == "check" {
+                var passed = [Bool]()
+                for item in checks {
+                    try await foreground()
+                    let result = try await call(base + "/elements", ["using": "accessibility id", "value": item.element])
+                    guard result["sessionId"] as? String == id, let list = result["value"] as? [JSON]
+                    else { throw LabError("The runner session changed or the lookup failed.") }
+                    if item.expect == "absent" { passed.append(list.isEmpty) }
+                    else if list.count != 1 { passed.append(false) }
+                    else if item.expect == "unique" { passed.append(true) }
+                    else {
+                        guard let ref = (list[0]["element-6066-11e4-a52e-4f735466cecf"] ?? list[0]["ELEMENT"]) as? String,
+                              Self.isID(ref) else { throw LabError("Invalid element reference.") }
+                        let attribute = item.expect == "visible" ? "displayed" : "enabled"
+                        let state = try await call(base + "/element/" + ref + "/" + attribute)
+                        guard state["sessionId"] as? String == id, let value = state["value"] as? Bool
+                        else { throw LabError("Unexpected element state.") }
+                        passed.append(value)
+                    }
+                    try await foreground()
+                }
+                return ["passed": passed]
+            }
+            if action == "capture" {
+                _ = try await call(base + "/appium/settings", ["settings": ["screenshotQuality": 0]])
+                try await foreground()
+                let result = try await call(base + "/screenshot")
+                try await foreground()
+                guard let png = result["value"] as? String, let data = Data(base64Encoded: png),
+                      let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let format = CGImageSourceGetType(source), (format as String) == UTType.png.identifier,
+                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                        kCGImageSourceCreateThumbnailFromImageAlways: true,
+                        kCGImageSourceCreateThumbnailWithTransform: true,
+                        kCGImageSourceThumbnailMaxPixelSize: 1600
+                      ] as CFDictionary) else { throw LabError("Expected a PNG screenshot.") }
+                let output = NSMutableData()
+                guard let sink = CGImageDestinationCreateWithData(output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+                else { throw LabError("Image encoder unavailable.") }
+                CGImageDestinationAddImage(sink, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+                guard CGImageDestinationFinalize(sink), output.length <= 3_700_000 else {
+                    throw LabError("Screenshot too large.")
+                }
+                return ["message": "Local preview. Review before sharing.", "jpeg": (output as Data).base64EncodedString()]
+            }
+            try await foreground()
+            let result = try await call(base + "/elements", ["using": "accessibility id", "value": element])
+            guard let list = result["value"] as? [JSON], list.count == 1,
+                  let ref = (list[0]["element-6066-11e4-a52e-4f735466cecf"] ?? list[0]["ELEMENT"]) as? String,
+                  Self.isID(ref) else { throw LabError("Expected one matching element.") }
+            let path = base + "/element/" + ref
+            if action == "type" {
+                let kind = try await call(path + "/name")
+                guard let type = kind["value"] as? String,
+                      ["XCUIElementTypeTextField","XCUIElementTypeTextView","XCUIElementTypeSearchField"].contains(type)
+                else { throw LabError("Choose a standard non-secure text field.") }
+            }
+            try await foreground()
+            switch action {
+            case "find": return ["message": "One element matched."]
+            case "tap": _ = try await call(path + "/click", [:])
+            case "type": _ = try await call(path + "/value", ["text": text])
+            case "swipe": _ = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
+            default: throw LabError("Unknown action.")
+            }
+            return ["message": "Runner accepted the step. Check the result in your test app."]
+        }
+        let result: Result<JSON, Error>
+        do { result = .success(try await perform()) }
+        catch { result = .failure(error) }
+        // Return only to this app, never to an arbitrary URL or another bundle.
+        if bundle != guest, (try? await foreground()) != nil {
+            _ = try? await call(base + "/wda/apps/activate", ["bundleId": guest])
+        }
+        do { try await Task { _ = try await call(base, delete: true) }.value }
+        catch { throw LabError("Could not end the session. Check the result and restart the runner.") }
+        return try result.get()
+    }
+
+    private static func isID(_ value: String) -> Bool {
+        value.range(of: #"\A[A-Za-z0-9-]{1,96}\z"#, options: .regularExpression) != nil
+    }
+}
