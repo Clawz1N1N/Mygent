@@ -24,7 +24,7 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,profiles=new Map([['',undefined]]),invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
+export async function serve({port=17349,profiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
   const files=new Set(await readdir(root))
   const busy=new Set()
   const app=http.createServer(async(req,res)=>{
@@ -81,7 +81,7 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),invok
         if(google)return send(200,await agy({action:match[1].slice(4),prompt,...(chat?{signal}:{}),...(model?{model}:{})}))
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)
-        const launch=(bin,args,opts)=>spawn(bin,args,{...opts,env,signal})
+        const launch=(bin,args,opts)=>spawn(!id&&systemCodex?systemCodex:bin,args,{...opts,env,signal})
         if(match[1]==='login'||match[1]==='profile-login')return send(200,{result:await login({launch})})
         const details={}
         const result=await invoke({prompt,...(match[1]==='codex-models'?{listModels:true}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:14000,launch,

@@ -3,7 +3,7 @@ import {createReadStream} from 'node:fs'
 import {mkdir,mkdtemp,rename,rm,readFile,writeFile,chmod,access,readdir} from 'node:fs/promises'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {join,dirname} from 'node:path'
+import {join,dirname,delimiter,relative,isAbsolute} from 'node:path'
 const exec=promisify(execFile)
 const read=async name=>JSON.parse(await readFile(new URL(name,import.meta.url)))
 const platform=process.platform+'-'+process.arch
@@ -13,6 +13,17 @@ const windows=process.platform==='win32'
 const tool=name=>windows?join(process.env.SystemRoot,'System32',name+'.exe'):'/usr/bin/'+name
 const flags={windowsHide:true,timeout:1800000,maxBuffer:1024*1024}
 const variables={codex:'MYGENT_CODEX_BIN',claude:'MYGENT_CLAUDE_BIN',agy:'MYGENT_AGY_BIN',copilot:'MYGENT_COPILOT_DIR'}
+// A Windows profile created by the Codex app can have ACLs that only
+// permit its own CLI. Never search the working directory for executables.
+export async function existingCodex(){
+  if(!windows||!process.env.LOCALAPPDATA)return
+  const base=join(process.env.LOCALAPPDATA,'OpenAI','Codex','bin')
+  for(const folder of (process.env.PATH||'').split(delimiter)){
+    if(!isAbsolute(folder)||!/^[a-f0-9]{8,64}$/i.test(relative(base,folder)))continue
+    const bin=join(folder,'codex.exe')
+    try{await access(bin);return bin}catch{}
+  }
+}
 async function unpack(meta,file,out,raw=false){
   if(!file){
     file=out+'.archive'

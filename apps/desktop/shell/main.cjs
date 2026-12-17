@@ -19,7 +19,7 @@ else{
 }
 async function start(){
   const {serve}=await import('../../../tools/subscriptions.mjs')
-  const {manager}=await import('./packages.mjs')
+  const {manager,existingCodex}=await import('./packages.mjs')
   const {mkdir}=require('node:fs/promises')
   const privateTemp=join(home,'tmp')
   const profile=join(home,'profiles','codex')
@@ -28,7 +28,7 @@ async function start(){
   const plugins=manager(home)
   await plugins.list()
   const profiles=new Map([['',undefined],['Mygent',profile]])
-  host=await serve({port:17347,profiles})
+  host=await serve({port:17347,profiles,systemCodex:await existingCodex()})
   app.on('before-quit',()=>host.close())
   const {controller}=require('./tabs.cjs')
   const browser=controller()
