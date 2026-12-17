@@ -53,6 +53,7 @@ try{
   assert.ok((await call('snapshot')).controls.some(c=>c.label==='Done'))
   await click('Show tab')
   const view=desktop.windows().find(p=>p.url().endsWith('view.html'))
+  console.log('Checking watch window',!!view)
   assert.ok(view)
   await view.waitForFunction(()=>document.querySelector('img')?.naturalWidth>0,null,{timeout:10000})
   await view.click('#add')

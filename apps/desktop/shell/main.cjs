@@ -4,6 +4,7 @@ const {execFile}=require('node:child_process')
 const home=process.env.MYGENT_DATA||join(app.getPath('appData'),'Mygent')
 app.setName('Mygent')
 app.setPath('userData',home)
+if(process.platform==='linux'&&process.env.CI)app.disableHardwareAcceleration()
 app.enableSandbox()
 const base='http://127.0.0.1:17347'
 let main,host

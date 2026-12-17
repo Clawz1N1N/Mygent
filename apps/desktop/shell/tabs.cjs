@@ -1,4 +1,4 @@
-const {BrowserWindow,WebContentsView,ipcMain,session}=require('electron')
+const {BaseWindow,BrowserWindow,WebContentsView,ipcMain,session}=require('electron')
 const {readFileSync}=require('node:fs')
 const {join}=require('node:path')
 const {randomUUID}=require('node:crypto')
@@ -21,7 +21,7 @@ exports.controller=()=>{
       if(/^http:\/\/(127\.0\.0\.1|localhost):1734[79]\//i.test(req.url))throw Error()
       done({})}catch{done({cancel:true})}
   })
-  let win,tabs=[],index=0,current,paused=false,origin='',token='',timer,pending=false,busy=false
+  let surface,win,tabs=[],index=0,current,paused=false,origin='',token='',timer,pending=false,busy=false
   const state=()=>({open:!!tabs.length,paused,origin,granted:!!origin&&origin===site(),visible:!!win?.isVisible()&&index===0})
   function site(){try{return valid(tabs[0].webContents.getURL()).origin}catch{return ''}}
   function bounds(){
@@ -34,9 +34,11 @@ exports.controller=()=>{
     const list=tabs.map(({webContents:w},i)=>({title:w.getTitle(),url:i?w.getURL():site()}))
     win.webContents.send('tabs',{list,index,paused})
     if(current)win.contentView.removeChildView(current)
+    if(tabs.length)surface.contentView.removeChildView(tabs[0])
     current=index||paused?tabs[index]:null
     if(current){win.contentView.addChildView(current);bounds()}
-    else if(tabs[0]){
+    if(tabs[0]&&current!==tabs[0]){
+      surface.contentView.addChildView(tabs[0])
       const [width,height]=win.getContentSize()
       tabs[0].setBounds({x:0,y:0,width,height:Math.max(1,height-84)})
     }
@@ -63,6 +65,7 @@ exports.controller=()=>{
   }
   function create(){
     if(win)return
+    surface=new BaseWindow({show:false,width:1160,height:820,backgroundColor:'#fff'})
     win=new BrowserWindow({width:1160,height:820,minWidth:450,minHeight:350,show:false,
       autoHideMenuBar:true,webPreferences:{...prefs,preload:join(__dirname,'view.cjs')}})
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
@@ -111,7 +114,9 @@ exports.controller=()=>{
       token=origin='';paused=false;index=0
       win.hide()
       if(current)win.contentView.removeChildView(current)
+    if(tabs.length)surface.contentView.removeChildView(tabs[0])
       current=null
+      surface.contentView.removeChildView(tabs[0])
       for(const tab of tabs)tab.webContents.close()
       tabs=[]
       return state()

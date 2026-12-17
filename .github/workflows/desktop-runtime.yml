@@ -33,7 +33,12 @@ jobs:
           esac
           curl -fsSL --retry 3 "https://github.com/electron/electron/releases/download/v45.8.1/electron-v45.8.1-$platform.zip" -o runtime.zip
           node -e "const f=require('node:fs'); const h=require('node:crypto').createHash('sha256').update(f.readFileSync('runtime.zip')).digest('hex'); if(!f.readFileSync('apps/desktop/src/shell.rs','utf8').includes(h))throw Error('Invalid runtime')"
-          unzip -q runtime.zip -d runtime
+          if [ "$RUNNER_OS" = Windows ]; then
+            mkdir runtime
+            /c/Windows/System32/tar.exe -xf runtime.zip -C runtime
+          else
+            unzip -q runtime.zip -d runtime
+          fi
           echo "MYGENT_ELECTRON=runtime/$bin" >> "$GITHUB_ENV"
       - name: Exercise native window and background tab
         shell: bash
