@@ -1,3 +1,4 @@
+import {removePermissions} from './permissions.js'
 import {removeParticipants} from './participants.js'
 import {hasDraft,chatKey,newKey,removeDraft} from './drafts.js'
 import {$,node,icon,button} from './ui.js'
@@ -52,6 +53,7 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
       try{if(db)await transact(db,s=>s.delete(chat.id))}catch{return onError()}
       removeDraft(chatKey(chat.id))
       removeParticipants(chat.id)
+      removePermissions(chat.id)
       chats.splice(chats.indexOf(chat),1)
       if(active()===chat)openChat(null)
       else draw()

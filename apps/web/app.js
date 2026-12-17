@@ -1,3 +1,4 @@
+import {initBrowser} from './browser.js'
 import {initWorkboard} from './workboard.js'
 import {actionLabels} from './action-labels.js'
 import {initUpdates} from './updates.js'
@@ -10,6 +11,7 @@ import {initActivity,activity,endActivity} from './activity.js'
 import {initComposerTools,conversation} from './composer-tools.js'
 import {parallel,author} from './parallel.js'
 import {initPromptSettings,extensions,compact} from './prompt-context.js'
+import {initPermissions,explainAccess} from './permissions.js'
 import {initFiles} from './file-tools.js'
 import {initLive,relay,liveAudience,beginTurn,liveUpdate,chooseStep,finishTurn,taskStatus} from './live.js'
 import {initProjects} from './projects.js'
@@ -95,9 +97,9 @@ import('./provider-strip.js').then(m=>m.initProviderStrip(route)).catch(()=>{$("
 initBudgets(route);
 const dispatcher=initDispatcher(route);
 const board=initWorkboard(route,usage,requireIdle);
-function screenReport(text,records){
+function screenReport(text,records,title="Screen control"){
   if(!records.length)return;
-  const entry={id:uid(),title:"Screen control",updated:Date.now(),messages:[
+  const entry={id:uid(),title,updated:Date.now(),messages:[
     {role:"assistant",content:text,local:true,time:Date.now(),usage:records}
   ]};
   chats.push(entry);
@@ -105,6 +107,8 @@ function screenReport(text,records){
   drawHistory();
   usage.draw();
 }
+initBrowser({route,generate,hideRail,idle:requireIdle,onLimits:usage.onLimits,
+  report:(text,records)=>screenReport(text,records,'Browser')})
 if(/MygentAndroid/.test(navigator.userAgent)){
   import('./mobile.js').then(m=>m.configureAndroidPlanner({route,onLimits:usage.onLimits,onReport:screenReport}))
     .catch(()=>notify("Android test suggestions unavailable."));
@@ -177,7 +181,8 @@ const projects=initProjects({entries,db,chats,active:()=>current,profile:()=>con
 const drawHistory=projects.draw
 window.addEventListener('mygent:drafts',drawHistory)
 window.addEventListener('storage',e=>{if(e.key?.startsWith('mygent.draft.v1.'))drawHistory()})
-const workspaceAccess=initFiles({project:()=>current?.projectId??projects.draft(),attach:file=>{
+const permissions=initPermissions($("permissions"),notify);
+const workspaceAccess=initFiles({approval:permissions.value,project:()=>current?.projectId??projects.draft(),attach:file=>{
   if(files.length>=6||new TextEncoder().encode(file.text).length>256000)throw Error("Attach up to six files of 256 KB each.")
   files.push(file)
   drawFiles()
@@ -295,6 +300,7 @@ function openChat(chat,draft) {
   board.reset();
   projects.setDraft(draft);
   current=chat;
+  permissions.open(chat?.id);
   composerTools.reset();
   participants.refresh();
   showHub(false);
@@ -453,7 +459,7 @@ $("commands").onclick=()=>{
 function busy(controller) {
   task=controller;
   prompt.readOnly=!!task;
-  for(const id of ["model","attach","mode","effort","mic","models","coordinator","openFiles","participants"]) $(id).disabled=!!task;
+  for(const id of ["model","attach","mode","permissions","effort","mic","models","coordinator","openFiles","participants"]) $(id).disabled=!!task;
   $("send").title=task?"Stop":"Send";
   $("send").formNoValidate=!!task;
   icon($("send"),task?"stop":"up");
@@ -462,6 +468,7 @@ function appendUser(m) {
   if(!current) {
     const id=uid();
     participants.moveTo(id);
+    permissions.save(id);
     current={id,projectId:projects.draft(),title:m.content.slice(0,68),messages:[]};
     chats.push(current);
   }
@@ -575,7 +582,7 @@ $("composer").onsubmit=async e=>{
   const mcp=isAgent?agentMcp():null;
   if(!local&&(changed||files.length||isAgent||isTeam||resume||live.audience.length||live.planning)) {
     const targets=recipients.map((a,i)=>(proposed?.roles?.[i]?proposed.roles[i]+" → ":"")+a.label+" · "+(a.provider==="copilot"?"GitHub Copilot":a.provider==="codex"?"ChatGPT":a.provider==="antigravity"?"Google Antigravity CLI":a.baseUrl?new URL(a.baseUrl).host:"on device")+" · "+(a.modelLabel||a.model)+(a.fallback?" (backup)":"")).join("\n");
-    const cost=resume?"Include the full restored history, including old local commands. ":isAgent?(workspace?"Up to five steps. Review each workspace action in "+workspace.scope+". ":"Up to five steps with read access to attachments. "):isParallel?"Participants work concurrently. Each can ask one other participant and follow up, up to three requests per participant. ":isTeam?"Sequential roles, up to "+accounts.length+" steps. ":"";
+    const cost=resume?"Include the full restored history, including old local commands. ":isAgent?(workspace?"Up to five steps in "+workspace.scope+". "+explainAccess(workspace.approval)+" ":"Up to five steps with read access to attachments. "):isParallel?"Participants work concurrently. Each can ask one other participant and follow up, up to three requests per participant. ":isTeam?"Sequential roles, up to "+accounts.length+" steps. ":"";
     const reserve=isTeam&&!isParallel&&accounts.some(a=>a.fallback)?"A backup member may take over a role if a limit is reached. ":"";
     const share=(live.audience.length?"Share this prompt, progress and reply with "+live.label+"? Each listed live client can stop this turn or its active device step.\n":"")+
       (live.planning?"Allow one additional model request to plan up to eight reviewed device steps?\n":"");

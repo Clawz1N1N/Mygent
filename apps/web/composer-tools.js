@@ -151,7 +151,7 @@ export function initComposerTools({chat,save,notify,workspace,idle}){
       workspace.revoke()
       agentMode()
       draw()
-      notify(say('Folder attached for reviewed Agent reads only.','Папку додано для підтвердженого читання агентом.'))
+      notify(say('Read-only folder attached.','Папку додано лише для читання.'))
     }catch(error){if(error.name!=='AbortError')notify(error.message)}
   }
   $('pickWorkspace').hidden=!workspace.canMount
@@ -166,7 +166,7 @@ export function initComposerTools({chat,save,notify,workspace,idle}){
     try{
       if(!folder&&!await workspace.enable())return
       agentMode()
-      notify(say('Agent mode · review each command and its output before sharing.','Режим агента · підтверджуйте кожну команду та передавання результату.'))
+      notify(say('Agent mode · commands follow this chat’s permissions.','Режим агента · команди виконуються за дозволами цього чату.'))
     }catch(e){notify(e.message)}
   }
   $('menuSkills').onclick=()=>$('profile').click()
@@ -193,7 +193,7 @@ export function initComposerTools({chat,save,notify,workspace,idle}){
       workspace.revoke()
       agentMode()
       draw()
-      notify(say('Folder attached for reviewed Agent reads only. Excluded files: ','Папку додано для підтвердженого читання агентом. Пропущено файлів — ')+folder.excluded)
+      notify(say('Read-only folder attached. Excluded files: ','Папку додано лише для читання. Пропущено файлів — ')+folder.excluded)
     }catch(err){notify(err.message)}
     finally{e.target.value=''}
   }

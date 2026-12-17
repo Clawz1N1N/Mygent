@@ -1,4 +1,5 @@
 // Browser workspace. Separate project roots, no OS paths or process execution.
+import {reviewPath,reviewPipeline,explainAccess} from './permissions.js'
 import {hasIOSDisk,selectIOSDisk} from './ios-files.js'
 import {hasAndroidDisk,selectAndroidDisk} from './android-files.js'
 const max=1048576
@@ -249,7 +250,7 @@ export async function terminal(disk,line,approve){
 
 let getProject=()=>''
 export function currentProjectId(){return getProject()||''}
-export function initFiles({project,attach}){
+export function initFiles({project,attach,approval=()=>'ask'}){
   getProject=project
   const get=id=>document.getElementById(id)
   let disk,projectId,original=null,opened='',dirty=false,external=false,enabled=false
@@ -364,7 +365,7 @@ export function initFiles({project,attach}){
   }
   function access(attached=null){
     if(!attached&&(!enabled||!disk||projectId!==project()))return null
-    const scope=attached||disk
+    const scope=attached||disk,mode=approval()
     const rootLabel=attached?'Read-only attachment · '+attached.label:external?'Editable folder · '+disk.root.name:'Private project'
     const operation=async(action,signal)=>{
       function checkAccess(){
@@ -375,8 +376,8 @@ export function initFiles({project,attach}){
       if(action.tool==='terminal'){
         const line=action.command
         if(typeof line!=='string'||/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(line))throw Error('Invalid command')
-        parseLine(line)
-        if(!await reviewCommand('Run this browser command?',rootLabel+' · '+scope.cwd+'\n\n'+line,signal))return 'Declined'
+        const review=reviewPipeline(mode,scope,parseLine(line))
+        if(review&&!await reviewCommand('Run this browser command?',rootLabel+' · '+scope.cwd+'\n\n'+line,signal))return 'Declined'
         checkAccess()
         let result
         try{result=await terminal(scope,line,msg=>confirm(msg))}
@@ -384,7 +385,7 @@ export function initFiles({project,attach}){
         checkAccess()
         if(!attached){print('$ '+line);print(result)}
         const limited=result.length>11975?result.slice(0,11975)+'\n[output truncated]':result
-        if(!await reviewCommand('Share this result with the model?',limited||'(no output)',signal))return 'Command attempted. Output withheld by user.'
+        if(review&&!await reviewCommand('Share this result with the model?',limited||'(no output)',signal))return 'Command attempted. Output withheld by user.'
         checkAccess()
         return limited
       }
@@ -392,11 +393,18 @@ export function initFiles({project,attach}){
       const file=scope.path(action.path)
       if(!['list','read','write'].includes(action.tool))throw Error('Unknown workspace operation')
       const write=action.tool==='write'
-      if(!confirm((write?'Review proposed edit of ':'Share '+action.tool+' result with the selected model for ')+JSON.stringify(file)+' in '+rootLabel+'?'))return 'Declined'
+      const ask=reviewPath(mode,file,write)
+      if(ask&&!confirm((write?'Review proposed edit of ':'Share '+action.tool+' result with the selected model for ')+JSON.stringify(file)+' in '+rootLabel+'?'))return 'Declined'
       if(action.tool==='list')return (await scope.list(file)).join('\n')
       if(!write)return scope.read(file)
       const prior=await scope.prior(file)
       const next=check(action.content)
+      checkAccess()
+      if(!ask&&prior===null){
+        const saved=await scope.write(file,next,null)
+        if(opened===file&&!dirty)load(file,next)
+        return saved
+      }
       const review=get('editReview')
       get('beforeText').textContent=prior??'(new file)'
       get('afterText').textContent=next
@@ -408,7 +416,7 @@ export function initFiles({project,attach}){
         review.addEventListener('close',()=>{signal?.removeEventListener('abort',cancel);resolve(review.returnValue==='apply')},{once:true})
         review.showModal()
       })
-      signal?.throwIfAborted()
+      checkAccess()
       if(!accepted)return 'Declined'
       const saved=await scope.write(file,next,prior)
       if(opened===file&&!dirty)load(file,next)
@@ -416,6 +424,7 @@ export function initFiles({project,attach}){
     }
     operation.readOnly=!!scope.readOnly
     operation.scope=rootLabel
+    operation.approval=mode
     return operation
   }
   access.forDisk=scope=>access(scope)
@@ -427,7 +436,7 @@ export function initFiles({project,attach}){
       if(!leave())return false
       await reset()
     }
-    if(!confirm('Enable reviewed file and browser commands for this conversation in '+(external?disk.root.name:'private project files')+'? Every requested action needs approval.'))return false
+    if(!confirm('Enable file and browser commands for this conversation in '+(external?disk.root.name:'private project files')+'? '+explainAccess(approval())))return false
     permit(true)
     return true
   }

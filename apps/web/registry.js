@@ -39,7 +39,7 @@ function features(kernelReady){
     rows.push({id:'web.'+id,kind:'feature',group:'Bundled features',label,status,source:files,
       access,removable:false,...extra})
   }
-  add('files','Workspace files and terminal','file-tools.js, composer-tools.js','Private project files or a folder opened by the user. Model edits require review.')
+  add('files','Workspace files and terminal','file-tools.js, composer-tools.js','Private project files or a folder opened by the user. Permissions follow the active chat.')
   add('prompts','Prompt composition and context','prompt-context.js','Trusted plugin instructions, selected notes and recent turns.')
   add('parallel','Parallel conversations','parallel.js, participants.js','Messages between approved participants.')
   add('ios-lab','iOS test tools','ios-lab.js','Approved tests with an available companion.')
@@ -54,12 +54,14 @@ function features(kernelReady){
   add('drafts','Unsent messages','drafts.js, quotes.js','Local drafts for each chat and project. No file contents or mesh uploads.')
   add('plugin-studio','Plugin Studio','plugin-studio.js','Draft and review plugin packages before installing them.')
   add('activity','Live task activity','activity.js','Local stop controls and opt-in status notifications.')
+  add('model-alerts','Model switch alerts','model-alerts.js, model-alerts.css','On-device model changes and an optional sound.')
   add('store','Chat history','store.js','Stores conversations in this browser.',ready(globalThis.indexedDB))
   add('projects','Projects and memory','projects.js, notes.js','Local project, profile and chat notes.')
   add('skills','Skill learning','learning.js','Creates skill drafts for review.')
   add('commands','Local commands','local.js','Text and explicitly attached files, subject to kernel permissions.')
   add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js, agent-import.js, agent-packages.js, agent-archive.js','Local package storage and optional pinned GitHub imports.')
   add('workflow','Agent and team workflows','workflow.js, workboard.js','Selected model profiles and supplied context.')
+  add('permissions','Agent permissions','permissions.js','Local per-chat review rules for approved workspaces and commands.')
   add('profiles','Model profiles','accounts.js, providers.js','Configured providers and model requests.',
     enabled==null?'Bundled':count(enabled,'enabled profile'),{integrations:presets.map(p=>p.label)})
   add('discovery','API model discovery','api-discovery.js','Requests metadata from the configured endpoint.')
@@ -77,6 +79,7 @@ function features(kernelReady){
   add('speech','Offline voice transcription','speech.js, speech-capture.js, speech-model.js, speech-worker.js, speech-runtime.js, speech-onnx.js, speech-runtime.wasm',
     'Selected audio or microphone with permission. Local model '+repo+'.',
     has('#mic')?.dataset.recording==='true'?'Recording':speech||'Bundled',{revision})
+  add('browser','Browser assistant','browser.js','Dedicated tab, approved site access and a separate manual sign-in mode.',flag('data-browser-ready')?'Connected':'Manual browsing')
   add('control','Computer use and vision','control.js, control-core.js, vision.js',
     'One approved target or shared frame. Model sharing and input require confirmation.',
     desktop?'Desktop host':browser?'Tab extension':media?.getDisplayMedia?'Preview and sharing':'Screenshot preview')

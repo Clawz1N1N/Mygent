@@ -1,6 +1,6 @@
 # Browser workspace
 
-Use the terminal icon inside the composer. A private directory belongs to the current project or the personal workspace outside projects. Changes persist in the browser profile. Export important files separately before deleting a project or clearing site data. Devices and even different ports on the same computer have different origins.
+Open **+ → Files and terminal** in the composer. A private directory belongs to the current project or the personal workspace outside projects. Changes persist in the browser profile. Export important files separately before deleting a project or clearing site data. Devices and even different ports on the same computer have different origins.
 
 **Open folder** uses the browser's directory picker where available. Grant access only to a dedicated workspace. **Project files** switches back. The private store uses OPFS and falls back to a separate IndexedDB database in WebViews without OPFS. The editor handles UTF-8 text up to 1 MiB. Import stages a file, Save writes it, Download exports the draft, and Attach places a small draft in the composer. A conflicting edit is rejected when the earlier content no longer matches. A file changed by a separate program during a write can still race the check.
 
@@ -24,7 +24,17 @@ Type `help` for the full list. The interpreter has no OS process execution, pack
 
 ## Agent edits
 
-Turn on **Agent access with review** for the open project, close the editor and select **Agent** in the composer. Ask to read or create a file. The model can request a listing, read or complete replacement. Review the path before sending any contents. For a replacement, compare the existing and proposed text before applying it. The model gets a result only after the host processes the operation. Models cannot run terminal commands through this interface. Agent mode supports up to four tool requests, then a final response. Disable access again when done.
+Choose **+ → Agent commands** or turn on **Agent access** in the editor, close it and select **Agent**. Ask to read or create a file or run a browser terminal command. Agent mode supports up to four tool requests, then a final response. Disable access again when done.
+
+The shield beside the mode selector controls workspace review. Each saved chat remembers its own choice on this device. New chats start with **Always ask**. Changing conversations revokes access to the previous workspace. The choice is fixed while a turn is running.
+
+| Chat setting | Workspace behavior |
+|---|---|
+| Always ask | Review each requested file action. Review terminal commands and their output separately. |
+| Ask for risky actions | Allow ordinary reads, directory navigation, listings and read-only pipelines. Review changes. |
+| Full access | Also allow new files and directories within the granted writable workspace. |
+
+Before granting access, review the model destinations. In either automatic mode, contents and command output can reach those models without another prompt. Keep private material out of the selected folder. Mygent asks for review of common sensitive paths, hidden files, deletion, moves, overwrites and appends. Filename checks cannot identify all secrets. Read-only attachments remain read-only. The choice never authorizes an OS shell, a new filesystem grant, an external tool or another device.
 
 ## Platform references
 

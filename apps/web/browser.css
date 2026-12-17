@@ -1,0 +1,17 @@
+#browserPanel {width:min(94%,630px)}
+#browserPanel h2 {margin:0 0 1rem;justify-content:space-between;font-size:1.17rem}
+#browserPanel input {flex:1;min-width:0}
+#browserPanel output,#browserPanel p,#browserPanel li,#browserPanel pre {overflow-wrap:anywhere;white-space:pre-wrap;font-size:.91rem}
+#browserPanel output {display:block;margin:.8rem 0}
+#browserPanel ol {max-height:22vh;overflow:auto;padding-inline-start:1.7rem}
+#browserPanel p {color:var(--muted)}
+#browserPanel .browserControls {display:flex;gap:5px;flex-wrap:wrap}
+#browserPanel :is(button,input,textarea,pre) {padding:9px 12px;border:1px solid var(--border);border-radius:12px}
+#browserPanel textarea {width:100%;resize:vertical;margin-block:5px}
+#browserPanel a {color:var(--accent)}
+#browserPanel pre {background:var(--panel)}
+#browserPanel button:not(.primary) {background:var(--card)}
+#browserPanel button:not(.primary):hover {background:var(--hover)}
+
+#browserPanel h2 span {margin-inline-end:auto}
+#browserPanel :is(ol,pre):empty {display:none}

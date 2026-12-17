@@ -116,7 +116,7 @@ pub fn handle(mut req: Request, addr: &str) {
                 self.0.store(false, Ordering::Release);
             }
         }
-        let _release = Release(lock);
+        let release = Release(lock);
         let mut input = Vec::new();
         if req
             .as_reader()
@@ -125,6 +125,7 @@ pub fn handle(mut req: Request, addr: &str) {
             .is_err()
             || input.len() > 524288
         {
+            drop(release);
             let _ = req.respond(Response::empty(400));
             return;
         }
@@ -150,11 +151,13 @@ pub fn handle(mut req: Request, addr: &str) {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._:/+-".contains(&b))
         }) {
+            drop(release);
             let _ = req.respond(Response::empty(400));
             return;
         }
         let chat = matches!(req.url(), "/bridge/codex" | "/bridge/agy-chat");
         if !chat && (selection.is_some() || input != b"{}") {
+            drop(release);
             let _ = req.respond(Response::empty(400));
             return;
         }
@@ -167,6 +170,7 @@ pub fn handle(mut req: Request, addr: &str) {
                         && matches!(m["role"].as_str(), Some("user" | "assistant" | "system"))
                 })
         }) {
+            drop(release);
             let _ = req.respond(Response::empty(400));
             return;
         } else {
@@ -174,11 +178,11 @@ pub fn handle(mut req: Request, addr: &str) {
             prompt.append(&mut input);
             input = prompt;
         }
-        send(
-            req,
-            execute(&input, action, selection.as_deref()).unwrap_or_else(|_| {
-                json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
-            }),
-        );
+        let output = execute(&input, action, selection.as_deref()).unwrap_or_else(|_| {
+            json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
+        });
+        // The next request can arrive as soon as the client sees the response.
+        drop(release);
+        send(req, output);
     });
 }

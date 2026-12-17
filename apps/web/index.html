@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="api-discovery.css">
 <link rel="stylesheet" href="registry.css">
 <link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="permissions.css">
 <link rel="stylesheet" href="provider-strip.css">
 <script type="module" src="app.js"></script>
 <script type="module" src="workspace.js"></script>
@@ -87,6 +88,14 @@
           <input type="file" hidden multiple id="file">
           <input type="file" id="folderFiles" hidden webkitdirectory multiple>
           <button type="button" class="icon" id="attach" data-icon="plus" title="Add files and tools" aria-expanded="false" aria-controls="composerMenu"></button>
+          <label id="permissionPicker" class="row" data-icon="shield">
+            <span id="permissionLabel">Always ask</span>
+            <select id="permissions" aria-label="Agent permissions" autocomplete="off">
+              <option value="ask">Always ask</option>
+              <option value="risky">Ask for risky actions</option>
+              <option value="full">Full access</option>
+            </select>
+          </label>
           <label id="runMode" class="row" data-icon="route">
             <select id="mode" aria-label="Mode">
               <option value="auto" data-t="auto">Auto</option>
@@ -141,7 +150,7 @@
 <dialog id="fileDialog" class="filePanel">
   <div class="row"><h2>Files &amp; terminal</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
   <div class="row fileBar"><button id="diskPrivate">Project files</button><button id="diskMount">Open folder</button>
-    <label class="row push"><input type="checkbox" id="agentFiles">Agent access with review</label>
+    <label class="row push"><input type="checkbox" id="agentFiles">Agent access · use chat permissions</label>
   </div>
   <small id="diskLabel"></small>
   <div class="fileGrid">

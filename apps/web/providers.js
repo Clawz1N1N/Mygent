@@ -219,7 +219,7 @@ function configureRequest(account, body, output) {
   else body.max_tokens = output;
 }
 
-async function attempt({account, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits}) {
+async function attempt({account, worker, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits}) {
   const preset = presets.find(p => p.id === account.provider);
   if (!preset) throw new ProviderError('Unknown provider.');
   const provider = preset.id, key = account.key?.trim();
@@ -280,6 +280,9 @@ async function attempt({account, history, image, media, extraInput, input, signa
   };
   try {
     signal?.throwIfAborted();
+    // Only announce a route that passed preflight and budget checks.
+    // Resolve the display name locally, never expose account credentials.
+    if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('mygent:model-in-use',{detail:{id:account.id,worker}}));
     if (isSubscription(provider)) {
       const customModel=model&&model!==preset.model
       if(customModel&&!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model))throw new ProviderError('Invalid subscription model ID.')
@@ -396,7 +399,7 @@ function waitForReset(ms, signal) {
 }
 
 /** Only opted-in fallbacks can receive the same turn. A shared API key requires a distinct model at the same endpoint. */
-export async function generate({accounts, messages, image, media = [], mediaConfirmed = false,
+export async function generate({accounts, worker, messages, image, media = [], mediaConfirmed = false,
   signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Choose an enabled primary profile.');
@@ -455,7 +458,7 @@ export async function generate({accounts, messages, image, media = [], mediaConf
     account.onActive?.()
     onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
-      return await attempt({account, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
+      return await attempt({account, worker, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
     } catch (error) {
       signal?.throwIfAborted();
       if (!(error instanceof ProviderError) || !error.retryable) throw error;

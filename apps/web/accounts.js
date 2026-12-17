@@ -5,6 +5,7 @@ import {attachDiscovery, populateCapabilities, readCapabilities} from "./api-dis
 import {initOAuth} from "./oauth.js";
 import {t} from "./lang.js";
 import {registerKeyShare} from "./key-share.js";
+import {mountModelAlerts} from "./model-alerts.js";
 
 const local = ["browser", "local-hf"];
 const tabFor = a => local.includes(a.provider) ? "local" : isSubscription(a.provider) || a.oauth ? "oauth" : "api";
@@ -22,6 +23,7 @@ export function initAccounts(saved, persist) {
   forgetLabel.append(forget,"Forget this API key when saving");
   $("keyLabel").after(forgetLabel);
   const accounts = saved?.accounts ?? [];
+  const selectionChanged=mountModelAlerts(()=>accounts.filter(a=>a.enabled));
   // Only retire the exact unchanged v0.2 pair. Keep edited and additional accounts.
   if(accounts.length===2&&accounts.every((a,i)=>a.enabled&&!a.fallback&&
     a.provider===["browser","ollama"][i]&&a.label===["Модель браузера","Ollama"][i]&&
@@ -84,6 +86,7 @@ export function initAccounts(saved, persist) {
 
   function draw() {
     if (!chosen()) selected=accounts.find(a=>a.enabled)?.id;
+    selectionChanged(chosen());
     const picker=$("model");
     picker.replaceChildren();
     for(const a of accounts.filter(a=>a.enabled)) {
