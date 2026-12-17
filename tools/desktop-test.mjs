@@ -64,6 +64,8 @@ try{
   await call('pause')
   await assert.rejects(call('snapshot'),/private/)
   await call('resume')
+  assert.equal((await call('status')).visible,false)
+  await click('Show tab')
   await view.getByText('×',{exact:true}).click()
   await view.locator('nav button').nth(1).waitFor({state:'detached'})
   await call('stop')

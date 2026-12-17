@@ -34,7 +34,7 @@ exports.controller=()=>{
     const list=tabs.map(({webContents:w},i)=>({title:w.getTitle(),url:i?w.getURL():site()}))
     win.webContents.send('tabs',{list,index,paused})
     if(current)win.contentView.removeChildView(current)
-    if(tabs.length)surface.contentView.removeChildView(tabs[0])
+    if(surface.contentView.children.includes(tabs[0]))surface.contentView.removeChildView(tabs[0])
     current=index||paused?tabs[index]:null
     if(current){win.contentView.addChildView(current);bounds()}
     if(tabs[0]&&current!==tabs[0]){
@@ -114,9 +114,8 @@ exports.controller=()=>{
       token=origin='';paused=false;index=0
       win.hide()
       if(current)win.contentView.removeChildView(current)
-    if(tabs.length)surface.contentView.removeChildView(tabs[0])
       current=null
-      surface.contentView.removeChildView(tabs[0])
+      if(surface.contentView.children.includes(tabs[0]))surface.contentView.removeChildView(tabs[0])
       for(const tab of tabs)tab.webContents.close()
       tabs=[]
       return state()

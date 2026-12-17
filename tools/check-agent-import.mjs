@@ -22,6 +22,7 @@ try{
   const context=await browser.newContext({serviceWorkers:'block',locale:'en-US'})
   const page=await context.newPage()
   page.setDefaultTimeout(30000)
+  page.setDefaultNavigationTimeout(120000)
   const requests=[]
   page.on('request',request=>{
     if(new URL(request.url()).origin!==new URL(url).origin)requests.push(request)

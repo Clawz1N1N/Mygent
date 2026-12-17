@@ -4,11 +4,29 @@ const prefix='mygent-shell:'+scope+':'
 const version=prefix+'__VERSION__'
 const shell=/* SHELL */
 const urls=new Set(shell.map(path=>new URL(path,scope).href))
-self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(version).then(cache=>cache.addAll(
-    Array.from(urls,url=>new Request(url,{cache:'reload',credentials:'same-origin'}))
-  )))
-})
+async function prepareShell(){
+  const cache=await caches.open(version)
+  const queue=urls.values()
+  // A dropped download should only retry that asset. The active worker keeps
+  // serving its previous, complete version until every worker here succeeds.
+  async function download(){
+    for(const url of queue){
+      const request=new Request(url,{cache:'reload',credentials:'same-origin'})
+      if(await cache.match(request))continue
+      for(let attempt=0;;attempt++){
+        try{
+          await cache.add(request)
+          break
+        }catch(error){
+          if(attempt===3)throw error
+          await new Promise(resolve=>setTimeout(resolve,500*2**attempt))
+        }
+      }
+    }
+  }
+  await Promise.all(Array.from({length:5},download))
+}
+self.addEventListener('install',event=>event.waitUntil(prepareShell()))
 self.addEventListener('activate',event=>{
   event.waitUntil((async()=>{
     for(const name of await caches.keys()){
