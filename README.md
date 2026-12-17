@@ -3,7 +3,7 @@
 <p align="center"><strong>A personal AI agent that runs on your devices</strong><br>Rust · WebAssembly · Offline models · Direct device links</p>
 <p align="center">
 <a href="https://clawz1n1n.github.io/Mygent/"><img alt="Open Mygent" src="https://img.shields.io/badge/Open_Mygent-e65329?style=for-the-badge"></a>
-<a href="https://github.com/Clawz1N1N/Mygent/releases/tag/v0.4.0"><img alt="Downloads" src="https://img.shields.io/badge/Downloads-0.4.0-252524?style=for-the-badge"></a>
+<a href="https://github.com/Clawz1N1N/Mygent/releases/tag/v0.5.0"><img alt="Downloads" src="https://img.shields.io/badge/Downloads-0.5.0-252524?style=for-the-badge"></a>
 </p>
 <p align="center">
 <a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml"><img alt="Cross-platform tests" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml/badge.svg"></a>
@@ -17,21 +17,26 @@
 
 Mygent keeps the chat interface, project data and orchestration on your device. Run a downloaded model offline, connect your own API, or ask multiple models to work together. A second device can follow a task, send a follow-up to its coordinator or perform an approved step.
 
-**0.4.0** · 29 languages for the main controls · 8 composer modes · 6 cloud backup targets · [Verification and limits](docs/coverage-0.4.md)
+**0.5.0** · 29 languages for the main controls · 8 composer modes · 6 cloud backup targets · [Verification and limits](docs/coverage-0.5.md)
 
-## What’s new
+## What you can do with Mygent
 
-Select part of a reply to **Add to chat** or **Ask in side chat**. The second option opens a separate conversation in the same project. Follow **Source** to jump back to the original reply. Only the selected text is copied. Your unsent question stays in the original chat.
+| Capability | How it works |
+|---|---|
+| **Use a browser in the background** | Open **Browser** in the sidebar. The [lightweight Chromium extension](docs/browser-extension.md) controls one dedicated tab. Show it to watch, pause for private sign-in, or revoke access. Without the extension, websites open for manual use. |
+| **Set a permission policy per chat** | Choose **Always ask**, **Ask for risky actions** or **Full access** in the composer. The selected folder and site permissions still apply. Overwrites, destructive actions and sensitive operations require review. Model changes display a notification and an optional short sound. |
+| **Route work between models** | Open **Tasks** below the token counter. Split a request into up to three goals, run them together or in sequence, and give each goal its own ordered list of models and accounts. Two workers can use the same model. Review a plan proposed by the main model or edit it yourself. |
+| **Keep local inference separate** | Import a GGUF file or search the live Hugging Face catalog. Choose a chat model and an optional smaller dispatcher independently. The dispatcher can suggest assignments and handle interruptions without writing the final answer. |
+| **Control costs and interruptions** | Set shared or individual request and token budgets. See provider usage, active workers and the countdown to a known reset. Use approved fallback accounts when a request cannot start. |
+| **Work across your devices** | [Pair trusted devices](docs/live-workspace.md), name them, follow the current step and send follow-ups from a second screen. Interrupt just the active worker or stop the whole turn. [Transfer folders and builds](docs/peer-files.md) while keeping installed model weights on the original device. |
+| **Build a reusable skill library** | Turn a helpful reply into a draft skill, refine it with selected summaries and approve it for future chats. Use [Plugin Studio](docs/plugin-studio/SKILL.md) to create a recipe or [import packages](docs/agent-import.md) containing instructions, commands, agents and MCP definitions. |
+| **Keep projects organized** | Group chats and control memory at chat, project or profile level. Recover unsent drafts locally. Attach folders, review file edits and compact earlier context from the **+** menu. |
+| **Dictate offline** | Choose a microphone, check the input level and download compatible Whisper ONNX models. Switch between installed versions and edit the transcript before sending. |
+| **Review actions on real devices** | Inspect shared frames, approve desktop actions and run supported Android or iOS checks. Available actions depend on the operating system, permissions and companion software. |
+
+Select part of a reply to **Add to chat** or **Ask in side chat**. A side conversation stays in the same project. **Source** jumps back to the original reply. Only the selected text is copied. Your unsent question stays in the original chat.
 
 ![Quoting part of a reply](media/quotes.png)
-
-Use **Settings → General → Check for updates**. The web app can refresh its offline files. Desktop and Android builds check the official GitHub release. iOS opens the release for installation through your signing method. [Updates and platform limits](docs/coverage-0.4.md)
-
-- [Coordinate devices](docs/live-workspace.md) from any approved client. During a handoff, **Stop on [device]** interrupts one worker. **Stop on main** cancels the whole turn.
-- [Move project files and binaries](docs/peer-files.md) directly between peers. Local models and voice weights stay on their original device.
-- Drafts stay on the device. Manage them under **Settings → General**. Use **+** to attach a folder, enable reviewed commands or compact the conversation.
-- Use **Plugin Studio** or type **/plugin** to create and review a [plugin recipe](docs/plugin-studio/SKILL.md). [Import existing agent packages](docs/agent-import.md) as reviewed templates.
-- [Explore the source changes and platform requirements](docs/workspace-activity.md).
 
 ## Get started
 
@@ -42,14 +47,16 @@ Use **Settings → General → Check for updates**. The web app can refresh its 
 
 | Connection | How to use it |
 |---|---|
-| Local | Search [Hugging Face](docs/catalog.md) for public GGUF repositories. Start at 9B parameters, change the slider or numeric field, and scan additional pages. Pick an eligible single-file model. Install it, then choose **Set as dispatcher** or **Use in chat**. Ollama and Browser AI are optional. |
+| Local | Search [Hugging Face](docs/catalog.md) for public GGUF repositories. Start at 9B parameters, change the slider or numeric field, and scan additional pages. Pick an eligible single-file model. Install it, then choose **Set as dispatcher** or **Use in chat**. You can also import a local GGUF file. Find Ollama under API. |
 | API | Choose a provider or an OpenAI-compatible base URL. Enter a key, fetch models, select the ones you want, then review reasoning, input formats and token limits. Some endpoints omit metadata or block browser requests. See [media inputs](docs/media-input.md). |
-| OAuth | OpenRouter redirects to its own sign-in page using PKCE. It authorizes a billable API key. ChatGPT uses the official Codex CLI. Google Antigravity uses the official `agy` CLI. GitHub Copilot has an optional local [SDK adapter](docs/workspace-activity.md). For desktop subscriptions start `node tools/subscriptions.mjs` and open [the local client](http://127.0.0.1:17349/). Claude is available through Anthropic API billing. Consumer Claude sign-in stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
-| Voice | In **Settings → Voice input** download the [Whisper Tiny pack](docs/speech.md). The microphone transcribes into an editable draft on this device. |
+| OAuth | Choose a provider and configure the model on the connected account. OpenRouter and Hugging Face support browser authorization. API usage can incur charges. ChatGPT uses the official Codex CLI. Antigravity uses the official agy CLI. GitHub Copilot requires the optional local SDK. The Claude Code plugin opens the official CLI for sign-in and reports its status. Consumer Claude chat stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
+| Voice | In **Settings → Voice input** download a [Whisper model](docs/speech.md). The microphone transcribes into an editable draft on this device. |
+
+**Connecting ChatGPT from the website** requires Mygent running on the same computer, Node.js and the official Codex CLI. In **Models → OAuth → ChatGPT**, choose **Sign in**. Approve the local companion window for up to 30 minutes and keep it open. Close it to disconnect. If the desktop process cannot access your CLI profile, close the desktop host and run `node tools/subscriptions.mjs --pair` in a checkout of this release. The static site cannot launch a local CLI on its own. [Provider setup and restrictions](docs/runtime-providers.md)
 
 ![Connected subscriptions with fictional account labels and quota data](media/providers.png)
 
-The bottom strip groups enabled accounts by provider. Hover or tap a capsule for details. The startup check requests metadata or official CLI usage. A successful API check means the service answered that check. It cannot guarantee model availability. Subscription percentages show **usage**, only when reported. [Local budgets](docs/budgets.md) support provider, model, account and global limits, cancelable waits up to five minutes and explicitly selected backup accounts.
+The bottom strip groups enabled accounts by provider. Hover or tap a capsule for details. The startup check requests metadata or official CLI usage. A successful API check means the service answered that check. It cannot guarantee model availability. Subscription percentages show **usage**, only when reported. [Local budgets](docs/budgets.md) support provider, model, account and global limits, windows from one second to 30 days and approved fallback accounts. Set limits from the bottom strip. When all eligible routes are blocked by a known temporary limit, keep the tab open for automatic resumption.
 
 <details><summary>Model settings, catalog and usage charts</summary>
 
@@ -82,22 +89,25 @@ Pair trusted devices in **Devices**, compare verification codes and enable live 
 
 [Live workspace](docs/live-workspace.md) · [Profile sync](docs/profile-sync.md) · [Android background connection](docs/android-presence.md) · [iOS test lab](docs/ios-lab.md)
 
-- Direct links require a reachable route. There is no central relay or automatic NAT traversal service. Model binaries and speech weights stay on each device.
+- Direct links require a reachable route. A mutual device can introduce two peers for a direct connection or forward their encrypted traffic over one hop. No public relay or automatic NAT traversal service is included. Model binaries and speech weights stay on each device.
 - Sync compares portable state and offers imports. Review changes before applying them. Eligible manually entered API keys transfer separately between matching profiles after both devices approve. OAuth sessions and native permissions stay local.
 - Chat data and private workspace files are stored in the local browser profile. Site data can be cleared or evicted. Save encrypted chat backups with a strong passphrase. Export files separately. Optional remote backups support Google Drive, OneDrive, Dropbox, WebDAV, signed S3 URLs and custom endpoints.
 - Network features contact the services you select. API keys in memory expire on reload. Recipients of an approved fallback can see the same request context. Keep private information out of prompts, screenshots and files you do not intend to share.
 
 ## Downloads
 
-Get [all artifacts and SHA-256 checksums](https://github.com/Clawz1N1N/Mygent/releases/tag/v0.4.0). The release includes unsigned desktop binaries, an Android debug APK, a buildable iOS project, the static web bundle, local companions and source. Browser storage is isolated per origin. A different host or port has its own data.
+[Download Mygent and check SHA-256 digests](https://github.com/Clawz1N1N/Mygent/releases/tag/v0.5.0) · [Desktop installation](docs/desktop-distribution.md)
 
 | Platform | Entry point |
 |---|---|
-| Windows x64 | Launch `Mygent-windows-x64.exe`. |
-| macOS Intel or Apple Silicon, Linux x64 or ARM64 | Extract the corresponding tarball and run `./mygent`. Desktop automation on Linux requires X11. |
+| Windows x64 | Run the portable EXE or install the per-user MSI. Both are unsigned. |
+| Linux x64 and ARM64 | Extract the tar.gz and run `./mygent`, make the AppImage executable or install the Flatpak. Desktop control requires X11. Flatpak can restrict access to host CLIs. |
+| macOS Intel and Apple Silicon | Mount the matching DMG, copy the Mygent folder and open **Launch Mygent.command**. The build is ad-hoc signed without Apple notarization. |
 | Android 14+ | Install the debug APK for testing. Background connection is optional. Android can still suspend the process. |
-| iPhone or iPad | Open the PWA or build and sign the iOS project with Xcode. Device testing uses a separately signed WebDriverAgent runner. Launching a LiveContainer guest requires LiveContainer. |
-| Browser | Use Pages or serve the extracted web bundle on localhost. For example, run `python -m http.server 8080 --bind 127.0.0.1` in the extracted folder. |
+| iPhone and iPad | Sign the unsigned IPA including its Live Activity extension with compatible provisioning profiles, or build in Xcode. Device testing requires a separately signed WebDriverAgent runner. Launching guests requires LiveContainer. |
+| Browser | [Open the static web app](https://clawz1n1n.github.io/Mygent/). Each browser origin has its own local storage. |
+
+Use **Settings → General → Check for updates**. The PWA refreshes cached files. Prefer the matching installation package for MSI, AppImage, Flatpak and macOS. Upgrade from earlier macOS tarballs by downloading the DMG manually.
 
 ## Build and verify
 
@@ -112,5 +122,7 @@ node tools/verify.mjs
 node tools/smoke.mjs
 cargo test --workspace --locked
 ```
+
+For the full [browser extension test](tools/browser-extension-test.mjs), install full Chromium with `node node_modules/playwright-core/cli.js install chromium` and run `node tools/browser-extension-test.mjs`. See [release checks](docs/coverage-0.5.md) and [third-party notices](docs/THIRD-PARTY-NOTICES.txt).
 
 Screenshots use a disposable Chromium profile with fictional projects, subscription responses and usage figures. The model catalog uses live Hub results. Recreate them locally with `node tools/smoke.mjs --screens`. The synthetic records are only inserted in screenshot mode. The public app ships with no user accounts or demonstration history.
