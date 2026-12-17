@@ -1,4 +1,10 @@
-Mygent 0.5.0 · Third party materials
+Mygent 0.6.0 · Third party materials
+
+Optional runtime downloaded on first desktop launch
+Electron 45.8.1, MIT, https://github.com/electron/electron/tree/v45.8.1
+See LICENSE and LICENSES.chromium.html in the extracted official distribution.
+Optional CLI packages are downloaded separately from provider registries.
+Versions and package URLs are listed in apps/desktop/shell/providers.json.
 
 wllama / wllama-compat 4.0.0 · Xuan Son NGUYEN · llama.cpp · The ggml authors · MIT
 

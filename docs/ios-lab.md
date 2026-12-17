@@ -2,6 +2,19 @@
 
 Mygent includes two Swift plugins. [WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated local XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects an installed guest. The plugins compile into Mygent. The signed WebDriverAgent (WDA) runner and LiveContainer itself are independent, optional programs. WDA can test an ordinary development build with **no LiveContainer installed**.
 
+## Start Mygent and WebDriverAgent together
+
+On macOS with Xcode, XcodeGen, Python 3 and Git installed, use one command for your target.
+
+```sh
+python3 apps/ios/start_lab.py --simulator "$SIMULATOR_UDID"
+python3 apps/ios/start_lab.py --device "$DEVICE_UDID" --team "$TEAM_ID" --bundle-id "$APP_ID"
+```
+
+Use a booted simulator or a trusted device with Developer Mode and valid development signing. The launcher prepares the runner, starts the lab and stays open. Use `--runner-only` to keep an installed Mygent. Add `--mac-target` with a test bundle ID to start the Node helper. Physical device forwarding also needs iproxy. End the test session before closing the launcher.
+
+For LiveContainer, the iOS plugin can open the official installation guide or request installation through SideStore or AltStore after confirmation. Verify the source and finish signing in your chosen installer. Guest launch requires a configured guest. Mygent does not embed another signed application or turn a normal app into an XCTest runner.
+
 ## Download an iOS build
 
 Open [Cross-platform tests](https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml) and choose the run for your commit. Each iOS artifact has a second ZIP inside the download to preserve executable permissions and the bundle structure. Expand both on macOS. Both products include the MygentActivity extension and bundled web client.
