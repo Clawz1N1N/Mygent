@@ -3,7 +3,12 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 
-test('Pages companion requires approval, permits Codex only and stops when disconnected',
+for(const [profiles,choice,action] of [
+  [[], '', 'existing'],
+  [['Mygent','Other'], '', 'login'],
+  [['Mygent','Other'], 'Mygent', 'existing'],
+  [['Mygent','Other'], 'Mygent', 'login']
+])test('Pages companion requires approval and confines '+action+' to '+(choice||'system')+' profile',
   {skip:!process.env.CHROMIUM_PATH},async t=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
@@ -18,10 +23,13 @@ test('Pages companion requires approval, permits Codex only and stops when disco
     if((url.startsWith(site)||url.startsWith(app))&&['subscription-window.html','subscription-window.js','subscription-link.js'].includes(file))
       return route.fulfill({contentType:file.endsWith('.html')?'text/html':'text/javascript',body:await readFile('apps/web/'+file)})
     if(url.startsWith(app+'bridge/')){
-      calls.push(file)
+      const routeName=url.slice((app+'bridge/').length)
+      calls.push(routeName)
       assert.equal(req.method(),'POST')
       assert.equal(req.headers().origin,app.slice(0,-1))
-      return route.fulfill({json:{result:file==='status'?{login:'chatgpt'}:file==='codex-models'?{models:['demo']}:'reply'}})
+      if(routeName==='profiles')return route.fulfill({json:{profiles}})
+      const operation=routeName.split('/')[0]
+      return route.fulfill({json:{result:['status','login','profile-login'].includes(operation)?{login:'chatgpt'}:operation==='codex-models'?{models:['demo']}:'reply'}})
     }
     return route.abort()
   })
@@ -38,18 +46,30 @@ test('Pages companion requires approval, permits Codex only and stops when disco
   await page.click('button')
   const popup=await win
   await popup.waitForSelector('[data-connect=existing]:visible',{timeout:12000})
-  assert.deepEqual(calls,[])
-  await popup.click('[data-connect=existing]')
+  assert.deepEqual(calls,['profiles'])
+  const select=popup.locator('#profile')
+  assert.equal(await select.isVisible(),profiles.includes('Mygent'))
+  if(profiles.length){
+    assert.deepEqual(await select.locator('option').evaluateAll(rows=>rows.map(r=>r.value)),['','Mygent'])
+    await select.selectOption(choice)
+  }
+  await popup.click('[data-connect='+action+']')
   await page.evaluate(()=>window.done)
+  assert.equal(await select.isDisabled(),true)
   const results=await page.evaluate(async()=>{
     const get=(path,body='{}')=>link.subscriptionFetch('/bridge/'+path,{headers:{},body}).then(r=>r.json())
+    const status=await get('status')
     const models=await get('codex-models')
     const reply=await get('codex',JSON.stringify([{role:'user',content:'hi'}]))
-    let refused=false
-    try{await get('claude-open')}catch{refused=true}
+    let refused=0
+    for(const forbidden of ['claude-open','profiles','status/Mygent','codex/Other','profile-login/Mygent']){
+      try{await get(forbidden)}catch{refused++}
+    }
     link.disconnectDesktop()
-    return [models.result.models,reply.result,refused,link.canSubscribe('codex')]
+    return [status.result.login,models.result.models,reply.result,refused,link.canSubscribe('codex')]
   })
-  assert.deepEqual(results,[['demo'],'reply',true,false])
-  assert.deepEqual(calls,['status','codex-models','codex'])
+  assert.deepEqual(results,['chatgpt',['demo'],'reply',5,false])
+  const suffix=choice?'/Mygent':''
+  const login=choice?'profile-login/Mygent':'login'
+  assert.deepEqual(calls,['profiles',action==='login'?login:'status'+suffix,'status'+suffix,'codex-models'+suffix,'codex'+suffix])
 })

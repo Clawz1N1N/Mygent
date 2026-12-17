@@ -70,4 +70,10 @@ try{
   await view.locator('nav button').nth(1).waitFor({state:'detached'})
   await call('stop')
   console.log('Background action, read-only viewer, personal tab, manual mode and stop passed')
-}finally{server.close();await desktop?.close()}
+}finally{
+  server.close()
+  if(desktop){
+    const cleanup=setTimeout(()=>desktop.process().kill(),15000)
+    try{await desktop.close()}finally{clearTimeout(cleanup)}
+  }
+}

@@ -104,6 +104,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Build AppImage and Flatpak for x64 and ARM64
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -136,8 +138,7 @@ jobs:
             printf '%s\n' '#!/bin/sh' 'exec "$APPDIR/usr/bin/mygent" "$@"' > "$app/AppRun"
             chmod +x "$app/AppRun"
             runtime="$RUNNER_TEMP/runtime-$arch"
-            curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --retry 3 \
-              -H 'Accept: application/octet-stream' "https://api.github.com/repos/AppImage/type2-runtime/releases/assets/$asset" -o "$runtime"
+            gh api -H 'Accept: application/octet-stream' "repos/AppImage/type2-runtime/releases/assets/$asset" > "$runtime"
             echo "$digest  $runtime" | sha256sum -c -
             image="Mygent-linux-$label.AppImage"
             mksquashfs "$app" "$RUNNER_TEMP/$arch.squashfs" -root-owned -noappend -comp gzip -no-progress

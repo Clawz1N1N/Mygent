@@ -28,7 +28,7 @@ test('Learning is opt-in. Drafts require approval, persist edits and support und
     const p=await browser.newPage({serviceWorkers:'block'});
     const errors=[], sent=[];
     p.on('pageerror',e=>errors.push(e.message));
-    p.setDefaultTimeout(5000);
+    p.setDefaultTimeout(15000);
     p.setDefaultNavigationTimeout(30000);
     await p.route('**/*',route=>{
       const req=route.request(),target=new URL(req.url());

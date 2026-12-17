@@ -125,6 +125,10 @@ fn respond(server: &Server, addr: &str, bridge: bool) {
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
+        // Use the desktop portal in Flatpak. Its sandbox cannot start a
+        // second, independently downloaded Chromium sandbox.
+        #[cfg(target_os = "linux")]
+        None if std::path::Path::new("/.flatpak-info").exists() => serve(17347, true, false),
         None => shell::open(),
         Some("desktop-update") => {
             let request = serde_json::from_reader(std::io::stdin().take(1024))?;

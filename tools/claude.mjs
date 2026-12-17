@@ -1,6 +1,7 @@
 // The interactive CLI owns authentication and inference. Only a reduced
 // status crosses the bridge. No auth files, transcripts or tokens are read.
 import {execFile as claudeExec,spawn as claudeSpawn} from 'node:child_process'
+import {existsSync as terminalExists} from 'node:fs'
 import {mkdir as claudeMkdir,realpath as claudeRealpath} from 'node:fs/promises'
 import {homedir as claudeHome} from 'node:os'
 import {join as claudeJoin,isAbsolute as claudeAbsolute,delimiter as claudeDelimiter} from 'node:path'
@@ -26,8 +27,23 @@ async function launchClaude(action){
       (error,stdout)=>error&&!stdout?reject(error):resolve(stdout))
   })
   // No user-controlled arguments. Show a real interactive terminal on explicit request.
-  const [program,args]=process.platform==='win32'?[bin,[]]:
-    process.platform==='darwin'?['/usr/bin/open',['-a','Terminal',bin]]:['/usr/bin/x-terminal-emulator',['-e',bin]]
+  let program,args
+  if(process.platform==='win32'){
+    // Start-Process opens its own console with working stdin/stdout. Keep the
+    // executable path in an environment variable, never in shell source.
+    program=claudeJoin(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe')
+    args=['-NoProfile','-NonInteractive','-Command','Start-Process -FilePath $env:MYGENT_CLAUDE_BIN -ErrorAction Stop']
+    await new Promise((resolve,reject)=>claudeExec(program,args,{cwd,windowsHide:true,env:{...process.env,MYGENT_CLAUDE_BIN:bin}},error=>error?reject(error):resolve()))
+    return
+  }else if(process.platform==='darwin'){
+    program='/usr/bin/open'
+    args=['-a','Terminal',bin]
+  }else{
+    program=['x-terminal-emulator','gnome-terminal','konsole','xfce4-terminal','xterm']
+      .map(name=>'/usr/bin/'+name).find(terminalExists)
+    if(!program)throw Error('Terminal unavailable')
+    args=[program.endsWith('gnome-terminal')?'--':program.endsWith('xfce4-terminal')?'-x':'-e',bin]
+  }
   await new Promise((resolve,reject)=>{
     const child=claudeSpawn(program,args,{cwd,stdio:'ignore',detached:true,shell:false,windowsHide:false})
     child.once('error',reject)

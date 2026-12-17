@@ -87,7 +87,8 @@ export function mountCompanion(){
   const message=document.querySelector('p'),stop=document.querySelector('#disconnect')
   if(!caller||window.top!==window||location.origin!==desktop||location.pathname!=='/subscription-window.html'||
      !/^[a-f0-9-]{36}$/.test(nonce))return
-  let active,port,expiry,connected=false
+  const profile=document.querySelector('#profile')
+  let active,port,expiry,connected=false,suffix=''
   function end(){
     connected=false
     clearTimeout(expiry)
@@ -129,27 +130,42 @@ export function mountCompanion(){
     }
     message.textContent=path==='/bridge/codex'?'Waiting for a Codex reply…':'Checking Codex…'
     try{
-      const response=await run(path,body,model,id)
+      // The website never gets the list of profiles or chooses the local route.
+      const response=await run(path+suffix,body,model,id)
       const result=await response.text()
       if(connected)reply(response.status,result)
     }catch{if(connected)reply(503)}
     finally{message.textContent='Connected. Close this window to disconnect.'}
   }
-  function request(e){
+  async function request(e){
     if(e.origin!==site||e.source!==caller||e.data?.kind!=='mygent-pair'||e.data.nonce!==nonce||
       !paths.includes(e.data.path)||e.ports.length!==1)return
     window.removeEventListener('message',request)
     window.opener=null
     port=e.ports[0]
+    // Older companions expose only the system profile. Discovery is local,
+    // after the opener handshake, and never starts a CLI or reads a quota.
+    let privateAvailable=false
+    try{
+      const response=await run('/bridge/profiles')
+      if(response.ok){
+        const {profiles}=await response.json()
+        privateAvailable=Array.isArray(profiles)&&profiles.includes('Mygent')
+      }
+    }catch{}
+    if(privateAvailable)profile.parentElement.hidden=false
     message.textContent='Allow '+site+e.data.path+' to read Codex limits and model names, send approved chats using your ChatGPT quota and receive replies for 30 minutes? Keep this window open.'
     const buttons=document.querySelectorAll('[data-connect]')
     for(const button of buttons){
       button.hidden=false
       button.onclick=async()=>{
         for(const b of buttons)b.disabled=true
+        profile.disabled=true
+        suffix=privateAvailable&&profile.value==='Mygent'?'/Mygent':''
         message.textContent='Waiting for Codex. Complete any requested sign-in in your browser.'
         try{
-          const response=await run(button.dataset.connect==='login'?'/bridge/login':'/bridge/status')
+          const login=suffix?'/bridge/profile-login'+suffix:'/bridge/login'
+          const response=await run(button.dataset.connect==='login'?login:'/bridge/status'+suffix)
           if(response.ok&&(await response.json()).result?.login==='chatgpt'){
             connected=true
             port.onmessage=receive
@@ -161,7 +177,8 @@ export function mountCompanion(){
             return
           }
         }catch{}
-        message.textContent='Login unconfirmed. Check Node.js and run codex login in your terminal. If desktop access is restricted, close Mygent desktop, run node tools/subscriptions.mjs --pair from the Mygent source folder and reconnect.'
+        message.textContent='Login unconfirmed. Check that the Codex plugin is installed under Mygent → Models → OAuth. Choose the same profile you signed into, or sign in below.'
+        profile.disabled=false
         for(const b of buttons)b.disabled=false
       }
     }
