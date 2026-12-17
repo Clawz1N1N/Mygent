@@ -45,6 +45,11 @@ jobs:
       - run: node node_modules/playwright-core/cli.js install chromium --only-shell
       - run: node tools/verify.mjs
       - run: node tools/smoke.mjs
+      - name: Check the dedicated Chromium tab and isolated extension
+        if: runner.os == 'Linux'
+        run: |
+          node node_modules/playwright-core/cli.js install chromium --no-shell
+          node tools/browser-extension-test.mjs
   ios:
     runs-on: macos-26-intel
     timeout-minutes: 25

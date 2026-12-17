@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "Mygent Browser",
+  "description": "Let Mygent work in a dedicated tab. Click the toolbar icon in that tab to allow access to the current site.",
+  "version": "1.0.0",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage"],
+  "action": {"default_title": "Allow Mygent on this dedicated tab"},
+  "background": {"service_worker": "worker.js"},
+  "content_scripts": [{
+    "matches": ["https://clawz1n1n.github.io/Mygent/*", "http://127.0.0.1/*"],
+    "js": ["connect.js"],
+    "run_at": "document_start"
+  }]
+}

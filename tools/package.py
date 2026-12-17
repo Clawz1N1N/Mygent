@@ -8,7 +8,7 @@ import json
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-out = root / 'dist' / '0.5.0'
+out = root / 'dist' / 'development' / '0.5.0'
 out.mkdir(parents=True,exist_ok=True)
 web = root / 'apps/web'
 assets = [p for p in web.iterdir() if p.is_file() and p.suffix not in ('.md',)]
