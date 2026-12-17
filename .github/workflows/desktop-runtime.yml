@@ -1,0 +1,42 @@
+name: Desktop Chromium
+on:
+  push:
+    branches: [main]
+    paths: ['apps/desktop/**','tools/desktop-test.mjs','.github/workflows/desktop-runtime.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 26
+      - run: npm ci --ignore-scripts
+      - name: Download and verify pinned runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "$RUNNER_OS" in
+            Windows) platform=win32-x64; bin=electron.exe ;;
+            Linux) platform=linux-x64; bin=electron ;;
+            macOS) platform=darwin-x64; bin=Electron.app/Contents/MacOS/Electron ;;
+          esac
+          curl -fsSL --retry 3 "https://github.com/electron/electron/releases/download/v45.8.1/electron-v45.8.1-$platform.zip" -o runtime.zip
+          node -e "const f=require('node:fs'); const h=require('node:crypto').createHash('sha256').update(f.readFileSync('runtime.zip')).digest('hex'); if(!f.readFileSync('apps/desktop/src/shell.rs','utf8').includes(h))throw Error('Invalid runtime')"
+          unzip -q runtime.zip -d runtime
+          echo "MYGENT_ELECTRON=runtime/$bin" >> "$GITHUB_ENV"
+      - name: Exercise native window and background tab
+        shell: bash
+        run: |
+          export DEBUG=pw:browser
+          if [ "$RUNNER_OS" = Linux ]; then xvfb-run -a node tools/desktop-test.mjs; else node tools/desktop-test.mjs; fi

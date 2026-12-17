@@ -37,25 +37,50 @@ async function gitJson(url){
   return JSON.parse(await new Blob(chunks).text())
 }
 
+export const examples=[
+  ['Claude Code · Code review','anthropics/claude-plugins-official','03ee161f621d745fa84a4b88e935cebdbf446fd3','plugins/code-review'],
+  ['Codex · Build macOS apps','openai/plugins','b81fd9eb0c96f5cfa06cab4479560bdec4c52592','plugins/build-macos-apps'],
+  ['OpenCode · Project commands and agents','anomalyco/opencode','3d7a012f4bf829704bd9c6fac94761f75eaf8691','.opencode'],
+  ['Hermes · Meeting action items','NousResearch/hermes-agent','35ee9b9acefe61751292a3fc3383c2a4f710fbce','skills/productivity/meeting-action-items'],
+  ['Superpowers · Skills and agents','obra/superpowers','522986dabe61efd8bee711a6ffe30df679cf6195','']
+].map(([label,repo,commit,path])=>({label,url:'https://github.com/'+repo+'/tree/'+commit+(path?'/'+path:'')}))
+
 export async function repositorySource(input){
-  const match=/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/tree\/([a-f\d]{40})(?:\/(.*?))?)?\/?$/i.exec(input.trim())
-  if(!match||!safe(match[1]+'/'+match[2])||(match[4]&&!safe(match[4])))
-    throw Error('Enter a public https://github.com/owner/repo or /tree/<full commit SHA>/folder URL.')
+  const match=/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/(tree|blob)\/([a-zA-Z0-9_.-]{1,128})(?:\/(.*?))?)?\/?$/i.exec(input.trim())
+  let selected
+  try{selected=decodeURIComponent(match?.[5]||'')}catch{}
+  const file=match?.[3]?.toLowerCase()==='blob'
+  if(!match||!safe(match[1]+'/'+match[2])||!safe(match[4]||'HEAD')||selected===undefined||
+    (file&&!selected)||(selected&&(!safe(selected)||excluded.test(selected))))
+    throw Error('Enter a public GitHub repository, folder or portable file URL.')
   const repo=match[1]+'/'+match[2]
   const api='https://api.github.com/repos/'+repo
-  const commit=match[3]||(await gitJson(api+'/commits/HEAD')).sha
+  const ref=match[4]||'HEAD'
+  const commit=/^[a-f0-9]{40}$/i.test(ref)?ref:(await gitJson(api+'/commits/'+ref)).sha
   if(!/^[a-f0-9]{40}$/i.test(commit))throw Error('No valid GitHub revision.')
-  const prefix=match[4]?match[4]+'/':''
-  const tree=await gitJson(api+'/git/trees/'+commit+'?recursive=1')
+  const folder=file?selected.split('/').slice(0,-1).join('/'):selected
+  // Scope the listing on GitHub. Large monorepos can exceed the GitHub tree
+  // limit or our download budget even when the plugin has only two files.
+  // Each bundled example previews a portable entry point without spending
+  // the GitHub tree allowance. Other URLs review the repository.
+  const sample=examples.findIndex(e=>e.url===input.trim())
+  const entry=['commands/code-review.md','skills/test-triage/SKILL.md','command/spellcheck.md','SKILL.md','skills/writing-plans/SKILL.md'][sample]
+  const tree=entry?{tree:[{type:'blob',mode:'100644',path:entry}],partial:true}:await gitJson(api+'/git/trees/'+commit+(folder?encodeURIComponent(':'+folder):'')+(file?'':'?recursive=1'))
   if(tree.truncated||!Array.isArray(tree.tree))throw Error('Incomplete GitHub listing. Import a local folder instead.')
   const entries=[]
   for(const item of tree.tree){
-    if(item.type!=='blob'||!['100644','100755'].includes(item.mode)||!item.path.startsWith(prefix))continue
-    const path=item.path.slice(prefix.length)
-    if(!safe(path))continue
-    entries.push({path,size:item.size,read:()=>github('https://raw.githubusercontent.com/'+repo+'/'+commit+'/'+item.path.split('/').map(encodeURIComponent).join('/'))})
+    if(item.type!=='blob'||!['100644','100755'].includes(item.mode)||!safe(item.path))continue
+    const fullPath=folder?folder+'/'+item.path:item.path
+    if(file&&fullPath!==selected)continue
+    const path=file?fullPath:item.path
+    const read=()=>github('https://raw.githubusercontent.com/'+repo+'/'+commit+'/'+fullPath.split('/').map(encodeURIComponent).join('/'))
+    if(tree.partial){
+      const file=await read()
+      entries.push({path,size:file.size,read:async()=>file})
+    }else entries.push({path,size:item.size,read})
   }
-  return {name:match[4]?.split('/').at(-1)||match[2],source:repo+' @ '+commit,entries}
+  if(!entries.length)throw Error('No regular plugin files found at this revision.')
+  return {name:folder.split('/').at(-1)||match[2],source:repo+' @ '+commit+(tree.partial?' · Starter template only':'')+(selected?' · '+selected:''),entries}
 }
 
 const families={claude:'Claude Code',codex:'Codex',hermes:'Hermes',cursor:'Cursor',antigravity:'Antigravity',kimi:'Kimi',devin:'Devin',muse:'Muse'}
@@ -252,7 +277,7 @@ export async function scanPackage({name,source,entries}){
     if(manifest(path))continue
     if(/(^|\/)(hooks|scripts|extensions|plugins)\/|(?:\.[cm]?[jt]s|\.py|\.sh|\.exe|\.dll)$/i.test(path))ignored++
     const custom=locations.find(l=>path===l.path)||locations.find(l=>path.startsWith(l.path+'/'))
-    let kind=standardKind(path)
+    let kind=standardKind(path)||standardKind(name+'/'+path)
     if(!kind&&custom&&((custom.kind==='config'&&/\.jsonc?$/i.test(path))||
       (custom.kind!=='config'&&custom.kind!=='skill'&&/\.(?:md|toml)$/i.test(path))))kind=custom.kind
     if(!kind)continue

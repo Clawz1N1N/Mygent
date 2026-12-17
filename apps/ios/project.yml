@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.5.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.6.0"
+    CURRENT_PROJECT_VERSION: "6"
 targets:
   Mygent:
     type: application
@@ -21,6 +21,8 @@ targets:
         NSMicrophoneUsageDescription: "Dictate a message. Mygent transcribes up to 30 seconds on this device."
         LSApplicationQueriesSchemes:
           - livecontainer
+          - sidestore
+          - altstore
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UILaunchScreen: {}

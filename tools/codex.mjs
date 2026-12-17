@@ -136,7 +136,7 @@ export async function codex({ prompt, selection, listModels=false, launch = spaw
 
   try {
     await request('initialize', {
-      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.5.0' }, capabilities: null,
+      clientInfo: { name: 'mygent', title: 'Mygent', version: '0.6.0' }, capabilities: null,
     });
     send({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });

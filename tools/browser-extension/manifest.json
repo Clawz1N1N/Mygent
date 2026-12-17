@@ -1,14 +1,21 @@
 {
   "manifest_version": 3,
   "name": "Mygent Browser",
-  "description": "Let Mygent work in a dedicated tab. Click the toolbar icon in that tab to allow access to the current site.",
-  "version": "1.0.0",
-  "minimum_chrome_version": "116",
+  "description": "Control the Mygent web agent. Review the current chat or grant access to a dedicated site tab.",
+  "version": "1.1.0",
+  "minimum_chrome_version": "121",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "mygent-browser@clawz1n1n.github.io",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {"required": ["websiteContent","websiteActivity"]}
+    }
+  },
   "permissions": ["activeTab", "scripting", "storage"],
-  "action": {"default_title": "Allow Mygent on this dedicated tab"},
-  "background": {"service_worker": "worker.js"},
+  "action": {"default_title": "Mygent Browser", "default_popup": "popup.html"},
+  "background": {"service_worker": "worker.js", "scripts": ["page.js","worker.js"]},
   "content_scripts": [{
-    "matches": ["https://clawz1n1n.github.io/Mygent/*", "http://127.0.0.1/*"],
+    "matches": ["https://clawz1n1n.github.io/Mygent/*"],
     "js": ["connect.js"],
     "run_at": "document_start"
   }]

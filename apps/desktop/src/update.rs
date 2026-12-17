@@ -260,7 +260,7 @@ fn reveal_disk_image(version_tag: &str, package: &[u8]) -> Result<Value> {
     Ok(json!({"downloaded":true,"file":name,"revealed":shown,"installed":false}))
 }
 
-fn update(request: Value) -> Result<Value> {
+pub(crate) fn update(request: Value) -> Result<Value> {
     let installed = INSTALLED
         .try_lock()
         .map_err(|_| "An update is in progress.")?;

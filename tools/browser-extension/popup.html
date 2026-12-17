@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Mygent Browser</title>
+<link rel="stylesheet" href="popup.css">
+<header><strong>Mygent</strong><button id="open">Open web app ↗</button></header>
+<section id="site" hidden>
+  <b id="origin"></b>
+  <p>Allows Mygent to read visible content and act on this site in its dedicated tab. The selected model can receive page text and control labels. Pause for sign-in.</p>
+  <button id="grant" class="primary"></button>
+</section>
+<section id="agent" hidden>
+  <label for="chats">Web agent</label>
+  <select id="chats"></select>
+  <p id="state"></p>
+  <textarea id="message" rows="4" maxlength="4000" aria-label="Message" placeholder="Ask Mygent…"></textarea>
+  <footer><button id="browser">Browser</button><button id="draft">Add draft</button><button id="send" class="primary">Send ↗</button><button id="stop" hidden>Stop chat</button></footer>
+  <small>Send uses the selected chat, context and model. Review any prompts in Mygent.</small>
+</section>
+<output role="status">Connecting…</output>
+<script src="popup.js"></script>
+</html>

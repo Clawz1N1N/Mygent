@@ -134,7 +134,18 @@ export function initOAuth({show, connect, configure}) {
       button.disabled = true;
       card.insertBefore(status,linked);
       status.textContent = 'Connecting…';
-      try { await fn(); }
+      try {
+        const plugin={codex:'codex',anthropic:'claude',antigravity:'agy',copilot:'copilot'}[provider];
+        if(plugin&&window.mygentDesktop){
+          const {installed,version}=(await window.mygentDesktop.plugins())[plugin];
+          if(!installed){
+            if(!confirm('Install the official '+name+' plugin '+version+' privately in Mygent? The download can be several hundred MB.')){status.textContent='';return}
+            status.textContent='Downloading and verifying '+name+'…';
+            try{await window.mygentDesktop.install(plugin)}catch{status.textContent='Installation failed. Check network access, disk space and system tar/curl.';return}
+          }
+        }
+        await fn();
+      }
       catch { status.textContent = 'Could not sign in. Check the provider and try again.'; }
       finally { button.disabled = false; }
     };
@@ -151,7 +162,7 @@ export function initOAuth({show, connect, configure}) {
     if(!response.ok)throw Error();
     return response.json();
   }
-  const desktopHelp='This browser cannot run local CLI programs. Open the installed Mygent desktop app with Node.js and your provider CLI installed.';
+  const desktopHelp='This browser cannot run local CLI programs. Open the installed Mygent desktop app and enable the provider in its OAuth panel.';
   function command(copy,label,id,fn){
     const button=document.createElement('button');
     button.id=id;
@@ -182,7 +193,7 @@ export function initOAuth({show, connect, configure}) {
         window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
         return;
       }
-      const help=desktop?'Check Node.js and the official '+(provider==='codex'?'Codex':'Antigravity')+' CLI installation. Restart Mygent after installation.':desktopHelp;
+      const help=window.mygentDesktop?'Check the plugin and complete provider sign-in.':desktop?'Check Node.js and the official '+(provider==='codex'?'Codex':'Antigravity')+' CLI installation. Restart Mygent after installation.':desktopHelp;
       if(!desktop){status.textContent=help;return}
       status.textContent='Complete the '+name+' sign-in in your browser.';
       const response=await fetch(profile?'/bridge/profile-login/'+profile:path,{
@@ -198,6 +209,18 @@ export function initOAuth({show, connect, configure}) {
       status.textContent='Connected to '+name+' · '+(profile||'default profile');
       window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
     });
+    if(desktop&&provider==='codex')command(card,'Use signed-in account','useCodexAccount',async()=>{
+      if(window.mygentDesktop&&!(await window.mygentDesktop.plugins()).codex.installed){
+        if(!confirm('Install the official Codex CLI plugin in Mygent?'))return
+        status.textContent='Installing Codex…'
+        await window.mygentDesktop.install('codex')
+      }
+      const response=await bridge('status'+(selector?.value?'/'+selector.value:''))
+      if(response.result?.login!=='chatgpt'){status.textContent='No active ChatGPT account. Choose Sign in.';return}
+      connect(provider,undefined,selector?.value||'')
+      status.textContent='Connected to ChatGPT.'
+      window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}))
+    })
     if(paired){
       command(card,'Disconnect','disconnectCodex',disconnectDesktop);
       const disconnect=document.getElementById('disconnectCodex');
@@ -229,7 +252,13 @@ export function initOAuth({show, connect, configure}) {
           load.replaceWith(selector);
         }catch{status.textContent='Use the local subscription host with profiles.json.'}
       };
-      if(!document.documentElement.hasAttribute('data-desktop-host'))card.append(load);
+      if(window.mygentDesktop){
+        selector=document.createElement('select')
+        selector.setAttribute('aria-label','ChatGPT CLI profile')
+        selector.add(new Option('Mygent · private login','Mygent'))
+        selector.add(new Option('Existing Codex profile',''))
+        card.append(selector)
+      }else if(!document.documentElement.hasAttribute('data-desktop-host'))card.append(load);
     }
   }
   cli('codex','ChatGPT','Use your ChatGPT subscription through the official Codex CLI on this computer.',
@@ -240,14 +269,14 @@ export function initOAuth({show, connect, configure}) {
     'copilotLogin','Sign in',async()=>{
       const help=desktop?'Copilot requires the optional local subscription host and GitHub SDK.':desktopHelp;
       if(!desktop){status.textContent=help;return}
-      const popup=window.open('about:blank','_blank','popup,width=560,height=760');
+      const popup=window.mygentDesktop?{close(){}}:window.open('about:blank','_blank','popup,width=560,height=760');
       if(!popup){status.textContent='Allow the GitHub sign-in window and try again.';return}
       popup.opener=null;
       try{
         const {authorize,ticket}=await bridge('copilot-login');
         const url=new URL(authorize);
         if(url.origin!=='https://github.com'||url.username||url.password||!ticket)throw Error();
-        popup.location.replace(url.href);
+        if(window.mygentDesktop)await window.mygentDesktop.github(url.href);else popup.location.replace(url.href);
         status.textContent='Finish signing in at GitHub…';
         const {result}=await bridge('copilot-finish',{ticket});
         if(result?.login!=='copilot')throw Error();

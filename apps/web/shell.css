@@ -206,6 +206,7 @@ button{text-align:start}
 .deviceJourney li{margin-block:7px;overflow-wrap:anywhere}
 .deviceJourney small{display:block;margin-top:2px}
 
+#watchBrowser{font-size:12px;color:var(--accent);border:1px solid var(--border);padding:4px 9px;border-radius:20px}
 #quoteActions{position:fixed;z-index:80;display:flex;flex-wrap:wrap;padding:3px;border:1px solid var(--border);border-radius:12px;background:var(--card);box-shadow:0 5px 25px #0004;user-select:none}
 #quoteActions button{font-size:13px;padding:8px 10px;white-space:normal;overflow-wrap:anywhere}
 #quoteActions button+button{border-inline-start:1px solid var(--border)}
@@ -223,3 +224,22 @@ button{text-align:start}
 #updates{border-top:1px solid var(--border);padding-block:12px;margin-top:12px}
 #updates output{display:block;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere;margin:6px 0}
 #updates .row{flex-wrap:wrap}
+
+#quoteActions .annotation{display:flex;align-items:center;gap:4px;width:100%;padding:3px}
+#quoteActions textarea{resize:vertical;min-width:0;flex:1;width:210px;border:0;max-height:140px;background:transparent;line-height:1.5;padding:5px;font:inherit;user-select:text}
+#quoteActions .annotation button{width:32px;height:32px;display:grid;place-content:center;border-radius:50%}
+#quoteActions .annotation button:last-child{background:var(--text);color:var(--card)}
+#quoteActions>button{flex:1}
+.quoteChip .editQuote{max-width:52%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--accent)}
+.annotationBody{border-top:1px solid var(--border);margin:6px 0;padding:5px 0;font-weight:500;white-space:pre-wrap;overflow-wrap:anywhere}
+@keyframes mygentReveal{from{opacity:0;transform:translateY(5px) scale(.99)}to{opacity:1;transform:none}}
+@keyframes mygentFade{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:no-preference){
+  :is(button,input,textarea,select,a,summary,.quoteChip,.chatRow,.panelToggle){transition:background-color .15s,color .15s,border-color .15s,box-shadow .15s,opacity .15s,scale .12s}
+  button:active:not(:disabled){scale:.97}
+  :is(dialog[open],#quoteActions,.quoteChip,.workspaceFlyout,details[open]>:not(summary),[role=menu],#feed article:last-child,#browserPanel .browserControls){animation:mygentReveal .17s ease-out}
+  dialog[open]::backdrop{animation:mygentFade .16s ease-out}
+  #rail,#shade{transition:transform .22s ease,opacity .15s,margin .2s ease}
+  :is([role=tabpanel],#notice,dialog section,.replyQuote,#quoteTray,#history .chatRow){animation:mygentFade .16s ease-out}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

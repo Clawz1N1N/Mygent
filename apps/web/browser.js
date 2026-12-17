@@ -1,6 +1,13 @@
 import {$,node,button,icon} from './ui.js'
 
 function call(action,params={},signal){
+  if(window.mygentDesktop){
+    signal?.throwIfAborted()
+    return window.mygentDesktop.browser({action,...params}).then(result=>{
+      signal?.throwIfAborted()
+      return result
+    })
+  }
   return new Promise((resolve,reject)=>{
     signal?.throwIfAborted()
     const id=crypto.randomUUID()
@@ -58,6 +65,11 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
   toggle.append(label)
   icon(toggle,'globe')
   $('query').after(toggle)
+  const watch=node('button',null,'watchBrowser')
+  watch.id='watchBrowser'
+  watch.hidden=true
+  $('title').after(watch)
+  watch.onclick=()=>operate('show').catch(e=>{state.textContent=e.message;toggle.click()})
   const dialog=node('dialog')
   dialog.id='browserPanel'
   const heading=node('h2',null,'row'),title=node('span')
@@ -131,15 +143,20 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
   function showState(){
     state.textContent=!session.open?t('Ready','Готово'):
       [session.origin,session.paused?t('Private sign-in · paused','Приватний вхід · пауза'):
-      !session.granted?t('Show the tab and click the Mygent extension icon to allow this site.','Покажіть вкладку й натисніть значок розширення Mygent, щоб дозволити цей сайт.'):
+      !session.granted?t('Show the tab and click the Mygent extension icon, then choose Allow site.','Покажіть вкладку й натисніть значок розширення Mygent і виберіть Allow site.'):
       session.visible?t('Visible','Видимий'):t('Background','У фоні')].filter(Boolean).join(' · ')
   }
   function render(){
+    watch.hidden=!run
+    watch.textContent=t('Watch browser','Переглянути браузер')
     title.textContent=label.textContent=t('Browser','Браузер')+(run?' •':'')
     open.textContent=connected&&session.open?t('Go','Перейти'):t('Open','Відкрити')
     controls.hidden=!connected||!session.open
     help.textContent=connected?t('Use private sign-in before entering passwords. Site access must be granted separately for each origin.','Перед введенням паролів увімкніть приватний вхід. Дозвольте доступ окремо для кожного сайту.'):
-      t('Open sites manually. Background control requires the Mygent extension for desktop Chromium. Reload Mygent after installing it.','Сайти можна відкривати вручну. Для фонового керування потрібне розширення Mygent у настільному Chromium. Після встановлення перезавантажте Mygent.')
+      t('Open sites manually. Background control requires the Mygent extension for Chrome or Firefox. Reload Mygent after installing it.','Сайти можна відкривати вручну. Для фонового керування потрібне розширення Mygent у Chrome або Firefox. Після встановлення перезавантажте Mygent.')
+    if(window.mygentDesktop){
+      help.textContent=t('Watch the agent tab or open other tabs. Pause for private sign-in.','Переглядайте вкладку агента або відкривайте інші. Призупиніть для приватного входу.')
+    }
     guide.hidden=connected
     guide.textContent=t('Install browser extension ↗','Встановити розширення ↗')
     show.textContent=t('Show tab','Показати вкладку')

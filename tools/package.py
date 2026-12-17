@@ -8,7 +8,7 @@ import json
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-out = root / 'dist' / 'development' / '0.5.0'
+out = root / 'dist' / 'development' / '0.6.0'
 out.mkdir(parents=True,exist_ok=True)
 web = root / 'apps/web'
 assets = [p for p in web.iterdir() if p.is_file() and p.suffix not in ('.md',)]
@@ -77,7 +77,7 @@ for target,label in [('x86_64-unknown-linux-musl','linux-x64'),
 if (root/'README.md').exists():
     artifacts.append(Path(shutil.copyfile(root/'README.md',out/'README.md')))
 notices=out/'NOTICE.txt'
-lines=['Mygent 0.5.0 · Third party materials',
+lines=['Mygent 0.6.0 · Third party materials',
        'wllama / wllama-compat 4.0.0 · Xuan Son NGUYEN · llama.cpp · The ggml authors · MIT',
        (root/'node_modules/@wllama/wllama/LICENCE').read_text(encoding='utf8'),
        (root/'apps/android/Shizuku-LICENSE.txt').read_text(encoding='utf8'),

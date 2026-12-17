@@ -161,7 +161,27 @@ export function mountIosLab(root){
   const onMac=location.protocol==='http:'&&['127.0.0.1','localhost'].includes(location.hostname)&&location.port
   if(onDevice){
     add(box,'h4','LiveContainer')
-    add(box,'p','Open a guest in the separate LiveContainer app. Check the handler before opening. A launch link can select the guest and its data container.')
+    add(box,'p','Check for an existing host or start installation from the official LiveContainer release. Finish signing in your installer and complete setup inside LiveContainer.')
+    const checkHost=async()=>{
+      const result=await native.postMessage({op:'liveContainerStatus'})
+      const stores=Array.isArray(result.stores)?result.stores:[]
+      output.textContent=result.error||result.message
+      for(const {store,button} of installers)button.hidden=!!result.available||!stores.includes(store)
+    }
+    action('Check LiveContainer',checkHost)
+    const installers=['SideStore','AltStore'].map(name=>{
+      const store=name.toLowerCase()
+      action('Install via '+name,async()=>{
+        const result=await native.postMessage({op:'liveContainerInstall',store})
+        output.textContent=result.error||result.message
+      })
+      return {store,button:buttons.at(-1).button}
+    })
+    action('Official setup guide',async()=>{
+      const result=await native.postMessage({op:'liveContainerHelp'})
+      output.textContent=result.error||result.message
+    })
+    add(box,'p','A launch link can select a guest and its data container.')
     const link=field('Guest launch link','livecontainer://livecontainer-launch?…')
     action('Read launch link',()=>{
       const parsed=guestFromLink(link.value)
@@ -210,12 +230,6 @@ export function mountIosLab(root){
       output.textContent='Shortcut removed. Guest data was not changed.'
     },()=>shortcuts.value!=='')
     redraw()
-    for(const [title,op] of [['Check LiveContainer','liveContainerStatus'],['Official setup guide','liveContainerHelp']]){
-      action(title,async()=>{
-        const result=await native.postMessage({op})
-        output.textContent=result.error||result.message
-      })
-    }
     action('Open guest',async()=>{
       const result=await native.postMessage({op:'liveContainer',name:guest.value.trim(),container:container.value.trim()})
       output.textContent=result.error||result.message
@@ -224,11 +238,17 @@ export function mountIosLab(root){
     add(box,'p','To open a LiveContainer guest, use the Mygent iOS app with LiveContainer installed. WebDriverAgent works independently.')
   }
   add(box,'h4','WebDriverAgent')
-  add(box,'p','Start your separately signed WebDriverAgent test runner from Xcode on a dedicated iPhone or simulator. Use only your own test app. See docs/ios-lab.md.')
+  add(box,'p','Use a Mac with Xcode and a trusted test device. The lab command downloads, signs and launches WebDriverAgent. Use only your own test app.')
+  const setup=add(box,'details')
+  add(setup,'summary','Set up the runner on a Mac')
+  add(setup,'p','From the Mygent source folder, replace DEVICE_UDID, TEAM_ID and the bundle ID with your own values. Leave the command running.')
+  const helper=onMac&&['17347','17349','17350'].includes(location.port)?' --mac-target com.example.TestApp --port '+location.port:''
+  add(add(setup,'p'),'code','python3 apps/ios/start_lab.py --device DEVICE_UDID --team TEAM_ID --bundle-id com.example.Mygent --runner-only'+helper)
+  add(setup,'p','Remove --runner-only to build and install Mygent too. For a booted simulator use --simulator SIMULATOR_UDID instead of --device and --team. For Mac checks set --mac-target to your test app ID. See docs/ios-lab.md.')
   if(onDevice||onMac){
     if(onDevice)add(box,'p','Experimental on-device tests use 127.0.0.1:8100. Each confirmed step creates and ends its own test session. iOS may suspend Mygent during a step. Inspect the target before retrying.')
     else{
-      add(box,'p','Run from the project folder on the Mac with your test app’s bundle ID')
+      add(box,'p','If the runner is already active and you did not use --mac-target, start the local helper separately.')
       add(add(box,'p'),'code','node apps/ios/lab.mjs local.mygent.app '+location.origin)
     }
     const bundle=onDevice?field('Test app bundle ID','com.example.TestApp'):null

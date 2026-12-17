@@ -1,5 +1,5 @@
 import {inspect,installBatch,installed} from './plugins.js'
-import {localSource,repositorySource,scanPackage,renderDraft,packageFolders,packageFolder} from './agent-packages.js'
+import {localSource,repositorySource,scanPackage,renderDraft,packageFolders,packageFolder,examples} from './agent-packages.js'
 import {archiveSource} from './agent-archive.js'
 
 function element(parent,tag,text){
@@ -141,15 +141,26 @@ export function mountAgentImport(box,draw){
   const archive=element(element(panel,'label','Or plugin archive'),'input')
   archive.type='file'
   archive.accept='.zip,.plugin'
+  const presets=element(element(panel,'label','Pinned public examples'),'select')
+  presets.add(new Option('Choose a repository or paste a link',''))
+  for(const example of examples)presets.add(new Option(example.label,example.url))
   const url=element(element(panel,'label','Or public GitHub repository'),'input')
   url.type='url'
   url.placeholder='https://github.com/obra/superpowers'
   url.autocomplete='off'
-  element(panel,'p','Use a repository URL or /tree/<full commit SHA>/folder. An unpinned URL resolves to the current commit before any plugin files are read.')
+  element(panel,'p','Examples load one starter template. Paste a GitHub repository, folder or file link to inspect other packages. Review downloads portable files from one commit. For branches containing slashes, use a full commit SHA.')
   const status=element(panel,'output')
   const folders=element(panel,'div')
   const result=document.createElement('div')
   let request=0
+  function resetReview(){
+    request++
+    result.replaceChildren()
+    folders.replaceChildren()
+    status.textContent=''
+  }
+  presets.onchange=()=>{resetReview();url.value=presets.value}
+  url.oninput=()=>{resetReview();presets.value=''}
   async function load(source,narrowed=false){
     const id=++request
     result.replaceChildren()
@@ -187,10 +198,8 @@ export function mountAgentImport(box,draw){
   archive.onchange=()=>load(()=>archiveSource(archive.files[0]))
   action(panel,'Review repository',()=>load(()=>repositorySource(url.value)),status)
   action(panel,'Clear review',()=>{
-    request++
-    folder.value=files.value=archive.value=url.value=status.textContent=''
-    folders.replaceChildren()
-    result.replaceChildren()
+    resetReview()
+    folder.value=files.value=archive.value=url.value=presets.value=''
   },status)
   panel.append(result)
 }

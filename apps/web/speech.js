@@ -352,7 +352,7 @@ export function initSpeech(){
       recorder=null
     }
   }
-  async function start(file){
+  async function start(file,field=prompt){
     if(session||!ready||loading||download||prompt.readOnly)return
     const {signal}=session=new AbortController()
     draw()
@@ -364,14 +364,15 @@ export function initSpeech(){
       show('Transcribing on this device…')
       const text=await transcribe(audio,language.value,signal,selected)
       signal.throwIfAborted()
-      const next=[prompt.value.trimEnd(),text].filter(Boolean).join(' ')
-      if(prompt.readOnly||next.length>prompt.maxLength){
+      if(field!==prompt&&field.closest('[hidden]'))return
+      const next=[field.value.trimEnd(),text].filter(Boolean).join(' ')
+      if(prompt.readOnly||next.length>field.maxLength){
         show('Transcript: '+text)
         return
       }
-      prompt.value=next
-      prompt.dispatchEvent(new Event('input',{bubbles:true}))
-      prompt.focus()
+      field.value=next
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+      field.focus()
       show('')
     }catch(error){
       if(!signal.aborted)show(error.name==='NotAllowedError'?'Microphone denied. Allow access or choose an audio file in Voice input.':
@@ -385,6 +386,14 @@ export function initSpeech(){
     $('settings').close()
     start(file)
   }
+  window.addEventListener('mygent:dictate-comment',e=>{
+    const field=$('quoteComment')
+    if(!field||e.detail?.field!==field||field.closest('[hidden]'))return
+    if(recorder?.state==='recording')return recorder.stop()
+    if(session)return stop()
+    if(!ready||!navigator.mediaDevices?.getUserMedia){show('Set up Voice input in Settings first.');return}
+    start(null,field)
+  })
   mic.onclick=()=>{
     if(recorder?.state==='recording')return recorder.stop()
     if(session)return stop()

@@ -1,4 +1,5 @@
 mod codex;
+mod shell;
 mod update;
 use include_dir::{Dir, include_dir};
 use std::io::{Read, Write};
@@ -124,7 +125,13 @@ fn respond(server: &Server, addr: &str, bridge: bool) {
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let mut args = std::env::args().skip(1);
     match args.next().as_deref() {
-        None => serve(17347, true, true),
+        None => shell::open(),
+        Some("desktop-update") => {
+            let request = serde_json::from_reader(std::io::stdin().take(1024))?;
+            let result = update::update(request).unwrap_or_else(|e| serde_json::json!({"error":e}));
+            println!("{result}");
+            Ok(())
+        }
         Some("codex") => serve(17347, true, true),
         Some("serve-codex") => serve(
             args.next().map(|s| s.parse()).transpose()?.unwrap_or(17347),

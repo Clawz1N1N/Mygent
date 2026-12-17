@@ -43,7 +43,7 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
         switch fields["op"] as? String {
         case "activity":
             ActivityPlugin.shared.handle(fields, reply: replyHandler)
-        case "liveContainer", "liveContainerStatus", "liveContainerHelp":
+        case "liveContainer", "liveContainerStatus", "liveContainerHelp", "liveContainerInstall":
             LiveContainerPlugin.handle(fields, from: controller, reply: replyHandler)
         case "wda":
             controller.wda.handle(fields, from: controller, reply: replyHandler)

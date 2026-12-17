@@ -1,20 +1,49 @@
-// Isolated world. Never accept requests from other frames or arbitrary loopback sites.
-if (window === window.top && (
-  location.origin === 'https://clawz1n1n.github.io' && ['/Mygent/', '/Mygent/index.html'].includes(location.pathname) ||
-  ['http://127.0.0.1:17347', 'http://127.0.0.1:17349'].includes(location.origin) && ['/', '/index.html'].includes(location.pathname)
-)) {
+// Only the public web client can act as the controller. No local desktop hosts.
+if (window === window.top && location.origin === 'https://clawz1n1n.github.io' &&
+    ['/Mygent/', '/Mygent/index.html'].includes(location.pathname)) {
+  const api = globalThis.browser || chrome
   const origin = location.origin
+  const instance = crypto.randomUUID()
+  const valid = () => location.origin === origin && ['/Mygent/', '/Mygent/index.html'].includes(location.pathname)
   addEventListener('message', async event => {
     const data = event.data
-    if (event.source !== window || event.origin !== origin || data?.source !== 'mygent-browser' ||
+    if (!valid() || event.source !== window || event.origin !== origin || data?.source !== 'mygent-browser' ||
         typeof data.id !== 'string' || !/^[\w-]{1,80}$/.test(data.id)) return
     const {id, action, url, target, text, direction} = data
     let response
     try {
-      response = await chrome.runtime.sendMessage({action, url, target, text, direction})
+      response = await api.runtime.sendMessage({action, url, target, text, direction, document:instance})
     } catch {
       response = {ok:false, error:'Reload Mygent to reconnect the extension.'}
     }
-    window.postMessage({source:'mygent-browser-result', id, ...response}, origin)
+    if (valid()) window.postMessage({source:'mygent-browser-result', id, ...response}, origin)
+  })
+
+  // Toolbar actions are never accepted through the page's postMessage channel.
+  api.runtime.onMessage.addListener((request, sender, reply) => {
+    if (sender.id !== api.runtime.id || sender.url !== api.runtime.getURL('popup.html') || !valid()) return
+    const get = id => document.getElementById(id)
+    const prompt = get('prompt'), composer = get('composer'), send = get('send')
+    const ready = Boolean(prompt && send && composer && get('browser'))
+    const state = {instance, ready, title:get('title')?.textContent.slice(0,100) || 'Mygent',
+      busy:!!prompt?.readOnly, draft:!!prompt?.value.trim(), model:get('model')?.selectedOptions[0]?.textContent?.slice(0,100)}
+    if (request.op === 'state') return void reply(state)
+    if (!ready || request.instance !== instance || request.title !== state.title || request.model !== state.model ||
+        document.querySelector('dialog[open]')) return void reply({error:'Review the current Mygent window first.'})
+    if (request.op === 'stop') {
+      if (!state.busy) return void reply({error:'No active chat request.'})
+      send.click()
+    } else if (request.op === 'browser') {
+      get('browser').click()
+    } else if (request.op === 'draft' || request.op === 'send') {
+      if (state.busy || state.draft || typeof request.text !== 'string' || !request.text.trim() ||
+          request.text.length > 4000) return void reply({error:'Finish the current draft or request in Mygent.'})
+      // Let the normal form handle provider selection, permissions and review.
+      prompt.value = request.text
+      prompt.dispatchEvent(new Event('input', {bubbles:true}))
+      if (request.op === 'send') composer.requestSubmit()
+      else prompt.focus()
+    } else return void reply({error:'Unsupported toolbar action.'})
+    reply({ok:true})
   })
 }

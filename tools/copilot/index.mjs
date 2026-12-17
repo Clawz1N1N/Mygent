@@ -5,7 +5,10 @@ import {mkdir,mkdtemp,rmdir} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 
 async function runtime(cwd){
-  const {CopilotClient}=await import('@github/copilot-sdk')
+  const {createRequire}=await import('node:module')
+  const {pathToFileURL}=await import('node:url')
+  const sdk=process.env.MYGENT_COPILOT_DIR
+  const {CopilotClient}=await import(sdk?pathToFileURL(createRequire(join(sdk,'main.cjs')).resolve('@github/copilot-sdk')).href:'@github/copilot-sdk')
   const baseDirectory=join(homedir(),'.mygent','copilot')
   await mkdir(baseDirectory,{recursive:true,mode:0o700})
   const env={...process.env}

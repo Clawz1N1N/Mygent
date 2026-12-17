@@ -36,7 +36,7 @@ def make_workspace(folder, mygent, wda):
     return workspace
 
 
-def prepare(folder, mygent=None):
+def prepare(folder, mygent=None, *, automatic=False):
     if mygent and not (mygent / "project.pbxproj").is_file():
         raise ValueError("Run XcodeGen in apps/ios first")
     folder.mkdir()
@@ -52,8 +52,10 @@ def prepare(folder, mygent=None):
         raise ValueError("Unexpected source revision")
     project = folder / "packages/webdriveragent/WebDriverAgent.xcodeproj"
     configure(project / "xcshareddata/xcschemes/WebDriverAgentRunner.xcscheme")
-    print("Open in Xcode, review loopback settings and select your development team")
-    print((make_workspace(folder, mygent, project) if mygent else project).resolve())
+    if not automatic:
+        print("Open in Xcode, review loopback settings and select your development team")
+        print((make_workspace(folder, mygent, project) if mygent else project).resolve())
+    return project
 
 
 if __name__ == "__main__":

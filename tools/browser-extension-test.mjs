@@ -27,6 +27,9 @@ try {
   const manifest = JSON.parse(await readFile(file, 'utf8'))
   assert.deepEqual(manifest.permissions, ['activeTab','scripting','storage'])
   assert.equal(manifest.host_permissions, undefined)
+  assert.deepEqual(manifest.content_scripts[0].matches,['https://clawz1n1n.github.io/Mygent/*'])
+  assert.equal(manifest.action.default_popup,'popup.html')
+  assert.deepEqual(manifest.background.scripts,['page.js','worker.js'])
   // A disposable loopback-only test permission stands in for activeTab. We
   // still exercise the production toolbar handler and the worker's grant check.
   manifest.host_permissions = ['http://127.0.0.1/*']
@@ -39,7 +42,10 @@ try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker')
   const page = context.pages()[0]
   const url = 'https://clawz1n1n.github.io/Mygent/'
-  await page.route(url, route => route.fulfill({contentType:'text/html', body:'<title>Test</title>'}))
+  await page.route(url, route => route.fulfill({contentType:'text/html', body:`<title>Test</title><strong id="title">Chat A</strong>
+    <button id="browser" onclick="this.textContent='Visible'">Browser</button>
+    <form id="composer" onsubmit="event.preventDefault();document.querySelector('#prompt').readOnly=!document.querySelector('#prompt').readOnly">
+      <textarea id="prompt"></textarea><button id="send">Send</button></form>`}))
   await page.goto(url)
   const call = (action, params={}) => page.evaluate(({action, params}) => new Promise((resolve, reject) => {
     const id = crypto.randomUUID()
@@ -59,6 +65,33 @@ try {
     return result.result
   }
   assert.equal((await ok('ping')).version, 1)
+  const toolbar = async () => {
+    const popup = await context.newPage()
+    await popup.goto(new URL('popup.html', worker.url()).href)
+    await popup.locator('#agent').waitFor()
+    return popup
+  }
+  const invoke = async (id, text) => {
+    const popup = await toolbar()
+    if (text) await popup.fill('#message', text)
+    const closed = popup.waitForEvent('close')
+    await popup.click('#'+id).catch(e => { if(!popup.isClosed()) throw e })
+    await closed
+  }
+  await invoke('draft','Remember this')
+  assert.equal(await page.inputValue('#prompt'),'Remember this')
+  const draft = await toolbar()
+  assert.ok(await draft.locator('#send').isHidden())
+  await draft.close()
+  await page.fill('#prompt','')
+  await invoke('send','Test task')
+  assert.ok(await page.locator('#prompt').evaluate(el => el.readOnly))
+  await invoke('stop')
+  assert.ok(await page.locator('#prompt').evaluate(el => !el.readOnly))
+  await invoke('browser')
+  assert.equal(await page.textContent('#browser'),'Visible')
+  assert.equal((await call('toggle')).ok,false)
+  assert.equal((await call('open',{url:'http://127.0.0.1:17347/'})).ok,false)
   assert.equal((await call('open', {url:'file:///'})).ok, false)
   const created = context.waitForEvent('page')
   assert.equal((await ok('open', {url:fixture})).visible, false)

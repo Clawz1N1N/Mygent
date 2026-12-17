@@ -31,7 +31,7 @@ import {initLearning} from "./learning.js";
 import {initDispatcher} from "./dispatcher.js";
 import {initBudgets} from "./budgets.js";
 
-if (!document.documentElement.hasAttribute("data-control-host") && "serviceWorker" in navigator && /^https?:$/.test(location.protocol) &&
+if (!window.mygentDesktop && !document.documentElement.hasAttribute("data-control-host") && "serviceWorker" in navigator && /^https?:$/.test(location.protocol) &&
     location.hostname!=="appassets.androidplatform.net" && !/Mygent(Android|IOS)/.test(navigator.userAgent)) {
   navigator.serviceWorker.register("./sw.js").catch(()=>notify("Offline installation failed."));
 }
@@ -487,6 +487,7 @@ $("composer").onsubmit=async e=>{
   if(task) {task.abort();return}
   const originalDraft=prompt.value,excerpts=quotes.get();
   let text=originalDraft.trim();
+  if(!text&&excerpts.some(q=>q.comment))text=document.documentElement.lang==='uk'?'Врахуй мої коментарі до виділених фрагментів.':'Address my comments on the selected excerpts.';
   if(!text)return;
   if(text==="/compact"){composerTools.preview();return}
   if($("coordinator").value){

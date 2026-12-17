@@ -5,6 +5,11 @@ const msg=(en,uk)=>document.documentElement.lang==='uk'?uk:en
 const releases='https://github.com/Clawz1N1N/Mygent/releases/latest'
 
 async function desktop(body){
+  if(window.mygentDesktop){
+    const result=await window.mygentDesktop.update(body)
+    if(result.error)throw Error(result.error)
+    return result
+  }
   const response=await fetch('/update',{method:'POST',redirect:'error',credentials:'omit',
     cache:'no-store',headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
     body:JSON.stringify(body),signal:AbortSignal.timeout(180000)})

@@ -54,10 +54,35 @@ test('MCP configuration import excludes stdio, tokens, headers and script URLs',
   assert.deepEqual(data.servers.map(s=>s.name),['external','local','docs'])
   assert.doesNotMatch(JSON.stringify(data),/not-to-import|javascript:|launch/)
 })
-test('accept only pinned GitHub content and refuse traversal',async()=>{
-  for(const url of ['https://github.com/example/plugin/tree/main','https://github.com/example/plugin/tree/'+'a'.repeat(40)+'/../secrets','https://github.com.evil.invalid/a/b']){
+test('refuse traversal, excluded paths and malformed GitHub URLs',async()=>{
+  for(const url of ['https://github.com/example/plugin/tree/..','https://github.com/example/plugin/tree/main/%2e%2e/out','https://github.com/example/plugin/tree/main/.git','https://github.com/example/plugin/blob/main','https://github.com/example/plugin/tree/'+'a'.repeat(40)+'/../secrets','https://github.com.evil.invalid/a/b']){
     await assert.rejects(repositorySource(url),/Enter a public/)
   }
+})
+
+test('GitHub folder and file links resolve branches once, scope listings and pin every download',async t=>{
+  const sha='b'.repeat(40),prefix='https://api.github.com/repos/example/plugin'
+  const urls=[]
+  const text='Check the draft.'
+  t.mock.method(globalThis,'fetch',async url=>{
+    urls.push(String(url))
+    if(String(url).endsWith('/commits/main'))return Response.json({sha})
+    if(String(url).startsWith('https://raw.'))return new Response(text)
+    return Response.json({tree:[
+      {type:'blob',mode:'100644',path:'review.md',size:text.length},
+      {type:'blob',mode:'120000',path:'link.md',size:1},
+      {type:'blob',mode:'100644',path:'../escape.md',size:1}
+    ]})
+  })
+  const input=await repositorySource('https://github.com/example/plugin/tree/main/.opencode/command')
+  assert.equal(input.entries.length,1)
+  assert.equal((await scanPackage(input)).items[0].kind,'command')
+  assert.deepEqual(urls,[prefix+'/commits/main',prefix+'/git/trees/'+sha+'%3A.opencode%2Fcommand?recursive=1','https://raw.githubusercontent.com/example/plugin/'+sha+'/.opencode/command/review.md'])
+  const file=await repositorySource('https://github.com/example/plugin/blob/'+sha+'/.opencode/command/review.md')
+  assert.equal(file.entries[0].path,'.opencode/command/review.md')
+  assert.equal((await scanPackage(file)).items[0].body,text)
+  assert.equal(urls[3],prefix+'/git/trees/'+sha+'%3A.opencode%2Fcommand')
+  assert.equal(urls[4],urls[2])
 })
 
 test('marketplace selection scopes file reads and resolves only in-folder prompt references',async()=>{
