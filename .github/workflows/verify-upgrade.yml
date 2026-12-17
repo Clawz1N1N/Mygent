@@ -1,0 +1,74 @@
+name: Verify published Windows upgrade
+on:
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: Earlier published portable version
+        required: true
+        default: '0.5.0'
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Verify the previous EXE, automatic update and rollback copy
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:PREVIOUS -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a stable version' }
+          $name = 'Mygent-windows-x64.exe'
+          $repo = $env:GITHUB_REPOSITORY
+          if ($repo -ne 'Clawz1N1N/Mygent') { throw 'Only run against the official release channel' }
+          $base = "repos/$repo/releases"
+          $old = gh api "$base/tags/v$env:PREVIOUS" | ConvertFrom-Json
+          $latest = gh api "$base/latest" | ConvertFrom-Json
+          if (!$old -or !$latest -or $old.draft -or $old.prerelease) { throw 'Missing stable metadata' }
+          $before = ($old.assets | Where-Object name -eq $name).digest
+          $after = ($latest.assets | Where-Object name -eq $name).digest
+          if (!$before -or !$after -or $before -eq $after) { throw 'Expected two different official digests' }
+          $folder = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP (New-Guid))
+          $exe = Join-Path $folder $name
+          gh release download "v$env:PREVIOUS" --repo $repo --pattern $name --dir $folder
+          function Confirm-MygentDigest($path, $digest) {
+            if ("sha256:$((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)" -ne $digest) {
+              throw "Wrong digest for $path"
+            }
+          }
+          Confirm-MygentDigest $exe $before
+          Remove-Item Env:GH_TOKEN
+          $output = Join-Path $folder 'server.log'
+          $server = Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList 'serve','0' -WindowStyle Hidden -RedirectStandardOutput $output -PassThru
+          try {
+            for ($i=0; $i -lt 60; $i++) {
+              Start-Sleep -Milliseconds 250
+              if ((Get-Content -LiteralPath $output -Raw) -match 'http://127\.0\.0\.1:\d+') {
+                $origin = $Matches[0]
+                break
+              }
+            }
+            if (!$origin) { throw 'Portable host did not start' }
+            $request = @{
+              Uri = "$origin/update"
+              Method = 'Post'
+              ContentType = 'application/json'
+              Headers = @{Origin=$origin; 'X-Mygent-Client'='desktop-v1'}
+              TimeoutSec = 410
+            }
+            $info = Invoke-RestMethod @request -Body '{}'
+            if (!$info.available -or "v$($info.version)" -ne $latest.tag_name -or "sha256:$($info.digest)" -ne $after) {
+              throw "Offer does not match the published release. $($info.error)"
+            }
+            $approved = @{version=$info.version; digest=$info.digest} | ConvertTo-Json -Compress
+            $result = Invoke-RestMethod @request -Body $approved
+            if (!$result.installed) { throw "Install failed. $($result.error)" }
+            Confirm-MygentDigest $exe $after
+            Confirm-MygentDigest (Join-Path $folder ".mygent-backup-$env:PREVIOUS/previous") $before
+            Write-Output "Verified the installed EXE and preserved backup from $env:PREVIOUS to $($info.version)"
+          } finally {
+            if (!$server.HasExited) { $server.Kill() }
+          }
