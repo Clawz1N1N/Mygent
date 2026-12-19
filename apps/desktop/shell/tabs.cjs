@@ -11,7 +11,7 @@ function valid(value){
     local&&['17347','17349'].includes(url.port))throw Error('Choose a public HTTPS site or another local development server.')
   return url
 }
-exports.controller=()=>{
+exports.controller=ask=>{
   const pages=session.fromPartition('persist:mygent-sites')
   pages.setPermissionRequestHandler((_w,_p,done)=>done(false))
   pages.setPermissionCheckHandler(()=>false)
@@ -21,7 +21,7 @@ exports.controller=()=>{
       if(/^http:\/\/(127\.0\.0\.1|localhost):1734[79]\//i.test(req.url))throw Error()
       done({})}catch{done({cancel:true})}
   })
-  let surface,win,tabs=[],index=0,current,paused=false,origin='',token='',timer,pending=false,busy=false
+  let ready,surface,win,tabs=[],index=0,current,paused=false,origin='',token='',timer,pending=false,busy=false
   const state=()=>({open:!!tabs.length,paused,origin,granted:!!origin&&origin===site(),visible:!!win?.isVisible()&&index===0})
   function site(){try{return valid(tabs[0].webContents.getURL()).origin}catch{return ''}}
   function bounds(){
@@ -31,7 +31,10 @@ exports.controller=()=>{
   }
   function draw(){
     if(!win||win.isDestroyed())return
-    const list=tabs.map(({webContents:w},i)=>({title:w.getTitle(),url:i?w.getURL():site()}))
+    const list=tabs.map(({webContents:w},i)=>({
+      title:w.getTitle(),url:i||paused?w.getURL():site(),back:w.navigationHistory.canGoBack(),
+      forward:w.navigationHistory.canGoForward(),loading:w.isLoading()
+    }))
     win.webContents.send('tabs',{list,index,paused})
     if(current)win.contentView.removeChildView(current)
     if(surface.contentView.children.includes(tabs[0]))surface.contentView.removeChildView(tabs[0])
@@ -59,7 +62,9 @@ exports.controller=()=>{
     const w=tab.webContents
     w.setWindowOpenHandler(()=>({action:'deny'}))
     w.on('did-start-navigation',(_e,_url,_inPage,mainFrame)=>{if(mainFrame&&tab===tabs[0])token=''})
-    w.on('did-navigate',()=>{if(tabs.includes(tab))draw()})
+    for(const event of ['did-navigate','did-navigate-in-page','page-title-updated','did-stop-loading']){
+      w.on(event,()=>{if(tabs.includes(tab))draw()})
+    }
     w.on('will-navigate',(e,url)=>{try{valid(url)}catch{e.preventDefault()}})
     return tab
   }
@@ -67,36 +72,66 @@ exports.controller=()=>{
     if(win)return
     surface=new BaseWindow({show:false,width:1160,height:820,backgroundColor:'#fff'})
     win=new BrowserWindow({width:1160,height:820,minWidth:450,minHeight:350,show:false,
-      autoHideMenuBar:true,webPreferences:{...prefs,preload:join(__dirname,'view.cjs')}})
+      icon:join(__dirname,"mygent.ico"),autoHideMenuBar:true,webPreferences:{...prefs,preload:join(__dirname,'view.cjs')}})
     win.webContents.setWindowOpenHandler(()=>({action:'deny'}))
     win.webContents.on('will-navigate',e=>e.preventDefault())
     win.on('resize',draw)
     win.on('show',feed)
     win.on('close',e=>{if(!quitting){e.preventDefault();win.hide()}})
-    win.loadFile(join(__dirname,'view.html'))
+    ready=win.loadFile(join(__dirname,'view.html'))
   }
   let quitting=false
   require('electron').app.on('before-quit',()=>{quitting=true;clearTimeout(timer)})
   ipcMain.handle('tab',async(e,op,arg)=>{
     if(e.sender!==win?.webContents||e.senderFrame!==win.webContents.mainFrame)return
+    if(!tabs.length)return
     if(op==='new'&&tabs.length<12){tabs.push(view());index=tabs.length-1}
     if(op==='select'&&Number.isInteger(arg)&&tabs[arg])index=arg
     if(op==='close'&&Number.isInteger(arg)&&arg>0&&tabs[arg]){
       const old=tabs.splice(arg,1)[0]
-      index=Math.min(index,tabs.length-1)
+      index=arg<index?index-1:Math.min(index,tabs.length-1)
       draw()
       old.webContents.close()
       return
     }
-    if(index&&op==='go'){
-      await tabs[index].webContents.loadURL(valid(arg.includes(':')?arg:'https://'+arg).href)
+    if(op==='takeover'&&!index){
+      paused=true;origin=token=''
     }
-    if(index&&op==='back')tabs[index].webContents.navigationHistory.goBack()
+    if(op==='assist'&&!index&&paused){
+      const destination=site()
+      if(!destination)throw Error('Open a website first.')
+      origin=destination;token='';paused=false
+      win.hide()
+      ask()
+    }
+    if(index||paused){
+      const w=tabs[index].webContents
+      if(op==='go'){
+        const input=String(arg).trim()
+        if(!input||input.length>8192)throw Error('Enter a website address.')
+        const url=/^https?:\/\//i.test(input)?input:
+          /^(?:localhost|127\.0\.0\.1|\[::1\])(?::|\/|$)/i.test(input)?'http://'+input:
+          /\s/.test(input)||!input.includes('.')?'https://www.google.com/search?q='+encodeURIComponent(input):'https://'+input
+        await w.loadURL(valid(url).href)
+      }
+      if(op==='back')w.navigationHistory.goBack()
+      if(op==='forward')w.navigationHistory.goForward()
+      if(op==='reload')w.reload()
+      if(op==='stopLoading')w.stop()
+    }
     draw()
   })
   async function run({action,url,target,direction,text}){
     if(action==='ping')return {version:1}
     if(action==='status')return state()
+    if(action==='launch'){
+      create()
+      if(!tabs.length){tabs.push(view());index=0;paused=true;token=origin=''}
+      await ready
+      draw()
+      win.show();win.focus()
+      return state()
+    }
     if(action==='open'||action==='navigate'){
       const dest=valid(url)
       if(action==='open'&&tabs.length||action==='navigate'&&(!tabs.length||paused))throw Error('Cannot navigate now')

@@ -1,6 +1,10 @@
 # Mygent Browser for Chrome and Firefox
 
-This extension connects to the Mygent web app on GitHub Pages. It uses an existing browser and one dedicated tab. The [desktop application](desktop-distribution.md) has its own Chromium controller.
+Use this extension for the Mygent web app on GitHub Pages. It uses your existing browser and one dedicated tab. The instructions describe this source branch. Check the version of the deployed web app before connecting.
+
+## Using the desktop app?
+
+In [development builds of the dedicated desktop app](desktop-distribution.md), **Browser** opens an integrated window without installing an extension. Open a site, select **Ask Mygent** and enter your goal. Watch the read-only agent tab or open personal tabs with **+**. Select **Take control** before signing in manually. The Windows WebView2 fallback includes its own tabbed window. The Flatpak opens a local web client in the system browser. The extension's shipped permissions cover the hosted site only.
 
 ## Install
 

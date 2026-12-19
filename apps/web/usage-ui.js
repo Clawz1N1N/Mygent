@@ -90,8 +90,8 @@ function windowName(w, key) {
   if (mins % 1440 === 0) return mins / 1440 + ' days';
   return mins % 60 ? mins + ' min' : mins / 60 + ' hr';
 }
-function used(w) {
-  return Number.isFinite(w.usedPercent) ? number.format(w.usedPercent) + '%' : '—';
+function remaining(w) {
+  return Number.isFinite(w.usedPercent) ? number.format(Math.max(0,Math.min(100,100-w.usedPercent))) + '%' : '—';
 }
 const windows = item => ['primary','secondary'].filter(k => item?.[k]).map(k => ({
   ...item[k], name:windowName(item[k], k),
@@ -115,12 +115,12 @@ function subscription(box, state, refresh, label, provider) {
     for (const w of windows(item)) {
       any = true;
       const reset = w.resetsAt * 1000;
-      const label = join([item.name ?? 'Codex', w.name, 'Used ' + used(w)]);
+      const label = join([item.name ?? 'Codex', w.name, 'Remaining ' + remaining(w)]);
       box.append(node('div', label, 'quota-label'));
       if (Number.isFinite(w.usedPercent)) {
         const bar = node('progress');
         bar.max = 100;
-        bar.value = w.usedPercent;
+        bar.value = Math.max(0,100-w.usedPercent);
         bar.setAttribute('aria-label', label);
         box.append(bar);
       }
@@ -137,7 +137,7 @@ function accountDetails(a, records, limits) {
   heading.append(node('small', records.length ? breakdown(totals(records)) : 'No requests · ' + a.model));
   section.append(heading);
   if (isSubscription(a.provider)) {
-    section.append(node('small', 'CLI profile · '+(a.cliProfile||'default login')));
+    section.append(node('small', 'Subscription · '+a.label));
   } else if (limits?.api.length) {
     section.append(node('strong', 'API limits remaining · ' + full.format(limits.at)));
     for (const l of limits.api) section.append(node('small', join([
@@ -277,11 +277,11 @@ export function initUsage(chats, current, route) {
     }
     const t = totals(records);
     const subscriptions = connected();
-    const summary = subscriptions.filter(s=>s.provider==='codex').map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + used(w)).join(' · ')||'limits')).join(' | ');
+    const summary = subscriptions.filter(s=>s.provider==='codex').map(({label,state}) => label+' · '+(windows(state.status).map(w => w.name + ' ' + remaining(w)).join(' · ')||'limits')).join(' | ');
     open.replaceChildren(node('span', breakdown(t, true), 'usage-wide'),
       node('span', '↓' + value(t,'input',compact) + ' ↑' + value(t,'output',compact) + ' C ' + value(t,'cached',compact), 'usage-narrow'));
-    if (summary) open.append(node('small', 'Codex · ' + summary));
-    open.title = join(['Token usage across saved chats', breakdown(t), summary && 'Used ' + summary]);
+    if (summary) open.append(node('small', 'Remaining · ' + summary));
+    open.title = join(['Token usage across saved chats', breakdown(t), summary && 'Remaining ' + summary]);
     open.setAttribute('aria-label', open.title);
     if (!dialog.open) return;
     const expanded = new Set(Array.from(body.querySelectorAll('details[open]'), el => el.dataset.id));
@@ -326,6 +326,7 @@ export function initUsage(chats, current, route) {
       }
       if (!status?.login) throw Error();
       codex.status = status;
+      route.identity?.(provider,provider==='codex'?key:'',status);
       codex.at = Date.now();
     } catch {
       codex.error = help;

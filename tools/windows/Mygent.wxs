@@ -1,0 +1,111 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Mygent" Manufacturer="Mygent" Language="1033" Version="$(var.Version)"
+           Scope="perUser" UpgradeCode="CA584852-27BD-4DC5-AB43-B07224DEEF1C">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Mygent is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="mszip" />
+    <Icon Id="Mygent.ico" SourceFile="apps/desktop/mygent.ico" />
+    <Binary Id="Mygent.ico" SourceFile="apps/desktop/mygent.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Mygent.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/Clawz1N1N/Mygent" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="MYGENT_MENU" Value="1" Secure="yes" />
+    <Property Id="MYGENT_DESKTOP" Secure="yes" />
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="INSTALLFOLDER" Name="Mygent">
+        <Component Id="Host" Guid="535B97D3-93E2-47D5-A5F6-96A41852D06F">
+          <File Id="HostExe" Source="target/release/mygent.exe" />
+          <RemoveFolder Id="CleanInstall" On="uninstall" />
+          <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes" />
+          <RegistryValue Root="HKCU" Key="Software\Mygent" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" />
+        </Component>
+        <Directory Id="RUNTIME" Name="runtime" />
+      </Directory>
+    </StandardDirectory>
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="PreviousFolder" Root="HKCU" Key="Software\Mygent" Name="InstallFolder" Type="raw" />
+    </Property>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="Shortcut" Guid="0C5583F9-902A-464E-B8C8-1C064488E3F0" Condition="MYGENT_MENU=1">
+        <Shortcut Id="MygentShortcut" Name="Mygent" Target="[#HostExe]" WorkingDirectory="INSTALLFOLDER" Icon="Mygent.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="Mygent.Desktop" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <StandardDirectory Id="DesktopFolder">
+      <Component Id="DesktopLink" Guid="7EB5B29F-DAC3-4B68-BC78-77ECEF9BD09C" Condition="MYGENT_DESKTOP=1">
+        <Shortcut Id="MygentDesktop" Name="Mygent" Target="[#HostExe]" WorkingDirectory="INSTALLFOLDER" Icon="Mygent.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="Mygent.Desktop" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\Mygent" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Mygent">
+      <ComponentRef Id="Host" />
+      <ComponentRef Id="Shortcut" />
+      <ComponentRef Id="DesktopLink" />
+      <ComponentGroupRef Id="RuntimeFiles" />
+    </Feature>
+    <WixVariable Id="WixUIBannerBmp" Value="$(var.Art)/banner.bmp" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(var.Art)/welcome.bmp" />
+    <UIRef Id="WixUI_Common" />
+    <UI>
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <Dialog Id="MygentOptions" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Heading" Type="Text" X="16" Y="12" Width="315" Height="17" Text="{\WixUI_Font_Title}Shortcuts and access" />
+        <Control Id="Logo" Type="Icon" X="328" Y="7" Width="30" Height="30" IconSize="32" FixedSize="yes" Text="Mygent.ico" />
+        <Control Id="Separator" Type="Line" X="0" Y="40" Width="370" Height="0" />
+        <Control Id="Location" Type="Text" X="16" Y="49" Width="338" Height="14" Text="Install for your Windows account in this folder" />
+        <Control Id="Folder" Type="Text" X="16" Y="66" Width="338" Height="35" Text="[INSTALLFOLDER]" />
+        <Control Id="Menu" Type="CheckBox" X="16" Y="103" Width="338" Height="17" Property="MYGENT_MENU" CheckBoxValue="1" Text="Add a &amp;Start menu shortcut" />
+        <Control Id="Desktop" Type="CheckBox" X="16" Y="123" Width="338" Height="17" Property="MYGENT_DESKTOP" CheckBoxValue="1" Text="Add a &amp;desktop shortcut" />
+        <Control Id="Permissions" Type="Text" X="16" Y="154" Width="338" Height="67"
+                 Text="Setup includes the Chromium runtime. It installs files for this user and creates the selected shortcuts. Choose a writable folder. You can sign in to providers and grant microphone or file access later in Mygent." />
+        <Control Id="Bottom" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="InstallDirDlg" />
+        </Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+      </Dialog>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Condition="NOT Installed" />
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="Installed AND PATCH" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Event="SpawnDialog" Value="BrowseDlg" Order="2" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="DoAction" Value="WixUIValidatePath_X64" Order="3" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SpawnDialog" Value="InvalidDirDlg" Order="4" Condition="WIXUI_INSTALLDIR_VALID&lt;&gt;1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="DoAction" Value="WixUIValidatePath_X64" Order="2" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SpawnDialog" Value="InvalidDirDlg" Order="3" Condition="WIXUI_INSTALLDIR_VALID&lt;&gt;1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="MygentOptions" Order="4" Condition="WIXUI_INSTALLDIR_VALID=1" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MygentOptions" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Condition="Installed AND NOT PATCH" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Condition="Installed AND PATCH" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+    </UI>
+  </Package>
+</Wix>

@@ -34,6 +34,8 @@ try {
 );
 fn execute(input: &[u8], action: &str, selection: Option<&str>) -> std::io::Result<String> {
     let mut cmd = Command::new("node");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     cmd.args(["--input-type=module", "-e", BRIDGE]);
     cmd.env_remove("MYGENT_CODEX_MODEL");
     if let Some(model) = selection {

@@ -79,9 +79,9 @@ try{
         const usage=[{accountId:'sample',model:'Example model',provider:'custom',input,output:Math.floor(input*.38),cached:Math.floor(input*.3),estimated:[],complete:true,elapsed:1560}]
         return {id:uid(),title,projectId:projects[Math.floor(i/2)]?.id||'',updated:time,messages:[{role:'user',content:title,time:time-1560},{role:'assistant',content:'Sample data for the documentation.',time,usage,elapsed:1560}]}
       })
-      const accounts=['Personal','Studio','Research'].map((label,i)=>({
+      const accounts=['alex@example.com','studio@example.org','Research'].map((label,i)=>({
         label,provider:i===2?'antigravity':'codex',enabled:true,fallback:false,id:uid(),cliProfile:i===1?'studio':'',
-        model:i===2?'Antigravity':'ChatGPT subscription',baseUrl:''
+        model:['gpt-5.4','gpt-5.3-codex','gemini-3-pro'][i],baseUrl:''
       }))
       await transact(db,s=>{for(const row of [...projects,...messages,{id:'accounts',accounts,selected:accounts[0].id}])s.put(row,row.id)})
       db.close()
@@ -90,7 +90,7 @@ try{
     await page.waitForSelector('.folderRow')
     await page.waitForFunction(()=>document.querySelector('[data-panel="plugins"] .panelCount')?.textContent!=='?')
     await page.locator('.providerChip').first().waitFor()
-    await page.waitForFunction(()=>document.querySelector('#providerStrip').textContent.includes('34%'))
+    await page.waitForFunction(()=>document.querySelector('#providerStrip').textContent.includes('66%'))
     await page.locator('.providerChip').first().hover()
     await photo('providers')
     await page.mouse.move(450,80)

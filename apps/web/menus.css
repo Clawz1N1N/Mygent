@@ -1,0 +1,66 @@
+#composer .controls .choiceSource {
+  position:absolute; width:1px; height:1px; opacity:0;
+  overflow:hidden; pointer-events:none; min-width:0; padding:0; margin:0
+}
+#composer .controls:has(#picker.choiceSource) {position:relative;flex-wrap:nowrap;min-width:0}
+#composer .choiceTrigger {
+  padding:7px 8px; min-height:35px; flex:0 1 auto; gap:6px; border-radius:10px;
+  font-size:13px; color:var(--muted); max-width:24%; font-weight:500;
+  transition:background-color .22s ease,color .22s ease
+}
+.choiceTrigger span:first-of-type {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.choiceTrigger svg {height:16px;width:16px}
+.choiceTrigger .choiceArrow svg {height:13px;width:13px;transition:transform .22s ease}
+.choiceTrigger[aria-expanded=true] .choiceArrow svg {transform:rotate(180deg)}
+#composer .choiceTrigger:is(:hover,[aria-expanded=true]) {background:var(--hover);color:var(--text)}
+#composer .choiceTrigger[data-access=full] {background:color-mix(in srgb,var(--accent) 9%,transparent);color:var(--accent)}
+#composer .choiceTrigger[data-access=risky] {color:var(--text)}
+#composer .choiceTrigger[data-select=model] {color:var(--text);margin-inline-start:auto;max-width:41%;min-width:66px}
+#composer .choiceTrigger[data-select=effort] {max-width:14%}
+#composerChoices {
+  position:fixed; z-index:65; width:352px; display:flex; flex-direction:column; overflow:hidden;
+  background:var(--card); border:1px solid var(--border); color:var(--text); border-radius:16px;
+  padding:5px; box-shadow:0 20px 50px #13100e26,0 3px 10px #13100e10;
+  transform-origin:top; animation:choiceOpen .24s cubic-bezier(.16,1,.3,1)
+}
+#composerChoices[data-up=true] {transform-origin:bottom}
+#composerChoices>div:first-child {
+  display:flex; flex:none; align-items:center; gap:9px; border-bottom:1px solid var(--border);
+  color:var(--muted); margin:0 6px 5px; padding-inline:4px
+}
+#composerChoices input {padding:9px 0 10px;min-width:0;flex:1;background:none;border:0;font-size:14px;outline:none;color:var(--text)}
+#composerChoices>div:first-child:focus-within {border-color:var(--accent)}
+#composerChoices [role=status] {padding:12px 10px;color:var(--muted);font-size:13px}
+#composerOptions {overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;max-height:min(45dvh,355px)}
+#composerOptions [role=option] {
+  display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:10px;
+  font-size:14px; cursor:pointer; overflow-wrap:anywhere; transition:background-color .2s ease
+}
+#composerOptions [role=option].highlight {background:var(--hover)}
+#composerOptions .providerMark {flex:none}
+#composerOptions [role=option] small {display:block;margin-top:1px;line-height:1.4;font-size:12px;color:var(--muted)}
+#composerOptions .choiceCheck {color:var(--accent);margin-inline-start:auto;font-weight:bold}
+@keyframes choiceOpen {from{opacity:0;transform:scale(.97)}to{opacity:1;transform:scale(1)}}
+@media(prefers-reduced-motion:reduce){
+  #composerChoices,#composerChoices *,#composer .choiceTrigger,#composer .choiceTrigger svg{animation:none;transition:none}
+}
+@media(max-width:1100px){
+  #composer .choiceTrigger[data-select=permissions] {flex:none;max-width:none}
+  #composer .choiceTrigger[data-access=risky] {position:relative}
+  #composer .choiceTrigger[data-access=risky]::after {content:"";position:absolute;inset-inline-end:2px;top:4px;width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  .choiceTrigger[data-select=permissions] span {display:none}
+  #composer .choiceTrigger {padding-inline:5px;gap:3px}
+}
+@media(max-width:720px){
+  #composerChoices input {font-size:16px}
+  #composer .choiceTrigger[data-select=model] {min-width:40px}
+  .choiceTrigger[data-select=model]>svg,.choiceTrigger[data-select=mode]>svg {display:none}
+}
+@media(max-width:480px){
+  #composer .controls {gap:2px}
+  #composer .controls:has(#participants:not([hidden])) .choiceTrigger[data-select=model] .choiceArrow {display:none}
+  #composer .choiceTrigger {font-size:12px;padding-inline:4px}
+  #composer .choiceTrigger[data-select=effort] {max-width:15%}
+  .choiceTrigger:not([data-select=model]) .choiceArrow {display:none}
+  #composer .choiceTrigger[data-select=permissions] {width:27px;justify-content:center}
+}

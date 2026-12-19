@@ -89,11 +89,11 @@ export async function checkAPI(account) {
   }
 }
 
-const cliCatalog=id=>['codex','copilot'].includes(id);
+const cliCatalog=id=>['codex','copilot','antigravity'].includes(id);
 async function cliModels({provider,cliProfile=''},signal){
   if(!canSubscribe(provider,cliProfile))throw Error('Connect Mygent desktop to list models.');
   if(cliProfile&&(provider!=='codex'||!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile)))throw Error('Invalid subscription profile.');
-  const path='/bridge/'+provider+'-models'+(cliProfile?'/'+cliProfile:'');
+  const path='/bridge/'+(provider==='antigravity'?'agy':provider)+'-models'+(cliProfile?'/'+cliProfile:'');
   const response=await subscriptionFetch(path,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal,
     headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:'{}'});
   if(response.status===409)throw Error('The CLI is busy. Retry after the current check or reply.');

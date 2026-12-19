@@ -1,12 +1,18 @@
 # Desktop installation packages
 
-The EXE, MSI, tar.gz, AppImage and DMG launch the Mygent desktop shell. The first launch downloads the matching [Electron 45.8.1 ZIP](https://github.com/electron/electron/releases/tag/v45.8.1), checks the SHA-256 in [shell.rs](../apps/desktop/src/shell.rs) and extracts it under `~/.mygent/desktop`. For an offline first start set `MYGENT_RUNTIME_ZIP` to the absolute path of that official archive. Use an absolute private `MYGENT_DESKTOP_DATA` directory to relocate the entire profile. Keep the profile private, including saved website sessions. Leave port 17347 available.
+> This guide describes packages built from the development branch. The [latest public release](https://github.com/Clawz1N1N/Mygent/releases/latest) is v0.5.0. The v0.6.0 release was withdrawn.
 
-The launcher needs curl and the system archive tool (tar on Windows, ditto on macOS, unzip on Linux). Linux needs Chromium system libraries and a working sandbox. Private provider packages also use tar. Use **Settings → Models → OAuth** to install a provider. Downloads require network access and use pinned SHA-512 digests. Sign in with the provider in its official flow.
+The Windows MSI and portable EXE, Linux tar.gz and AppImage, and macOS DMG include [Electron 45.8.1](https://github.com/electron/electron/releases/tag/v45.8.1). Packaging checks each archive against the SHA-256 for its architecture in [shell.rs](../apps/desktop/src/shell.rs). You can start these builds offline. Downloads of models, provider plugins and updates are separate. Flatpak uses the system browser.
 
-For ChatGPT, the **Mygent · private login** choice uses a separate Codex home under `profiles/codex`. If Windows blocks access to an existing account, select this profile and complete the official login. **Existing Codex profile** uses the original Codex app CLI when its versioned OpenAI directory is on the Windows PATH. Choose the same profile in the website pairing window. The official CLI owns its credentials. Signing into one profile does not sign you into the other.
+Keep port 17347 available. To change the desktop data directory, set `MYGENT_DESKTOP_DATA` to an absolute private path. Protect this folder because it can contain saved browser sessions.
 
-**Browser** opens a dedicated agent tab. Use **Show tab** to watch. The viewer shows frames while visible. Use **Private sign-in** to pause actions before entering sensitive data. Use **Resume** after leaving private screens. Personal tabs share the browser session but the agent can target only its assigned tab. Close personal tabs before ending the browser session. Closing the viewer hides it. Closing the main window exits Mygent.
+## Browser and subscriptions
+
+Choose **Browser**, enter a destination and select **Ask Mygent** to set a goal. While the agent controls its tab you can watch it, hide the window or open personal tabs with **+**. Select **Take control** before entering sensitive data. Hand the page back only after leaving private screens. Personal tabs share the browser session. The agent can target only its assigned tab. Close personal tabs before ending the browser session.
+
+In **Settings → Models → OAuth**, approve the plugin for your provider. This separate download requires network access and tar. The upper-right panel shows bytes transferred, percentage when known, verification and installation. **Pause** and **Resume** apply during the current session. If the server cannot resume a transfer, the download restarts. **Cancel** discards the pending download. Mygent verifies packages against pinned SHA-512 digests.
+
+For ChatGPT, choose **Private account** for a separate Codex home or **Use this computer’s Codex sign-in** to reuse the system login. On Windows, Mygent can use the Codex app's own CLI if its versioned OpenAI directory is on PATH. If access fails, select the private profile and sign in. **+ Add account** creates a fresh private profile and starts sign-in. Each account loads its available models and has a **Fetch models** refresh button. **Disconnect** removes the account from Mygent and leaves the CLI login intact. The hosted web app can pair with one selected system or private profile at a time.
 
 The loopback-only `mygent serve` command serves the web client without the desktop shell. Browser storage and desktop storage are separate. Export a backup before switching.
 
@@ -14,16 +20,25 @@ Use [Desktop distribution](https://github.com/Clawz1N1N/Mygent/actions/workflows
 
 ## Windows x64
 
-Open the unsigned MSI for a per-user installation in Local AppData. Launch Mygent from the Start menu. Close the app before upgrading or uninstalling. Use the newer MSI for managed upgrades. Replacing the executable through the portable updater does not update the Windows Installer database.
+- **MSI** — Open the per-user wizard. Choose a writable folder (default `%LOCALAPPDATA%\Mygent`), review access and select Start menu and desktop shortcuts independently. The installer places Electron in the `runtime` subfolder. Keep it beside the launcher. Close Mygent before upgrading or uninstalling. Use the MSI for upgrades so Windows Installer can track the files.
+- **Portable EXE** — Run the complete executable. It verifies and extracts its embedded archive with Windows tar when the runtime is missing from the local cache. The first launch needs disk space for extraction and can work offline. A bare Cargo build lacks the embedded archive. Supply `MYGENT_RUNTIME_ZIP` for development or package it with [windows-portable.mjs](../tools/windows-portable.mjs).
+- **Startup recovery** — Both unsigned packages built by the workflow include a fallback window. If Electron exits with `0x80000003`, Mygent starts the WebView2 host with its own tabbed browser. The Microsoft Edge WebView2 Runtime must be installed. Set `MYGENT_USE_WEBVIEW2=1` before launch to select that host explicitly. WebView2 and Electron use separate browser profiles. You may need to sign into websites again.
 
 ## Linux x64 and ARM64
 
-Choose the file matching your CPU. For an AppImage restore its executable bit after extraction and run it in a terminal. If FUSE is unavailable, the packaged runtime also accepts `--appimage-extract-and-run`. The AppImage launches the same dedicated Chromium shell as the tar.gz package.
+Choose the file matching your CPU. The tar.gz and AppImage both require system unzip, Chromium's shared libraries and a working sandbox. On first launch the executable verifies and extracts its embedded runtime under `~/.mygent/desktop`. Later launches reuse that local copy.
+
+- **tar.gz** — Extract the archive into a writable directory and launch `./mygent`. The single executable includes its matching runtime so both travel together during an update.
+- **AppImage** — Restore the executable bit with `chmod +x Mygent-linux-x64.AppImage` or the ARM64 equivalent and open the file. If FUSE is unavailable, launch it with `--appimage-extract-and-run`.
 
 For the Flatpak, install the local bundle with `flatpak install --user ./Mygent-linux-x64.flatpak` or the ARM64 equivalent. Run `flatpak run io.github.Clawz1N1N.Mygent`. The bundle references the Freedesktop 25.08 runtime from Flathub. First installation can require network access. The Flatpak starts a local web host and asks the desktop portal to open it in the system browser. Use the loopback URL printed in the terminal if the portal cannot open it. For the integrated Chromium viewer and private CLI plugins use the tar.gz or AppImage. Use a fresh package for upgrades of AppImage and Flatpak installations.
 
 ## macOS Intel and Apple Silicon
 
-Mount the matching DMG and copy the entire Mygent folder to a writable location. Open **Launch Mygent.command**. Keep the Terminal window open while working. Press Ctrl+C to quit. The host executable has an ad-hoc signature. The images lack Apple notarization and your system may restrict launching them.
+Mount the matching DMG, drag **Mygent.app** into **Applications**, eject the disk image and open Mygent from Finder. The app includes its Chromium helper and opens without Terminal. Mygent requires macOS 13 or later. The app is ad-hoc signed and lacks Apple notarization. Your system may restrict launching it.
 
-The manual workflow checks the Windows installer size, runs the x64 AppImage version command, validates Linux desktop entries, and verifies each macOS executable architecture, signature and disk image. These checks do not establish successful installation on a user's machine.
+## Package checks
+
+The manual workflow includes a [Windows MSI smoke test](../tools/windows/smoke-hosted.ps1) for folder selection, shortcuts, runtime files and uninstall on a disposable GitHub runner. The [Unix packaging tool](../tools/unix_runtime.py) verifies the Linux archives and checks both macOS binaries before signing the app. The workflow runs the version command for the x64 AppImage, tarball and Intel app, validates Linux desktop entries and verifies both disk images. These checks do not establish successful installation on a user's machine.
+
+The [release assembly tool](../tools/release_apps.py) expects the Linux tarballs alongside the AppImage and Flatpak files extracted from the desktop workflow artifacts. It checks the embedded Linux runtimes and bundled web assets again before copying the tarballs. For development builds launched directly from Cargo on Linux or macOS, set `MYGENT_RUNTIME_ZIP` to the absolute path to the matching official archive for offline startup. Otherwise the unpackaged host can download it on first launch.

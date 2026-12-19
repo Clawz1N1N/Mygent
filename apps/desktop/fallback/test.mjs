@@ -1,0 +1,43 @@
+// Windows only. Run after building the fallback and unpacking the Electron runtime.
+import {spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {access, mkdir, mkdtemp, rm} from 'node:fs/promises'
+import {createServer} from 'node:http'
+import {join, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
+
+const cwd = fileURLToPath(new URL('../../../', import.meta.url))
+const exe = resolve(process.argv[2] || join(cwd, 'target/windows-fallback/MygentView.exe'))
+const runtime = resolve(process.argv[3] || join(cwd, 'target/runtime6/electron/electron.exe'))
+await Promise.all([access(exe), access(runtime)])
+await mkdir(join(cwd, 'target'), {recursive: true})
+const root = await mkdtemp(join(cwd, 'target', 'mygent-webview-'))
+const app = createServer((req, res) => {
+  res.setHeader('Content-Type', 'text/html')
+  res.end(`<title>Fixture</title>
+    <input type="search" placeholder="Search">
+    <button onclick="this.innerText='Done '+document.querySelector('input').value">Run</button>
+    <div></div><script>
+      document.querySelector('div').textContent = window.mygentDesktop || window.mygentControls
+        ? 'Untrusted' : 'Guest isolated'
+    </script>`)
+})
+try {
+  app.listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  const env = {
+    ...process.env,
+    MYGENT_WEBVIEW_FIXTURE: 'http://127.0.0.1:' + app.address().port + '/',
+    MYGENT_DATA: root, MYGENT_ELECTRON: runtime, TEMP: root, TMP: root
+  }
+  const child = spawn(exe, ['--self-test'], {
+    cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
+  })
+  child.stdout.pipe(process.stdout)
+  child.stderr.pipe(process.stderr)
+  const [code] = await once(child, 'exit')
+  process.exitCode = code ?? 1
+} finally {
+  app.close()
+  await rm(root, {recursive: true, force: true, maxRetries: 12, retryDelay: 100})
+}

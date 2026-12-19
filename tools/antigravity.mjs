@@ -8,10 +8,29 @@ function run(args,input,cwd,signal) {
   const binary=process.env.MYGENT_AGY_BIN || (process.platform==='win32'?'agy.exe':'agy')
   return new Promise((resolve,reject)=>{
     const child=execFile(binary,args,{cwd,signal,shell:false,windowsHide:true,encoding:'utf8',
-      timeout:args[0]==='usage'?14000:180000,maxBuffer:4*1024*1024},
+      timeout:['usage','models'].includes(args[0])||args.includes('--status')?28000:180000,maxBuffer:4*1024*1024},
       (error,stdout)=>error?reject(error):resolve(stdout))
     child.stdin.on('error',()=>{}).end(input)
   })
+}
+
+// agy models prints one stable ID and a friendly name separated by a tab.
+// Use the provider's canonical token for --model, never a display string.
+function catalog(stdout){
+  const ids=new Set()
+  for(const line of stdout.split(/\r?\n/)){
+    const [id,label]=line.split('\t')
+    if(!label?.trim()||!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id))continue
+    ids.add(id)
+    if(ids.size>500)throw Error()
+  }
+  if(!ids.size)throw Error()
+  return {models:[...ids]}
+}
+
+function accountLabel(stdout){
+  const value=stdout?.trim().match(/^Signed in as ([a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,})(?: \([^\r\n]*\))?\.?$/i)?.[1]
+  return value?.length<=254?value:undefined
 }
 
 function quota(stdout) {
@@ -43,7 +62,17 @@ export async function antigravity({action,prompt,model,signal,execute=run}) {
       await execute(['login','--status'],undefined,cwd)
       return {result:{login:'antigravity'}}
     }
-    if(action==='status')return {result:quota(await execute(['usage','--json'],undefined,cwd))}
+    if(action==='models')return {result:catalog(await execute(['models'],undefined,cwd,signal))}
+    if(action==='status'){
+      const [usage,login]=await Promise.all([
+        execute(['usage','--json'],undefined,cwd,signal),
+        execute(['login','--status'],undefined,cwd,signal).catch(()=>'')
+      ])
+      const result=quota(usage)
+      const displayName=accountLabel(login)
+      if(displayName)result.displayName=displayName
+      return {result}
+    }
     if(action!=='chat'||!prompt)throw Error()
     // Strict asks on every tool, including reads. There is no interactive
     // approver. Do not enable credits, approve tools, or interpolate argv.

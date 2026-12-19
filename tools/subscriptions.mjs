@@ -24,7 +24,7 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,profiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
+export async function serve({port=17349,native,profiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
   const files=new Set(await readdir(root))
   const busy=new Set()
   const app=http.createServer(async(req,res)=>{
@@ -45,7 +45,18 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),syste
       }
       if(req.method!=='POST'||req.headers.origin!=='http://'+host||req.headers['x-mygent-client']!=='desktop-v1'||
         req.headers['content-type']!=='application/json')return send(403)
-      const match=/^\/bridge\/(profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
+      if(native&&req.url.startsWith('/native/')){
+        const size=Number(req.headers['content-length'])
+        if(req.headers['x-mygent-session']!==native.token||!Number.isInteger(size)||size>2048||size<2)return send(403)
+        const op=req.url.slice(8)
+        if(!Object.hasOwn(native.methods,op))return send(404)
+        const chunks=[]
+        for await(const chunk of req)chunks.push(chunk)
+        const {arg}=JSON.parse(Buffer.concat(chunks).toString())
+        try{return send(200,await native.methods[op](arg))}
+        catch{return send(400)}
+      }
+      const match=/^\/bridge\/(profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-models|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
       const id=match?.[2]||''
       const google=match?.[1].startsWith('agy-')
       const github=match?.[1].startsWith('copilot-')
@@ -78,13 +89,13 @@ export async function serve({port=17349,profiles=new Map([['',undefined]]),syste
       try{
         if(anthropic)return send(200,await claude({action:match[1].slice(7)}))
         if(github)return send(200,await copilot({action:match[1].slice(8),prompt,ticket:data.ticket,model,signal}))
-        if(google)return send(200,await agy({action:match[1].slice(4),prompt,...(chat?{signal}:{}),...(model?{model}:{})}))
+        if(google)return send(200,await agy({action:match[1].slice(4),prompt,signal,...(model?{model}:{})}))
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)
         const launch=(bin,args,opts)=>spawn(!id&&systemCodex?systemCodex:bin,args,{...opts,env,signal})
         if(match[1]==='login'||match[1]==='profile-login')return send(200,{result:await login({launch})})
         const details={}
-        const result=await invoke({prompt,...(match[1]==='codex-models'?{listModels:true}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:14000,launch,
+        const result=await invoke({prompt,...(match[1]==='codex-models'?{listModels:true}:{}),...(match[1]==='status'?{includeIdentity:true}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:28000,launch,
           onDetails:d=>Object.assign(details,d)})
         send(200,{result,...details})
       }catch(e){

@@ -22,6 +22,7 @@ export class BridgeError extends Error {
 export function bridgeFailure(error) {
   if (!(error instanceof BridgeError)) return {error:'Помилка Codex CLI', exhausted:false};
   const result = {error:error.message, exhausted:error.exhausted};
+  if(error.code==='profile-access')result.code=error.code;
   if (error.exhausted && error.status) result.status = error.status;
   return result;
 }
@@ -93,14 +94,22 @@ export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
 }
 
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
-export async function codex({ prompt, selection, listModels=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
+export async function codex({ prompt, selection, listModels=false, includeIdentity=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
   const child = launch(codexBinary(), [
     'app-server', '--stdio',
     '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
     '--disable', 'shell_tool', '--disable', 'unified_exec',
     '-c', 'web_search="disabled"', '-c', 'mcp_servers={}',
-  ], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true, shell: false });
+  ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
+  // Classify a locked CLI home without returning any raw paths, usernames or logs.
+  let inaccessible=false, tail='';
+  child.stderr?.on('data',chunk=>{
+    const text=tail+chunk.toString();
+    inaccessible ||= /os error (?:5|13)\b|permission denied|access is denied/i.test(text);
+    tail=text.slice(-24);
+  });
+  child.once('error',err=>{inaccessible ||= ['EACCES','EPERM'].includes(err.code)});
   const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
   const iterator = lines[Symbol.asyncIterator]();
   let id = 0;
@@ -115,6 +124,11 @@ export async function codex({ prompt, selection, listModels=false, launch = spaw
 
   async function receive() {
     const { value, done } = await iterator.next();
+    if (done && inaccessible) {
+      const failure=new BridgeError('The Codex process cannot access this profile.');
+      failure.code='profile-access';
+      throw failure;
+    }
     if (done) throw new BridgeError('Codex не відповідає. Перевірте встановлення і версію CLI.');
     const msg = JSON.parse(value);
     if (msg.method && msg.id !== undefined) {
@@ -160,7 +174,16 @@ export async function codex({ prompt, selection, listModels=false, launch = spaw
     }
     const limits = account?.type === 'chatgpt' ? await request('account/rateLimits/read', {}) : null;
     const status = summarize(account, limits);
-    if (prompt === undefined) return status;
+    if (prompt === undefined) {
+      // Only the local account picker opts in. Quota events, CLI output,
+      // errors and persisted turn details never contain the account label.
+      const email = account?.email;
+      if (includeIdentity && status.login === 'chatgpt' && typeof email === 'string' &&
+          email.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) {
+        return {...status, displayName:email};
+      }
+      return status;
+    }
     if (status.login !== 'chatgpt') throw new BridgeError('Виконайте codex login через ChatGPT.');
     if (status.ordinaryUsageAllowed !== true) {
       const bucket = limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits;

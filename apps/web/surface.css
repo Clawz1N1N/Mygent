@@ -1,0 +1,65 @@
+/* Shared application surfaces. Keep platform safe areas and text scaling. */
+:root {
+  --bg:#fcfbfa; --panel:#f4f3f0; --hover:#ebe9e6; --border:#e4e2de;
+  --text:#242321; --muted:#696660; --accent:#c74013;
+  --lift:0 12px 40px #35230b0a,0 2px 6px #35230b08;
+  --ease:cubic-bezier(.2,.72,.18,1);
+  font-family:"Segoe UI Variable Text",system-ui,-apple-system,sans-serif;
+  -webkit-font-smoothing:antialiased;
+}
+:root[data-theme=dark] {
+  --bg:#19191b; --panel:#131315; --hover:#303033; --border:#343437;
+  --text:#f4f4f5; --muted:#aaa9b0; --accent:#ff895f; --card:#232326;
+  --lift:0 14px 36px #0002,0 2px 6px #0001;
+}
+* {scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--muted) 36%,transparent) transparent}
+#rail .brand {letter-spacing:-.04em; padding-inline-start:8px}
+#rail #fresh {background:var(--card);border:1px solid var(--border);font-weight:600;margin-bottom:5px}
+#rail #fresh:hover {background:var(--hover)}
+#rail .history-title {font-size:12px;letter-spacing:.02em}
+#rail kbd {font:11px system-ui;padding:2px 5px;border-radius:5px;border:1px solid var(--border)}
+#rail :is(nav,.foot,#connections) button {border-radius:9px}
+#rail .foot {padding-block:10px}
+#intro h1 {font-size:clamp(26px,3vw,38px); font-weight:550;letter-spacing:-.045em}
+#intro canvas {width:min(80%,365px)}
+#chat.start {background:radial-gradient(ellipse 53% 38% at 50% 38%,color-mix(in srgb,var(--accent) 4%,transparent),transparent)}
+#composer {box-shadow:var(--lift);border-color:color-mix(in srgb,var(--text) 15%,var(--card))}
+#composer:focus-within {border-color:color-mix(in srgb,var(--accent) 50%,var(--border));box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 8%,transparent),var(--lift)}
+#prompt {font-size:16px;line-height:1.55}
+#prompt::placeholder {color:var(--muted)}
+#starters button {border:1px solid transparent;color:var(--muted);border-radius:11px}
+#starters button:hover {border-color:var(--border);color:var(--text);background:var(--card)}
+#providerStrip {background:var(--panel);padding-block:6px}
+#usageOpen,.providerChip {font-variant-numeric:tabular-nums}
+dialog {box-shadow:0 28px 80px #0003,0 3px 12px #0001}
+dialog::backdrop {background:#0b0a103d;backdrop-filter:blur(6px)}
+#settings {width:min(95%,930px);overscroll-behavior:contain}
+.settingsNav button {margin-block:2px}
+.modelTabs {padding:4px;gap:3px;border:1px solid var(--border);border-radius:13px;background:var(--panel)}
+.modelTabs button {flex:1;justify-content:center;border:0;border-radius:9px;padding:7px 4px;overflow-wrap:anywhere}
+.modelTabs [aria-selected=true] {background:var(--card);box-shadow:0 1px 5px #0001}
+#oauthOptions .linkedProfile small:empty {display:none}
+#oauthOptions .oauthCard:has(.linkedProfile) :is(#codexConfigure,#antigravityConfigure,#copilotConfigure) {display:none}
+#oauthOptions .linkedProfile strong {white-space:normal;font-size:14px}
+#oauthOptions .oauthCard>div {min-width:0}
+#oauthOptions .oauthCard>button:hover {opacity:.83}
+#oauthOptions .oauthCard .providerMark {padding:6px;background:var(--panel);border:1px solid var(--border);width:36px;height:36px;border-radius:11px}
+@media(min-width:781px) and (min-height:530px) {
+  #settings {padding:24px 26px;overflow:hidden}
+  .settingsLayout {min-height:0;height:min(650px,90dvh - 122px);gap:20px;grid-template-columns:184px minmax(0,1fr)}
+  .settingsNav,.settingsContent {overflow:auto;overscroll-behavior:contain;scroll-padding:8px}
+  .settingsContent {padding:3px 10px 16px 3px}
+  .settingsContent .modelTabs {position:sticky;top:0;z-index:1}
+}
+@media(prefers-reduced-motion:no-preference) {
+  #composer,#rail,button,input,textarea,select,.controls label,#starters button,.providerChip {
+    transition-duration:.26s;transition-timing-function:var(--ease)
+  }
+  #composer,.controls label {transition-property:background-color,border-color,box-shadow}
+  button:active:not(:disabled) {scale:.985}
+  :is(dialog[open],#quoteActions,.providerPanel,#composerMenu,.workspaceFlyout,#composerChoices,.oauthCard,.linkedProfile,#feed article:last-child) {
+    animation:mygentReveal .3s var(--ease)
+  }
+  dialog[open]::backdrop {animation:mygentFade .28s var(--ease)}
+  #intro,#starters {animation:mygentReveal .48s var(--ease)}
+}

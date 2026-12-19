@@ -13,47 +13,30 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Build portable host and per-user MSI
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+      - name: Build offline portable application and interactive per-user MSI
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $env:DOTNET_ROLL_FORWARD = 'Major'
+          ./apps/desktop/fallback/build.ps1 -OutputDir "$PWD/target/windows-fallback"
+          $env:MYGENT_WINDOWS_FALLBACK = "$PWD/target/windows-fallback"
           cargo build --release --locked -p mygent
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
-          $version = (Get-Content apps/desktop/Cargo.toml | Select-String '^version = "(\d+\.\d+\.\d+)"$').Matches.Groups[1].Value
-          $zip = "$env:RUNNER_TEMP/wix5.zip"
-          Invoke-WebRequest 'https://api.nuget.org/v3-flatcontainer/wix/5.0.2/wix.5.0.2.nupkg' -OutFile $zip
-          if ((Get-FileHash $zip).Hash -ne 'F30EF0C74E2A986126539C5780BE93AC24E8136EAF723B1937B26272703AE173') { throw 'WiX digest mismatch' }
-          Expand-Archive $zip -DestinationPath "$env:RUNNER_TEMP/wix5"
-          $wix = "$env:RUNNER_TEMP/wix5/tools/net6.0/any/wix.exe"
-          @"
-          <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
-            <Package Name="Mygent" Manufacturer="Mygent" Version="$version" Scope="perUser"
-                     UpgradeCode="CA584852-27BD-4DC5-AB43-B07224DEEF1C">
-              <MajorUpgrade DowngradeErrorMessage="A newer Mygent version is already installed." />
-              <MediaTemplate EmbedCab="yes" />
-              <StandardDirectory Id="LocalAppDataFolder">
-                <Directory Id="INSTALLFOLDER" Name="Mygent">
-                  <Component Id="Host" Guid="535B97D3-93E2-47D5-A5F6-96A41852D06F">
-                    <File Id="HostExe" Source="target\release\mygent.exe" />
-                    <RemoveFolder Id="CleanInstall" On="uninstall" />
-                    <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Version" Type="string" Value="$version" KeyPath="yes" />
-                  </Component>
-                </Directory>
-              </StandardDirectory>
-              <StandardDirectory Id="ProgramMenuFolder">
-                <Component Id="Shortcut" Guid="0C5583F9-902A-464E-B8C8-1C064488E3F0">
-                  <Shortcut Id="MygentShortcut" Name="Mygent" Target="[#HostExe]" WorkingDirectory="INSTALLFOLDER" />
-                  <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
-                </Component>
-              </StandardDirectory>
-              <Feature Id="Main"><ComponentRef Id="Host"/><ComponentRef Id="Shortcut"/></Feature>
-            </Package>
-          </Wix>
-          "@ | Set-Content Mygent.wxs -Encoding utf8
-          & $wix build -arch x64 Mygent.wxs -intermediateFolder target/wix5-tmp -o Mygent-windows-x64.msi
-          if ($LASTEXITCODE -ne 0) { throw 'MSI packaging failed' }
-          if ((Get-Item Mygent-windows-x64.msi).Length -lt 1000000) { throw 'Empty installer' }
+          ./tools/windows/build.ps1 -Output Mygent-windows-x64.msi
+          node tools/windows-portable.mjs target/release/mygent.exe target/runtime6/win.zip Mygent-windows-x64.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Portable packaging failed' }
+      - name: Exercise MSI on a clean GitHub-hosted Windows runner
+        shell: pwsh
+        env:
+          MYGENT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: ./tools/windows/smoke-hosted.ps1 -Path Mygent-windows-x64.msi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Mygent-windows-x64-portable
+          path: Mygent-windows-x64.exe
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Mygent-windows-x64-msi
@@ -71,24 +54,20 @@ jobs:
       - name: Compile, ad-hoc sign and verify both disk images
         run: |
           set -euo pipefail
+          command -v rsvg-convert >/dev/null || brew install librsvg
           rustup target add x86_64-apple-darwin aarch64-apple-darwin
           cargo build --locked -p mygent --release --target x86_64-apple-darwin --target aarch64-apple-darwin
           for arch in x86_64 aarch64; do
             label=intel
-            cpu=x86_64
+            cpu=x64
             if [[ "$arch" == aarch64 ]]; then label=apple-silicon; cpu=arm64; fi
             stage="$RUNNER_TEMP/Mygent-$label"
-            mkdir -p "$stage/Mygent"
-            exe="$stage/Mygent/mygent"
-            cp "target/$arch-apple-darwin/release/mygent" "$exe"
-            xcrun lipo "$exe" -verify_arch "$cpu"
-            codesign --force --sign - "$exe"
-            codesign --verify --strict "$exe"
-            printf '%s\n' '#!/bin/sh' 'cd "$(dirname "$0")" || exit 1' 'exec ./mygent' > "$stage/Mygent/Launch Mygent.command"
-            chmod 755 "$stage/Mygent/Launch Mygent.command"
-            printf '%s\n' 'Copy the Mygent folder to a writable location before launching.' 'Double-click Launch Mygent.command to open Mygent. Press Ctrl+C in Terminal to quit.' 'This build is ad-hoc signed and has no Apple notarization.' > "$stage/Read me.txt"
+            python3 tools/unix_runtime.py "darwin-$cpu" "target/$arch-apple-darwin/release/mygent" "$stage"
+            if [[ "$arch" == x86_64 ]]; then
+              "$stage/image/Mygent.app/Contents/MacOS/Mygent" --version
+            fi
             dmg="Mygent-macos-$label.dmg"
-            hdiutil create -srcfolder "$stage" -volname Mygent -format UDZO "$dmg"
+            hdiutil create -srcfolder "$stage/image" -volname Mygent -format UDZO "$dmg"
             hdiutil verify "$dmg"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -103,7 +82,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Build AppImage and Flatpak for x64 and ARM64
+      - name: Build offline tarballs, AppImages and browser-based Flatpaks for x64 and ARM64
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -125,12 +104,16 @@ jobs:
               digest=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900
             fi
             app="$RUNNER_TEMP/$arch.AppDir"
+            bundle="$RUNNER_TEMP/$arch-package"
+            host="target/$arch-unknown-linux-musl/release/mygent"
+            python3 tools/unix_runtime.py "linux-$label" "$host" "$bundle"
+            mv "$bundle/Mygent-linux-$label.tar.gz" ./
             mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/256x256/apps"
-            install -m755 "target/$arch-unknown-linux-musl/release/mygent" "$app/usr/bin/mygent"
+            install -m755 "$bundle/mygent" "$app/usr/bin/mygent"
             icon="$app/usr/share/icons/hicolor/256x256/apps/$id.png"
             rsvg-convert -w 256 -h 256 apps/web/mark.svg -o "$icon"
             entry="$app/usr/share/applications/$id.desktop"
-            printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Mygent' 'Exec=mygent' "Icon=$id" 'Terminal=true' 'Categories=Development;' > "$entry"
+            printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Mygent' 'Exec=mygent' "Icon=$id" 'Terminal=false' 'Categories=Development;' > "$entry"
             desktop-file-validate "$entry"
             cp "$entry" "$app/"
             cp "$icon" "$app/"
@@ -144,11 +127,18 @@ jobs:
             mksquashfs "$app" "$RUNNER_TEMP/$arch.squashfs" -root-owned -noappend -comp gzip -no-progress
             cat "$runtime" "$RUNNER_TEMP/$arch.squashfs" > "$image"
             chmod 755 "$image"
-            if [ "$arch" = x86_64 ]; then "./$image" --appimage-extract-and-run --version; fi
+            if [ "$arch" = x86_64 ]; then
+              "./$image" --appimage-extract-and-run --version
+              tar -xzf "Mygent-linux-$label.tar.gz" -C "$RUNNER_TEMP" mygent
+              "$RUNNER_TEMP/mygent" --version
+            fi
             stage="$RUNNER_TEMP/flatpak-$arch"
             repo="$RUNNER_TEMP/repo-$arch"
             mkdir -p "$stage"
             cp -a "$app/usr" "$stage/files"
+            # Flatpak uses the portal to open a system browser.
+            install -m755 "$host" "$stage/files/bin/mygent"
+            sed -i 's/Terminal=false/Terminal=true/' "$stage/files/share/applications/$id.desktop"
             printf '%s\n' '[Application]' "name=$id" "runtime=org.freedesktop.Platform/$arch/25.08" "sdk=org.freedesktop.Sdk/$arch/25.08" > "$stage/metadata"
             flatpak build-finish --command=mygent --share=network "$stage"
             flatpak build-export --arch="$arch" "$repo" "$stage"
@@ -161,4 +151,5 @@ jobs:
           path: |
             Mygent-linux-*.AppImage
             Mygent-linux-*.flatpak
+            Mygent-linux-*.tar.gz
           if-no-files-found: error

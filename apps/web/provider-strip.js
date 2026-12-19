@@ -20,10 +20,10 @@ function quota(session) {
       if(!Number.isFinite(w?.usedPercent))continue;
       const mins=w.windowDurationMins;
       const label=w.description||(mins===10080?'Week':mins%60===0?mins/60+'h':mins?mins+'m':'Quota');
-      const value=w.usedPercent+'%';
+      const value=Math.max(0,Math.min(100,Math.round((100-w.usedPercent)*100)/100))+'%';
       const reset=w.resetsAt>0?' · Resets '+new Date(w.resetsAt*1000).toLocaleString():'';
       windows.push({compact:group===status||['antigravity','copilot'].includes(status.login)?label+' '+value:'',
-        details:(group.name?group.name+' · ':'')+label+' · '+value+' used'+reset});
+        details:(group.name?group.name+' · ':'')+label+' · '+value+' left'+reset});
     }
   }
   const signed=['antigravity','chatgpt','copilot'].includes(status.login);
@@ -106,7 +106,7 @@ export function initProviderStrip(route) {
       const retry=action('Retry',()=>{check(a);draw()});
       retry.disabled=s.state==='pending';
       const limits=action('Limits',()=>{close();window.dispatchEvent(new CustomEvent('mygent:edit-limit',{detail:JSON.stringify(['provider',a.provider])}))})
-      row.append(edit,retry,limits,node('small',[a.cliProfile||a.host,...a.models].filter(Boolean).join(' · ')),
+      row.append(edit,retry,limits,node('small',[a.host,...a.models].filter(Boolean).join(' · ')),
         node('small',s.message+(s.at?' · '+clock(s.at):'')));
       for(const w of s.windows||[])row.append(node('small',w.details));
       panel.append(row);
@@ -148,9 +148,9 @@ export function initProviderStrip(route) {
         const text=s.windows?.map(w=>w.compact).filter(Boolean).join(' · ');
         const indicator=node('span',null,'providerIndicator');
         indicator.append(dot);
-        if(text)indicator.append(text+' used');
+        if(text)indicator.append(text+' left');
         chip.append(indicator);
-        info.push([a.label,s.message,text&&text+' used'].filter(Boolean).join(' · '));
+        info.push([a.label,s.message,text&&text+' left'].filter(Boolean).join(' · '));
       }
       chip.setAttribute('aria-label',info.join(' · '));
       if(active===provider)show(chip);

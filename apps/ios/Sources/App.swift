@@ -41,6 +41,12 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
               url.path == LocalAssets.start.path, let fields = message.body as? [String: Any]
         else { replyHandler(nil, "Unknown source"); return }
         switch fields["op"] as? String {
+        case "browser":
+            guard let command = fields["command"] as? [String: Any] else {
+                replyHandler(nil, "Missing browser command")
+                return
+            }
+            controller.browser.handle(command, from: controller, reply: replyHandler)
         case "activity":
             ActivityPlugin.shared.handle(fields, reply: replyHandler)
         case "liveContainer", "liveContainerStatus", "liveContainerHelp", "liveContainerInstall":
@@ -61,6 +67,11 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
     private let models = ModelTransfer()
     fileprivate let wda = WebDriverAgentPlugin()
     fileprivate let documents = DocumentFolderPlugin()
+    fileprivate lazy var browser = GuestBrowserPlugin { [weak self] in
+        guard let self, let page = self.web.url, LocalAssets.local(page),
+              page.path == LocalAssets.start.path else { return }
+        self.web.evaluateJavaScript("window.dispatchEvent(new Event('mygent:browser-task'))")
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -115,6 +126,7 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        browser.discard()
         ActivityPlugin.shared.clear()
     }
 

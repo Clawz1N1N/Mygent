@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {chromium} from 'playwright-core'
 
+const privateId='p-'+'3'.repeat(32)
 for(const [profiles,choice,action] of [
+  [['Mygent',privateId,'../untrusted',privateId],privateId,'existing'],
   [[], '', 'existing'],
   [['Mygent','Other'], '', 'login'],
   [['Mygent','Other'], 'Mygent', 'existing'],
@@ -50,7 +52,7 @@ for(const [profiles,choice,action] of [
   const select=popup.locator('#profile')
   assert.equal(await select.isVisible(),profiles.includes('Mygent'))
   if(profiles.length){
-    assert.deepEqual(await select.locator('option').evaluateAll(rows=>rows.map(r=>r.value)),['','Mygent'])
+    assert.deepEqual(await select.locator('option').evaluateAll(rows=>rows.map(r=>r.value)),profiles.includes(privateId)?['','Mygent',privateId]:['','Mygent'])
     await select.selectOption(choice)
   }
   await popup.click('[data-connect='+action+']')
@@ -69,7 +71,7 @@ for(const [profiles,choice,action] of [
     return [status.result.login,models.result.models,reply.result,refused,link.canSubscribe('codex')]
   })
   assert.deepEqual(results,['chatgpt',['demo'],'reply',5,false])
-  const suffix=choice?'/Mygent':''
-  const login=choice?'profile-login/Mygent':'login'
+  const suffix=choice?'/'+choice:''
+  const login=choice?'profile-login'+suffix:'login'
   assert.deepEqual(calls,['profiles',action==='login'?login:'status'+suffix,'status'+suffix,'codex-models'+suffix,'codex'+suffix])
 })

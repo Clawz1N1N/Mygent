@@ -35,6 +35,8 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
     sources:
       - path: Sources
+      - path: ../../tools/browser-extension/page.js
+        buildPhase: resources
       - path: ../web
         type: folder
         buildPhase: resources

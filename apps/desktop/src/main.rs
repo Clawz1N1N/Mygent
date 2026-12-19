@@ -1,3 +1,4 @@
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 mod codex;
 mod shell;
 mod update;
@@ -129,7 +130,18 @@ fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // second, independently downloaded Chromium sandbox.
         #[cfg(target_os = "linux")]
         None if std::path::Path::new("/.flatpak-info").exists() => serve(17347, true, false),
-        None => shell::open(),
+        None => {
+            let result = shell::open();
+            #[cfg(windows)]
+            if std::env::var_os("MYGENT_WEBVIEW_TEST").is_none()
+                && let Err(ref error) = result
+            {
+                shell::show_error(&error.to_string());
+            }
+            result
+        }
+        #[cfg(windows)]
+        Some("check-runtime") => shell::check_runtime(),
         Some("desktop-update") => {
             let request = serde_json::from_reader(std::io::stdin().take(1024))?;
             let result = update::update(request).unwrap_or_else(|e| serde_json::json!({"error":e}));

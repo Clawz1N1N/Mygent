@@ -1,7 +1,7 @@
 import {$, node, button} from "./ui.js";
 import {uid} from "./store.js";
 import {presets, reasoningOptions, isSubscription} from "./providers.js";
-import {attachDiscovery, populateCapabilities, readCapabilities} from "./api-discovery.js";
+import {fetchModels, attachDiscovery, populateCapabilities, readCapabilities} from "./api-discovery.js";
 import {initOAuth} from "./oauth.js";
 import {t} from "./lang.js";
 import {registerKeyShare} from "./key-share.js";
@@ -84,18 +84,109 @@ export function initAccounts(saved, persist) {
       .map(a=>({...a,key:secrets.get(a.id)||""}));
   }
 
+  const members=(provider,profile)=>accounts.filter(a=>a.provider===provider&&(a.cliProfile||"")===profile);
+  const legacy=a=>isSubscription(a.provider)&&a.model===presets.find(p=>p.id===a.provider)?.model;
+  const titleFor=a=>legacy(a)?"Automatic":a.modelLabel||a.model;
+  const identity=(provider,profile,info)=>{
+    const label=(info?.displayName||info?.username||"").trim().slice(0,140);
+    if(!label)return;
+    let changed=false;
+    for(const a of members(provider,profile))if(label!==a.label){a.label=label;changed=true}
+    if(changed)update();
+  };
+  const loading=new Map(),expanded=new Set();
+  async function loadCatalog(provider,cliProfile="",activate=true,login){
+    const key=provider+"@"+cliProfile;
+    if(loading.has(key))return loading.get(key);
+    const request=(async()=>{
+      const rows=await fetchModels({provider,cliProfile},AbortSignal.timeout(45000));
+      if(!rows.length)throw Error("This account returned no models.");
+      const existing=members(provider,cliProfile);
+      const preset=presets.find(p=>p.id===provider);
+      const old=existing.find(legacy);
+      const label=login?.displayName||login?.username||existing.find(a=>!legacy(a))?.label||preset.label;
+      const available=new Set(rows.map(r=>r.model));
+      let first;
+      for(const {model} of rows){
+        let a=existing.find(a=>a.model===model);
+        if(!a){
+          if(old&&legacy(old)){a=old;a.model=model;delete a.modelLabel}
+          else{a={...create(provider),model,cliProfile};accounts.push(a)}
+        }
+        a.label=label;
+        if(a.retired){a.enabled=a.wasEnabled;delete a.retired;delete a.wasEnabled}
+        if(a.enabled)first??=a;
+      }
+      // Retain IDs for accounting without dispatching to removed models.
+      for(const a of existing)if(!available.has(a.model)&&!a.retired){
+        a.wasEnabled=a.enabled;a.retired=true;a.enabled=false;
+      }
+      if(activate&&first){selected=first.id;expanded.add(key)}
+      update();
+      return rows.length;
+    })().finally(()=>loading.delete(key));
+    loading.set(key,request);
+    return request;
+  }
+  function subscriptionGroup(box,group,key,a){
+    const provider=a.provider,profile=a.cliProfile||"";
+    const heading=node("div",null,"row");
+    const title=node("strong",a.label);
+    title.title=a.label;
+    const refresh=node("button","Fetch models");
+    const feedback=node("small","");
+    feedback.setAttribute("role","status");
+    refresh.onclick=async()=>{
+      refresh.disabled=true;
+      feedback.textContent="Fetching models…";
+      try{expanded.add(key);await loadCatalog(provider,profile,false)}
+      catch(error){feedback.textContent=error.message;refresh.disabled=false}
+    };
+    const remove=node("button","Disconnect");
+    remove.onclick=()=>{
+      if(!confirm("Remove this account and its models from Mygent? The provider login will remain on this device."))return;
+      for(const item of members(provider,profile))accounts.splice(accounts.indexOf(item),1);
+      update();
+    };
+    heading.append(title,refresh,remove);
+    const all=members(provider,profile).filter(item=>!item.retired);
+    const details=node("details",null,"subscriptionCatalog");
+    details.open=expanded.has(key);
+    details.ontoggle=()=>{if(details.isConnected)details.open?expanded.add(key):expanded.delete(key)};
+    const active=all.find(a=>a.id===selected);
+    const count=all.filter(a=>!legacy(a)).length;
+    details.append(node("summary",count+(count===1?" model":" models")+(active?" · "+titleFor(active):"")));
+    for(const item of all){
+      if(legacy(item))continue;
+      const row=node("div",null,"subscriptionModel");
+      const use=node("button",item.model);
+      use.title="Use "+item.model;
+      use.setAttribute("aria-pressed",String(item===active));
+      use.onclick=()=>{item.enabled=true;selected=item.id;update()};
+      row.append(use);
+      for(const [prop,name] of [["enabled","Enabled"],["fallback","Backup"]]){
+        const control=node("label"),input=node("input");
+        input.type="checkbox";input.checked=item[prop];
+        input.setAttribute("aria-label",item.model+" "+name);
+        input.onchange=()=>{item[prop]=input.checked;update()};
+        control.append(input,name);row.append(control);
+      }
+      details.append(row);
+    }
+    group.append(heading,feedback,details);box.append(group);
+  }
   function draw() {
     if (!chosen()) selected=accounts.find(a=>a.enabled)?.id;
     selectionChanged(chosen());
     const picker=$("model");
     picker.replaceChildren();
     for(const a of accounts.filter(a=>a.enabled)) {
-      const label=a.provider==="browser"?a.label:a.label+" · "+(a.modelLabel||a.model);
+      const label=a.provider==="browser"?a.label:isSubscription(a.provider)?titleFor(a)+" · "+a.label:a.label+" · "+titleFor(a);
       picker.add(new Option(label,a.id,false,a.id===selected));
     }
     if (!chosen()) picker.add(new Option(t("noModels"),""));
     picker.add(new Option("＋ "+t("add"),"settings"));
-    $("choice").textContent=picker.selectedOptions[0].text;
+    $("choice").textContent=chosen()&&isSubscription(chosen().provider)?titleFor(chosen()):picker.selectedOptions[0].text;
     const targets=route().map(a=>a.provider==="codex"?"ChatGPT (Codex CLI)":a.provider==="antigravity"?"Google Antigravity CLI":a.provider==="copilot"?"GitHub Copilot":a.baseUrl?new URL(a.baseUrl).host:"on device");
     $("destination").textContent=targets.length?"Destination → "+targets.join(" → "):"Add or enable a model";
     $("destination").classList.toggle("remote",targets.length>1 || !!chosen()?.baseUrl);
@@ -143,6 +234,14 @@ export function initAccounts(saved, persist) {
       const box=tab==="oauth"&&[...host.querySelectorAll("[data-oauth-provider]")].find(c=>c.dataset.oauthProvider===a.provider)?.querySelector(".linkedAccounts");
       if(!box){$("accounts").append(row);return}
       const key=a.provider+"@"+(a.cliProfile||"");
+      if(isSubscription(a.provider)){
+        if(!groups.has(key)){
+          const group=node("section",null,"linkedProfile");
+          groups.set(key,group);
+          subscriptionGroup(box,group,key,a);
+        }
+        return;
+      }
       if(!groups.has(key)){
         const group=node("section",null,"linkedProfile"), heading=node("div",null,"row");
         heading.append(node("b",a.cliProfile||a.label));
@@ -233,7 +332,7 @@ export function initAccounts(saved, persist) {
   $("addBrowser").onclick=()=>editor(create("browser"));
   presets.forEach(p=>{
     const option=new Option(p.label,p.id);
-    if(p.id==="anthropic")option.hidden=true;
+    if(p.id==="anthropic"||isSubscription(p.id))option.hidden=true;
     $("provider").add(option);
   });
   let revision=0;
@@ -369,22 +468,14 @@ export function initAccounts(saved, persist) {
       if(!$("settings").open)$("settings").showModal();
       draw();
     },
-    configure:(provider,cliProfile="")=>{
-      const profile=create(provider);
-      if(cliProfile){profile.cliProfile=cliProfile;profile.label+=" · "+cliProfile}
-      editor(profile);
-    },
-    connect:(provider,key,cliProfile="")=>{
+    configure:loadCatalog,
+    profileLabel:id=>members("codex",id)[0]?.label,
+    connect:(provider,key,cliProfile="",login)=>{
+      if(isSubscription(provider))return loadCatalog(provider,cliProfile,true,login);
       const matches=accounts.filter(a=>a.provider===provider&&(isSubscription(provider)?(a.cliProfile||"")===cliProfile:a.oauth));
       if(matches.length) {
         if(key)for(const a of matches)secrets.set(a.id,key);
         if(matches[0].enabled)selected=matches[0].id;
-        update();
-      } else if(isSubscription(provider)) {
-        const profile=create(provider);
-        if(cliProfile){profile.cliProfile=cliProfile;profile.label+=" · "+cliProfile}
-        accounts.push(profile);
-        selected=profile.id;
         update();
       } else {
         const a={...create(provider),oauth:true};
@@ -395,13 +486,19 @@ export function initAccounts(saved, persist) {
     },
   });
   draw();
+  route.identity=identity;
+  for(const a of accounts.filter(legacy))if(location.hostname==="127.0.0.1")
+    setTimeout(()=>loadCatalog(a.provider,a.cliProfile||"",false).catch(()=>{}),1800);
   route.edit=id=>{
     const a=accounts.find(item=>item.id===id);
     page("models");
     tab=a?tabFor(a):"oauth";
     draw();
     if(!$("settings").open)$("settings").showModal();
-    if(a)editor(a);
+    if(a&&isSubscription(a.provider)){
+      expanded.add(a.provider+"@"+(a.cliProfile||""));draw();
+      document.querySelector('#oauthOptions [data-oauth-provider="'+a.provider+'"]')?.scrollIntoView({block:'nearest'});
+    }else if(a)editor(a);
   };
   route.accounts=()=>accounts.map(({id,label,model,modelLabel,provider,enabled,cliProfile})=>({id,label,model:modelLabel||model,provider,enabled,cliProfile}));
   route.profiles=()=>accounts.filter(a=>a.enabled).map(a=>({...a,key:secrets.get(a.id)||""}));

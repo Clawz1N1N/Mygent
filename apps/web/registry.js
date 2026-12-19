@@ -50,6 +50,8 @@ function features(kernelReady){
   add('android-control','Android app testing','mobile.js','Reviewed testing on selected Android development apps.',native&&device==='Android'?'Android host':'Android required')
   add('strip','Provider status','provider-strip.js','Availability and subscription quota checks.')
   add('kernel','WebAssembly kernel','kernel.js, kernel.wasm, standard.json','Resolves dependencies and checks module permissions.',kernelReady?'Loaded':'Not ready')
+  add('downloads','Plugin downloads','downloads.js','View download progress, pause, resume or cancel an active plugin installation.',globalThis.window?.mygentDesktop?'Available':'Desktop only')
+  add('composer-menus','Chat controls','menus.js','Select permissions, work mode, model and reasoning level from the composer.')
   add('workspace','Workspace and navigation','app.js, workspace.js, ui.js, panels.js, lang.js, action-labels.js','Workspace preferences and local language settings.')
   add('drafts','Unsent messages','drafts.js, quotes.js','Local drafts for each chat and project. No file contents or mesh uploads.')
   add('plugin-studio','Plugin Studio','plugin-studio.js','Draft and review plugin packages before installing them.')

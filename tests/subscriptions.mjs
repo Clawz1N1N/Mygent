@@ -60,7 +60,7 @@ test('Two named profiles show separate subscription windows and route to an enab
   assert.equal(await p.locator('.providerChip[data-provider=codex] .providerDot').count(),2)
   await p.click('#usageOpen')
   await p.waitForFunction(()=>document.querySelectorAll('#usageBody progress').length===2)
-  assert.match(await p.innerText('#usageOpen'),/CLI one.*100%.*CLI two.*24%/)
+  assert.match(await p.innerText('#usageOpen'),/CLI one.*0%.*CLI two.*76%/)
   await p.click('#usageDialog [data-close]')
   await p.fill('#prompt','Check subscription')
   await p.click('#send')

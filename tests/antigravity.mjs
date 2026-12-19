@@ -42,7 +42,7 @@ test('Antigravity only passes one user event on stdin with strict permissions, s
   }
   assert.deepEqual(await antigravity({action:'login',execute}),{result:{login:'antigravity'}})
   const {result}=await antigravity({action:'status',execute})
-  assert.deepEqual(calls.map(c=>c.args),[['login'],['login','--status'],['usage','--json']])
+  assert.deepEqual(calls.map(c=>c.args),[['login'],['login','--status'],['usage','--json'],['login','--status']])
   assert.equal(result.additional.length,1)
   assert.equal(result.additional[0].primary.usedPercent,16)
   assert.equal(result.additional[0].primary.windowDurationMins,10080)
@@ -60,6 +60,31 @@ test('Antigravity only passes one user event on stdin with strict permissions, s
   assert.doesNotMatch(args.join(' '),/untrusted|--dangerously/)
   const failure=await antigravity({action:'chat',prompt,execute:async()=>{throw Error('private')}})
   assert.doesNotMatch(JSON.stringify(failure),/private/)
+})
+
+test('Antigravity reads only IDs from the official model table and never invents a default',async()=>{
+  const execute=async(args,input)=>{
+    assert.deepEqual(args,['models'])
+    assert.equal(input,undefined)
+    return 'model-low\tModel (Low)\r\nbad value\tName\r\n--flag\tArgument\r\nmodel-low\tDuplicate\nmodel-high\tHigh\nextra noise'
+  }
+  assert.deepEqual(await antigravity({action:'models',execute}),{result:{models:['model-low','model-high']}})
+  const failed=await antigravity({action:'models',execute:async()=>'no rows'})
+  assert.ok(failed.error)
+  assert.equal(failed.result,undefined)
+})
+
+test('Only a validated sign-in status supplies an Antigravity label',async()=>{
+  const usage=JSON.stringify({status:'SUCCESS',command:{name:'usage',data:{groups:[]}}})
+  const check=async text=>(await antigravity({action:'status',execute:async args=>{
+    if(args[0]==='usage')return usage
+    if(!text)throw Error()
+    return text
+  }})).result
+  assert.equal((await check('Signed in as persona@example.org (Google Account).\n')).displayName,'persona@example.org')
+  for(const text of [undefined,'Failed persona@example.org','Signed in as secret','Signed in as persona@example.org\nmore text']){
+    assert.deepEqual(await check(text),{login:'antigravity',additional:[]})
+  }
 })
 
 test('Startup probes do not use generation, follow redirects or trust public OpenRouter models',async t=>{
@@ -90,6 +115,10 @@ test('Antigravity host restricts login, status and chat actions',async t=>{
   assert.equal((await post('login',{},'https://evil.test')).status,403)
   assert.equal((await post('status',{args:['anything']})).status,400)
   assert.equal((await post('login/alias')).status,404)
+  assert.equal((await post('models/alias')).status,404)
+  assert.equal((await post('models',{secret:'value'})).status,400)
+  assert.equal((await post('models')).status,200)
+  assert.equal(calls.shift().action,'models')
   assert.equal((await post('chat')).status,400)
   assert.equal((await post('chat',[{role:'user',content:'hi',ignore:'secret'}])).status,200)
   assert.equal(calls.length,1)
@@ -102,7 +131,8 @@ test('Mobile provider strip verifies enabled profiles on reload and retries quot
   const actions=[]
   const server=await serve({port:0,agy:async({action})=>{
     actions.push(action)
-    if(actions.length===2)return {error:'failed'}
+    if(action==='models')return {result:{models:['gemini-fixture']}}
+    if(actions.length===3)return {error:'failed'}
     return {result:{login:'antigravity',additional:[{name:'Gemini Models',primary:{windowDurationMins:10080,usedPercent:16}}]}}
   }})
   t.after(()=>server.close())
@@ -121,9 +151,9 @@ test('Mobile provider strip verifies enabled profiles on reload and retries quot
   await chip.locator('[data-state=unknown]').waitFor()
   await chip.tap()
   await page.click('#providerDetails button:has-text("Retry")')
-  await chip.filter({hasText:'Week 16% used'}).waitFor()
+  await chip.filter({hasText:'Week 84% left'}).waitFor()
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
   await page.reload()
-  await chip.filter({hasText:'Week 16% used'}).waitFor()
-  assert.deepEqual(actions,['login','status','status','status'])
+  await chip.filter({hasText:'Week 84% left'}).waitFor()
+  assert.deepEqual(actions,['login','models','status','status','status'])
 })

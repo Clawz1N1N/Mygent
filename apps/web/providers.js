@@ -19,7 +19,7 @@ export const presets = Object.freeze([
   ['huggingface', 'Hugging Face · Inference Providers', 'https://router.huggingface.co/v1', ''],
   ['openrouter', 'OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4.1-mini'],
   ['custom', 'OpenAI-compatible API', 'http://127.0.0.1:8080/v1', 'local-model'],
-  ['codex', 'ChatGPT · Codex CLI', '', 'ChatGPT subscription'],
+  ['codex', 'ChatGPT', '', 'ChatGPT subscription'],
   ['copilot', 'GitHub Copilot', '', 'Copilot subscription'],
   ['antigravity', 'Google Antigravity', '', 'Antigravity CLI'],
   ['local-hf', 'Hugging Face · local', '', ''],

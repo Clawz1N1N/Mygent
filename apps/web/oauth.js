@@ -115,8 +115,13 @@ export function providerMark(id) {
   return mark;
 }
 
-export function initOAuth({show, connect, configure}) {
+export function initOAuth({show, connect, configure,profileLabel}) {
   const host = document.getElementById('oauthOptions');
+  const install=async id=>{
+    const pending=window.mygentDesktop.install(id);
+    window.dispatchEvent(new Event('mygent:download'));
+    return pending;
+  };
   const status = document.createElement('small');
   status.setAttribute('role','status');
   function action(provider,name,description,id,label,fn) {
@@ -137,11 +142,12 @@ export function initOAuth({show, connect, configure}) {
       try {
         const plugin={codex:'codex',anthropic:'claude',antigravity:'agy',copilot:'copilot'}[provider];
         if(plugin&&window.mygentDesktop){
-          const {installed,version}=(await window.mygentDesktop.plugins())[plugin];
-          if(!installed){
+          const {installed,version,system}=(await window.mygentDesktop.plugins())[plugin];
+          const usingExisting=system&&(plugin==='agy'||plugin==='codex'&&card.querySelector('select')?.value==='');
+          if(!installed&&!usingExisting){
             if(!confirm('Install the official '+name+' plugin '+version+' privately in Mygent? The download can be several hundred MB.')){status.textContent='';return}
             status.textContent='Downloading and verifying '+name+'…';
-            try{await window.mygentDesktop.install(plugin)}catch{status.textContent='Installation failed. Check network access, disk space and system tar/curl.';return}
+            try{await install(plugin)}catch(e){status.textContent=/cancelled/i.test(e.message)?'Download cancelled.':'Could not install this plugin. Check the connection and free disk space.';return}
           }
         }
         await fn();
@@ -173,7 +179,7 @@ export function initOAuth({show, connect, configure}) {
       button.disabled=true;
       copy.parentElement.insertBefore(status,copy.parentElement.querySelector('.linkedAccounts'));
       status.textContent='Checking…';
-      try{await fn()}catch{status.textContent='Provider unavailable. Check the desktop app and official CLI.'}
+      try{await fn()}catch(error){status.textContent=/cancelled/i.test(error.message)?'Download cancelled.':'Provider unavailable. Check sign-in and try again.'}
       finally{button.disabled=false}
     };
     copy.append(button);
@@ -187,7 +193,7 @@ export function initOAuth({show, connect, configure}) {
       if(paired){
         status.textContent='Approve the connection in the desktop popup. If the popup cannot connect, start Mygent desktop first.';
         try{await pairDesktop()}catch(error){status.textContent=error.message;return}
-        connect(provider);
+        await connect(provider);
         status.textContent='Connected to ChatGPT through this computer.';
         document.getElementById('disconnectCodex').hidden=false;
         window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
@@ -201,24 +207,36 @@ export function initOAuth({show, connect, configure}) {
         headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
         body:'{}', signal:AbortSignal.timeout(185000),
       });
-      if (!response.ok || (await response.json()).result?.login !== expected) {
+      const signed=response.ok&&(await response.json()).result;
+      if (signed?.login !== expected) {
         status.textContent=response.status===409?'CLI busy. Retry after the current operation.':help;
         return;
       }
-      connect(provider,undefined,profile);
-      status.textContent='Connected to '+name+' · '+(profile||'default profile');
+      status.textContent='Loading available models…';
+      try{await connect(provider,undefined,profile,signed)}catch(error){status.textContent='Signed in. '+error.message;return}
+      status.textContent='Connected to '+name+'.';
       window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
     });
-    if(desktop&&provider==='codex')command(card,'Use signed-in account','useCodexAccount',async()=>{
-      if(window.mygentDesktop&&!(await window.mygentDesktop.plugins()).codex.installed){
-        if(!confirm('Install the official Codex CLI plugin in Mygent?'))return
-        status.textContent='Installing Codex…'
-        await window.mygentDesktop.install('codex')
+    const google=provider==='antigravity'
+    if(desktop)command(card,'Use signed-in account',google?'useAgyAccount':'useCodexAccount',async()=>{
+      const plugin=google?'agy':'codex'
+      const profile=selector?.value||''
+      const local=window.mygentDesktop&&(await window.mygentDesktop.plugins())[plugin]
+      if(local&&!local.installed&&!(local.system&&!profile)){
+        if(!confirm('Install the official '+name+' plugin in Mygent?')){status.textContent='';return}
+        status.textContent='Installing '+name+'…'
+        await install(plugin)
       }
-      const response=await bridge('status'+(selector?.value?'/'+selector.value:''))
-      if(response.result?.login!=='chatgpt'){status.textContent='No active ChatGPT account. Choose Sign in.';return}
-      connect(provider,undefined,selector?.value||'')
-      status.textContent='Connected to ChatGPT.'
+      const response=await bridge(google?'agy-status':'status'+(profile?'/'+profile:''))
+      if(response.code==='profile-access'&&!google){
+        status.textContent='Windows or your file permissions blocked this Codex profile. Choose Add account to sign in privately in Mygent. Your current login will stay intact.'
+        document.getElementById('addCodexAccount')?.focus()
+        return
+      }
+      if(response.error){status.textContent='The provider process did not respond. Check the plugin and retry.';return}
+      if(response.result?.login!==expected){status.textContent='No active '+name+' account. Choose Sign in.';return}
+      await connect(provider,undefined,profile,response.result)
+      status.textContent='Connected to '+name+'.'
       window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}))
     })
     if(paired){
@@ -230,9 +248,9 @@ export function initOAuth({show, connect, configure}) {
         status.textContent='Disconnected from Mygent desktop.';
       });
     }
-    if(desktop)command(card,'Configure models',provider+'Configure',()=>{
-      status.textContent='';
-      configure(provider,selector?.value||'');
+    if(desktop)command(card,'Fetch models',provider+'Configure',async()=>{
+      const count=await configure(provider,selector?.value||'');
+      status.textContent=count+(count===1?' model available':' models available');
     });
     if(provider==='codex'&&desktop){
       const load=document.createElement('button');
@@ -255,15 +273,35 @@ export function initOAuth({show, connect, configure}) {
       if(window.mygentDesktop){
         selector=document.createElement('select')
         selector.setAttribute('aria-label','ChatGPT CLI profile')
-        selector.add(new Option('Mygent · private login','Mygent'))
-        selector.add(new Option('Existing Codex profile',''))
+        selector.add(new Option(profileLabel('Mygent')||'Private account','Mygent'))
+        selector.add(new Option(profileLabel('')||'Use this computer’s Codex sign-in',''))
         card.append(selector)
+        if(window.mygentDesktop.createProfile){
+          command(card,'＋ Add account','addCodexAccount',async()=>{
+            if(document.getElementById('codexLogin').disabled){status.textContent='Finish the current sign-in first.';return}
+            const id=await window.mygentDesktop.createProfile()
+            if(!/^p-[a-f0-9]{32}$/.test(id))throw Error()
+            selector.add(new Option('Account '+selector.length,id))
+            selector.value=id
+            document.getElementById('codexLogin').click()
+          })
+          bridge('profiles').then(({profiles})=>{
+            for(const id of profiles||[])if(/^p-[a-f0-9]{32}$/.test(id)&&![...selector.options].some(o=>o.value===id))
+              selector.add(new Option(profileLabel(id)||'Account '+selector.length,id))
+          }).catch(()=>{})
+          window.addEventListener('mygent:accounts-changed',()=>{
+            for(const option of selector.options){
+              const label=profileLabel(option.value)
+              if(label)option.textContent=label
+            }
+          })
+        }
       }else if(!document.documentElement.hasAttribute('data-desktop-host'))card.append(load);
     }
   }
-  cli('codex','ChatGPT','Use your ChatGPT subscription through the official Codex CLI on this computer.',
+  cli('codex','ChatGPT','Sign in with ChatGPT. Each account has its own models and quota.',
     'codexLogin','/bridge/login','chatgpt');
-  cli('antigravity','Google Antigravity','Use the official agy CLI with the local subscription host. Google manages your login, quota and conversation history.',
+  cli('antigravity','Google Antigravity','Sign in with Google to use your Antigravity models and quota.',
     'agyLogin','/bridge/agy-login','antigravity');
   const github=action('copilot','GitHub Copilot','Use the official Copilot SDK on this computer. GitHub plan limits and possible extra charges apply.',
     'copilotLogin','Sign in',async()=>{
@@ -280,15 +318,14 @@ export function initOAuth({show, connect, configure}) {
         status.textContent='Finish signing in at GitHub…';
         const {result}=await bridge('copilot-finish',{ticket});
         if(result?.login!=='copilot')throw Error();
-        connect('copilot');
+        await connect('copilot',undefined,'',result);
         status.textContent='Connected to GitHub Copilot.';
         window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:'copilot'}));
       }catch{status.textContent=help}
       finally{popup.close()}
     });
-  if(desktop)command(github,'Configure models','copilotConfigure',()=>{
-    status.textContent='';
-    configure('copilot');
+  if(desktop)command(github,'Fetch models','copilotConfigure',async()=>{
+    status.textContent=(await configure('copilot'))+' models available';
   });
   action('openrouter','OpenRouter','Authorize a key for this tab. Save drafts before redirecting. Reloading clears all keys.',
     'openRouterLogin','Sign in', async () => {

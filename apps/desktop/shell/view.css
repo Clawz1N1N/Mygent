@@ -1,1 +1,24 @@
-body{margin:0;background:#191918;color:#eee;font:14px system-ui}header,form,nav{display:flex;gap:6px;align-items:center;height:42px}nav{overflow:auto;max-width:calc(100vw - 60px)}button,input{border:0;border-radius:9px;color:inherit;background:#323230;padding:8px;font:inherit}button{cursor:pointer;white-space:nowrap}button:hover{background:#494845}button.active{color:#ff925f;border-bottom:2px solid}input{flex:1;min-width:0}small{color:#ffa777}header,form{padding:0 10px}main{height:calc(100vh - 84px);display:grid;place-items:center}main>*{grid-area:1/1}img{width:100%;height:calc(100vh - 84px);object-fit:contain;pointer-events:none}img:not([src]){display:none}
+*{box-sizing:border-box}
+body{margin:0;background:#191918;color:#eee;font:13px system-ui;overflow:hidden}
+header,form,nav{display:flex;gap:4px;align-items:center;height:42px}
+nav{overflow:auto;max-width:calc(100vw - 60px);scrollbar-width:none}
+button,input{border:0;border-radius:9px;color:inherit;background:transparent;padding:7px 10px;font:inherit;transition:background-color .24s,color .22s}
+button{cursor:pointer;white-space:nowrap}
+button:disabled{opacity:.4;cursor:auto}
+button:not(:disabled):hover{background:#414140}
+nav button{max-width:210px;min-width:85px;text-align:start;text-overflow:ellipsis;overflow:hidden}
+nav button.active{background:#343433;color:#fff}
+nav button.remove{font-size:17px;padding:2px 7px;min-width:auto}
+input{background:#171717;border-radius:19px;flex:1;min-width:0;padding-inline:15px}
+:focus-visible{outline:2px solid #e97755;outline-offset:-2px}
+#handoff{background:#bd421c;color:white;font-weight:600}
+#handoff:hover{background:#d7522a}
+#add,#back,#forward,#reload{font-size:19px;padding:3px 7px}
+small{color:#ffb98b}
+header,form{padding:0 10px}
+form{background:#282826}
+main{height:calc(100vh - 84px);display:grid;place-items:center}
+main>*{grid-area:1/1}
+img{width:100%;height:calc(100vh - 84px);object-fit:contain;pointer-events:none}
+img:not([src]){display:none}
+@media(prefers-reduced-motion:reduce){*{transition:none}}

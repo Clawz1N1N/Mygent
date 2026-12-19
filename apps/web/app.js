@@ -1,3 +1,5 @@
+import {mountMenus} from './menus.js'
+import {mountDownloads} from './downloads.js'
 import {initBrowser} from './browser.js'
 import {initWorkboard} from './workboard.js'
 import {actionLabels} from './action-labels.js'
@@ -31,6 +33,7 @@ import {initLearning} from "./learning.js";
 import {initDispatcher} from "./dispatcher.js";
 import {initBudgets} from "./budgets.js";
 
+mountDownloads()
 if (!window.mygentDesktop && !document.documentElement.hasAttribute("data-control-host") && "serviceWorker" in navigator && /^https?:$/.test(location.protocol) &&
     location.hostname!=="appassets.androidplatform.net" && !/Mygent(Android|IOS)/.test(navigator.userAgent)) {
   navigator.serviceWorker.register("./sw.js").catch(()=>notify("Offline installation failed."));
@@ -58,6 +61,7 @@ let context=config("context")??{id:"context",instructions:"",memory:"",skills:[]
 initLanguage()
 initSpeech()
 const route=initAccounts(config("accounts"),persist);
+mountMenus(route)
 const usage=initUsage(chats,()=>current,route);
 initPromptSettings();
 initActivity();

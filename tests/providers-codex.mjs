@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { codex } from '../tools/codex.mjs';
 
-function fixture({ login = 'chatgpt', allowed = true, error, ask, idle } = {}) {
+function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask, idle } = {}) {
   const calls = [];
   const child = new EventEmitter();
   const launch = (_file, args, options) => {
@@ -22,7 +22,7 @@ function fixture({ login = 'chatgpt', allowed = true, error, ask, idle } = {}) {
       if (msg.method === error) return send({ id, error: { message: 'secret' } });
       const result = {
         'initialize': {},
-        'account/read': { account: login ? { type: login, email: 'secret' } : null },
+        'account/read': { account: login ? { type: login, email } : null },
         'model/list': msg.params.cursor
           ? {data:[{id:'other'},{id:'model-test'},{id:'unsafe name'}]}
           : {data:[{model:'model-test',id:'old',internal:'secret'},{id:'hidden',hidden:true}],nextCursor:'cursor'},
@@ -69,6 +69,23 @@ test('Codex returns only matching completed text in read-only mode', async () =>
   assert.equal(mock.child.killed, true);
 });
 
+test('Only explicit Codex status requests can include a valid account label', async () => {
+  const email='person+work@example.org'
+  const status=await codex({...fixture({email}),includeIdentity:true})
+  assert.equal(status.displayName,email)
+  assert.equal((await codex(fixture({email}))).displayName,undefined)
+  for(const invalid of ['person@example.org\nprivate','credential','person@exam\u202eple.org']){
+    assert.equal((await codex({...fixture({email:invalid}),includeIdentity:true})).displayName,undefined)
+  }
+  const chat=fixture({email})
+  let details
+  await codex({...chat,prompt:'hello',includeIdentity:true,onDetails:value=>{details=value}})
+  assert.ok(details.status)
+  assert.ok(!JSON.stringify([details,chat.calls]).includes(email))
+  await assert.rejects(codex({...fixture({email,allowed:false}),prompt:'hello',includeIdentity:true}),
+    err=>err.exhausted&&!JSON.stringify(err.status).includes(email))
+});
+
 test('Codex stops before prompt if login or included quota is not confirmed', async () => {
   for (const options of [{ login: null }, { login: 'apiKey' }, { allowed: false },
     { allowed: null }, { error: 'account/rateLimits/read' }]) {
@@ -96,3 +113,21 @@ test('Codex model discovery follows cursors without creating threads or returnin
   assert.equal(mock.calls.at(-1).params.cursor,'cursor');
   await assert.rejects(codex({...fixture({login:null}),listModels:true}),/Sign in/);
 });
+
+test('A locked Codex profile reports a safe recovery code without logging paths',async()=>{
+  const {bridgeFailure}=await import('../tools/codex.mjs')
+  await assert.rejects(codex({launch:()=>{
+    const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),stdout:new PassThrough(),stderr:new PassThrough(),kill(){}})
+    queueMicrotask(()=>{
+      child.stderr.write('unpublished private path (os er')
+      child.stderr.end('ror 5)')
+      child.stdout.end()
+    })
+    return child
+  }}),error=>{
+    const report=bridgeFailure(error)
+    assert.equal(report.code,'profile-access')
+    assert.doesNotMatch(JSON.stringify(report),/unpublished|private path/)
+    return true
+  })
+})

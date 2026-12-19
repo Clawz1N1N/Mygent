@@ -9,9 +9,13 @@ import copy
 import hashlib
 import plistlib
 import shutil
-import tarfile
 import tomllib
 import zipfile
+
+if __package__:
+    from .unix_runtime import verify_linux
+else:
+    from unix_runtime import verify_linux
 
 root = Path(__file__).resolve().parents[1]
 version = tomllib.loads((root / "apps/desktop/Cargo.toml").read_text(encoding="utf8"))["package"]["version"]
@@ -55,24 +59,20 @@ def package(desktop, ios):
         expected.add(file)
         return file
 
-    for arch, triple, cpu in [("x64", "x86_64", 62), ("arm64", "aarch64", 183)]:
-        src = root / "target" / (triple + "-unknown-linux-musl") / "release/mygent"
-        binary = src.read_bytes()
-        check(binary.startswith(b"\x7fELF") and int.from_bytes(binary[18:20], "little") == cpu, triple)
-        check(all(data in binary for data in web.values()), "Stale Linux host")
+    for arch in ("x64", "arm64"):
         dst = path("linux-" + arch + ".tar.gz")
-        with tarfile.open(dst, "w:gz") as tar:
-            info = tar.gettarinfo(str(src), "mygent")
-            info.mode = 0o755
-            info.uname = info.gname = ""
-            with src.open("rb") as handle:
-                tar.addfile(info, handle)
-        with tarfile.open(dst) as tar:
-            check(tar.extractfile("mygent").read() == binary, "Invalid tarball")
+        src = unique(desktop, dst.name)
+        binary = verify_linux(src, "linux-" + arch)
+        check(all(data in binary for data in web.values()), "Stale Linux host")
+        shutil.copyfile(src, dst)
 
-    win = root / "target/release/mygent.exe"
+    win = unique(desktop, "Mygent-windows-x64.exe")
     binary = win.read_bytes()
     check(binary.startswith(b"MZ") and all(data in binary for data in web.values()), "Stale Windows host")
+    check(binary[-16:] == b"MYGENT-RUNTIME01", "Missing offline Windows runtime")
+    length = int.from_bytes(binary[-24:-16], "little")
+    check(0 < length < len(binary) - 24 and hashlib.sha256(binary[-24-length:-24]).hexdigest()
+          == "79952d052efe63056a11e868b1261585222a2bad42591d92ee90e7c0e10d1178", "Invalid Windows runtime")
     shutil.copyfile(win, path("windows-x64.exe"))
     apk = root / "apps/android/build/mygent-debug.apk"
     with zipfile.ZipFile(apk) as z:

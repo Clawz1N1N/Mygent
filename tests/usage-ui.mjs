@@ -44,7 +44,7 @@ test('Usage dialog, subscription windows, private archive metadata, local model 
     await page.click('#account .primary');
     await page.click('#settings [data-close]');
     const chip=page.locator('.providerChip[data-provider=codex]');
-    await chip.filter({hasText:'5h 74% · Week 55% used'}).waitFor();
+    await chip.filter({hasText:'5h 26% · Week 45% left'}).waitFor();
     await chip.hover();
     assert.match(await page.innerText('#providerDetails'),/Nickname 123[\s\S]*Requests permitted/);
     await page.keyboard.press('Escape');
@@ -59,7 +59,7 @@ test('Usage dialog, subscription windows, private archive metadata, local model 
     await page.click('#usageOpen');
     await page.waitForSelector('#usageBody progress');
     assert.equal(await page.locator('#usageBody progress').count(),3);
-    assert.match(await page.innerText('#usageOpen'),/5 hr 74%.*Week 55%/);
+    assert.match(await page.innerText('#usageOpen'),/5 hr 26%.*Week 45%/);
     assert.equal(await page.locator('.usage-column').count(),7);
     assert.match(await page.innerText('.usage-chart output'),/114 tokens/);
     await page.locator('#usageBody summary').filter({hasText:'Nickname 123'}).click();
@@ -78,7 +78,7 @@ test('Usage dialog, subscription windows, private archive metadata, local model 
     await page.click('#edit [data-close]');
     await page.click('#settings [data-close]');
     await page.evaluate(()=>window.dispatchEvent(new CustomEvent('mygent:model-installed',{detail:{model:'gguf:fixture'}})));
-    await page.locator('#choice').filter({hasText:'Тест GGUF'}).waitFor();
+    await page.locator('.choiceTrigger[data-select=model]').filter({hasText:'Тест GGUF'}).waitFor();
     await page.fill('#prompt','Наступне');
     await page.click('#send');
     await page.locator('.assistant .turn-info').filter({hasText:'Тест GGUF'}).waitFor();

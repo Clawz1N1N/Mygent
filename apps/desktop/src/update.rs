@@ -78,6 +78,8 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>> {
     );
     #[cfg(not(windows))]
     let mut cmd = Command::new("/usr/bin/curl");
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     cmd.args([
         "--disable",
         "--fail",

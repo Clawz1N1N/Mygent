@@ -3,7 +3,7 @@
 <p align="center"><strong>A personal AI agent that runs on your devices</strong><br>Rust · WebAssembly · Offline models · Direct device links</p>
 <p align="center">
 <a href="https://clawz1n1n.github.io/Mygent/"><img alt="Open Mygent" src="https://img.shields.io/badge/Open_Mygent-e65329?style=for-the-badge"></a>
-<a href="https://github.com/Clawz1N1N/Mygent/releases/tag/v0.6.0"><img alt="Downloads" src="https://img.shields.io/badge/Downloads-0.6.0-252524?style=for-the-badge"></a>
+<a href="https://github.com/Clawz1N1N/Mygent/releases/latest"><img alt="Latest public release" src="https://img.shields.io/badge/Downloads-Latest-252524?style=for-the-badge"></a>
 </p>
 <p align="center">
 <a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml"><img alt="Cross-platform tests" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml/badge.svg"></a>
@@ -17,13 +17,15 @@
 
 Mygent keeps the chat interface, project data and orchestration on your device. Run a downloaded model offline, connect your own API, or ask multiple models to work together. A second device can follow a task, send a follow-up to its coordinator or perform an approved step.
 
-**0.6.0** · 29 languages for the main controls · 8 composer modes · 6 cloud backup targets · [Verification and limits](docs/coverage-0.6.md)
+> **Release status** · The [latest public release](https://github.com/Clawz1N1N/Mygent/releases/latest) is **v0.5.0**. The v0.6.0 release was withdrawn. The features and build instructions below describe this development branch. Published packages and the live website may differ.
+
+29 languages for the main controls · 8 composer modes · 6 cloud backup targets
 
 ## What you can do with Mygent
 
 | Capability | How it works |
 |---|---|
-| **Work in a dedicated browser** | Desktop Mygent opens its own Chromium window. Run a task in a background tab, watch a read-only live view, pause for sign-in and use separate personal tabs. The [Chrome and Firefox extension](docs/browser-extension.md) provides controls for the web app. |
+| **Work in a dedicated browser** | Choose **Browser** on desktop, open a page and select **Ask Mygent**. Watch the agent tab, take control for sign-in or work in personal tabs. On iOS, an isolated in-app browser grants access per website while Mygent is active. The [Chrome and Firefox extension](docs/browser-extension.md) is for the hosted web app. |
 | **Comment on a reply** | Select a passage, add a comment by typing or dictating, then review the quotes before sending. You can also ask in a side chat. Motion respects your reduced-motion setting. |
 | **Set a permission policy per chat** | Choose **Always ask**, **Ask for risky actions** or **Full access** in the composer. The selected folder and site permissions still apply. Overwrites, destructive actions and sensitive operations require review. Model changes display a notification and an optional short sound. |
 | **Route work between models** | Open **Tasks** below the token counter. Split a request into up to three goals, run them together or in sequence, and give each goal its own ordered list of models and accounts. Two workers can use the same model. Review a plan proposed by the main model or edit it yourself. |
@@ -53,13 +55,16 @@ Select part of a reply to **Add to chat** or **Ask in side chat**. A side conver
 | OAuth | Choose a provider and configure the model on the connected account. OpenRouter and Hugging Face support browser authorization. API usage can incur charges. ChatGPT uses the official Codex CLI. Antigravity uses the official agy CLI. GitHub Copilot requires the optional local SDK. The Claude Code plugin opens the official CLI for sign-in and reports its status. Consumer Claude chat stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
 | Voice | In **Settings → Voice input** download a [Whisper model](docs/speech.md). The microphone transcribes into an editable draft on this device. |
 
-**Desktop subscriptions** · Open **Settings → Models → OAuth** and install the official provider plugin for your platform. Mygent downloads a versioned copy into your private directory and checks its digest. The dedicated desktop client includes a Node runtime. Global Node.js and CLI installs are optional. Choose **Mygent** for an isolated Codex login or use an existing profile on this computer.
+**Desktop subscriptions** · Open **Settings → Models → OAuth** in the dedicated desktop app. Approve the provider plugin download. The upper-right panel shows transfer progress, verification and installation. Pause, resume or cancel a transfer there. Mygent verifies each package before installing it in your private directory. The app includes a Node runtime.
 
-**ChatGPT on the website** · Start the desktop client on the same computer with its Codex plugin installed. In the web app choose **Models → OAuth → ChatGPT → Sign in**. Select the same profile in the local window, approve access for up to 30 minutes and leave that window open. Close it to disconnect. A static web page alone cannot launch a local CLI. [Provider setup and restrictions](docs/runtime-providers.md)
+1. For ChatGPT, choose **Private account** and **Sign in**, or choose **Use this computer’s Codex sign-in** and **Use signed-in account**. For each additional ChatGPT login, select **+ Add account** and complete the official sign-in. Each profile has its own credentials and quota report.
+2. ChatGPT, Antigravity and Copilot load their model lists on connection. Expand the account to choose a model, enable it or mark it as a backup. **Fetch models** refreshes that account's list. Account labels use the name, email or username when the provider exposes it.
+
+**ChatGPT on the website** · Start the desktop client on the same computer with its Codex plugin installed. In the web app choose **Models → OAuth → ChatGPT → Sign in**. Select one system or private account in the local window. The site receives access only to the approved account. Approve access for up to 30 minutes and leave the window open. Close it to disconnect. A static web page alone cannot launch a local CLI. [Provider setup and restrictions](docs/runtime-providers.md)
 
 ![Connected subscriptions with fictional account labels and quota data](media/providers.png)
 
-The bottom strip groups enabled accounts by provider. Hover or tap a capsule for details. The startup check requests metadata or official CLI usage. A successful API check means the service answered that check. It cannot guarantee model availability. Subscription percentages show **usage**, only when reported. [Local budgets](docs/budgets.md) support provider, model, account and global limits, windows from one second to 30 days and approved fallback accounts. Set limits from the bottom strip. When all eligible routes are blocked by a known temporary limit, keep the tab open for automatic resumption.
+The bottom strip groups enabled accounts by provider. Hover or tap a capsule for **quota remaining** and reset times where reported. For example, 86% used appears as **14% left**. API indicators reflect the last metadata check. A successful check cannot guarantee model availability. The chat header tracks input, output and cached tokens separately. Set [local budgets](docs/budgets.md) in the bottom strip for a provider, model, account or all requests. Choose windows from one second to 30 days and approve fallback accounts. If every eligible route is temporarily blocked with a known reset time, keep the tab open for automatic resumption.
 
 <details><summary>Model settings, catalog and usage charts</summary>
 
@@ -99,15 +104,15 @@ Pair trusted devices in **Devices**, compare verification codes and enable live 
 
 ## Downloads
 
-[Download Mygent and check SHA-256 digests](https://github.com/Clawz1N1N/Mygent/releases/tag/v0.6.0) · [Desktop installation](docs/desktop-distribution.md)
+[Public release and available downloads](https://github.com/Clawz1N1N/Mygent/releases/latest) · [Desktop installation for development builds](docs/desktop-distribution.md)
 
-On first launch, the dedicated desktop app downloads and verifies its pinned Electron runtime. You can supply the archive offline. Desktop, web and mobile clients have separate local profiles. Back up your existing chats before moving between them.
+The following table describes packages built from this branch. Desktop, web and mobile clients have separate local profiles. Back up your existing chats before moving between them.
 
 | Platform | Entry point |
 |---|---|
-| Windows x64 | Run the portable EXE or install the per-user MSI. Both are unsigned. |
+| Windows x64 | The per-user MSI lets you choose a folder and shortcuts. The portable EXE extracts its embedded runtime locally. Both include Electron, are unsigned and support a WebView2 fallback for a specific Chromium startup failure. |
 | Linux x64 and ARM64 | Extract the tar.gz and run `./mygent`, or make the AppImage executable. The Flatpak uses a local web host and your system browser via the desktop portal. Desktop control requires X11. |
-| macOS Intel and Apple Silicon | Mount the matching DMG, copy the Mygent folder and open **Launch Mygent.command**. The build is ad-hoc signed without Apple notarization. |
+| macOS Intel and Apple Silicon | Mount the matching DMG and drag **Mygent.app** into Applications. The build is ad-hoc signed without Apple notarization. |
 | Android 14+ | Install the debug APK for testing. Background connection is optional. Android can still suspend the process. |
 | iPhone and iPad | Sign the unsigned IPA including its Live Activity extension with compatible provisioning profiles, or build in Xcode. Device testing requires a separately signed WebDriverAgent runner. Launching guests requires LiveContainer. |
 | Browser | [Open the static web app](https://clawz1n1n.github.io/Mygent/). Each browser origin has its own local storage. |
@@ -128,6 +133,6 @@ node tools/smoke.mjs
 cargo test --workspace --locked
 ```
 
-For the full [browser extension test](tools/browser-extension-test.mjs), install full Chromium with `node node_modules/playwright-core/cli.js install chromium` and run `node tools/browser-extension-test.mjs`. See [release checks](docs/coverage-0.6.md) and [third-party notices](docs/THIRD-PARTY-NOTICES.txt).
+For the full [browser extension test](tools/browser-extension-test.mjs), install full Chromium with `node node_modules/playwright-core/cli.js install chromium` and run `node tools/browser-extension-test.mjs`. The [archived verification report](docs/coverage-0.6.md) covers the withdrawn build only. See [third-party notices](docs/THIRD-PARTY-NOTICES.txt).
 
 Screenshots use a disposable Chromium profile with fictional projects, subscription responses and usage figures. The model catalog uses live Hub results. Recreate them locally with `node tools/smoke.mjs --screens`. The synthetic records are only inserted in screenshot mode. The public app ships with no user accounts or demonstration history.

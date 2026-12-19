@@ -1,9 +1,17 @@
 import {$,node,button,icon} from './ui.js'
 
+// Keep iOS separate from the desktop bridge. A guest never gets this handler.
+export function nativeBrowser(){
+  if(window.mygentDesktop?.browser)return window.mygentDesktop
+  const bridge=location.protocol==='mygent:'&&window.webkit?.messageHandlers?.mygentDevice
+  if(bridge)return {browser:command=>bridge.postMessage({op:'browser',command}),ios:true}
+}
+
 function call(action,params={},signal){
-  if(window.mygentDesktop){
+  const native=nativeBrowser()
+  if(native){
     signal?.throwIfAborted()
-    return window.mygentDesktop.browser({action,...params}).then(result=>{
+    return native.browser({action,...params}).then(result=>{
       signal?.throwIfAborted()
       return result
     })
@@ -154,8 +162,11 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
     controls.hidden=!connected||!session.open
     help.textContent=connected?t('Use private sign-in before entering passwords. Site access must be granted separately for each origin.','Перед введенням паролів увімкніть приватний вхід. Дозвольте доступ окремо для кожного сайту.'):
       t('Open sites manually. Background control requires the Mygent extension for Chrome or Firefox. Reload Mygent after installing it.','Сайти можна відкривати вручну. Для фонового керування потрібне розширення Mygent у Chrome або Firefox. Після встановлення перезавантажте Mygent.')
-    if(window.mygentDesktop){
+    const native=nativeBrowser()
+    if(native){
+      if(session.open&&!session.granted)state.textContent=t('Take control to review the new site, then choose Ask Mygent.','Перевірте новий сайт у ручному режимі та натисніть Ask Mygent.')
       help.textContent=t('Watch the agent tab or open other tabs. Pause for private sign-in.','Переглядайте вкладку агента або відкривайте інші. Призупиніть для приватного входу.')
+      if(native.ios)help.textContent=t('This private tab lasts until closed. Use Ask Mygent on each site to grant control.','Ця приватна вкладка зберігає дані до закриття. Натискайте Ask Mygent на кожному сайті для надання доступу.')
     }
     guide.hidden=connected
     guide.textContent=t('Install browser extension ↗','Встановити розширення ↗')
@@ -239,6 +250,13 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
   window.addEventListener('mygent:language',render)
   window.addEventListener('pagehide',cancel)
   toggle.onclick=async()=>{
+    if(!nativeBrowser())return openTask()
+    hideRail()
+    try{session=await call('launch');connected=true;render()}
+    catch(error){state.textContent=error.message;dialog.showModal()}
+  }
+  window.addEventListener('mygent:browser-task',()=>{if(nativeBrowser())openTask()})
+  async function openTask(){
     hideRail()
     dialog.returnValue=''
     if(run){dialog.showModal();return}
@@ -250,6 +268,7 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
       session=await call('status')
       connected=true
       showState()
+      if(nativeBrowser()&&session.granted){address.value=session.origin;requestAnimationFrame(()=>goal.focus())}
     }catch{connected=false;session={};state.textContent=''}
     document.documentElement.toggleAttribute('data-browser-ready',connected)
     checking=false

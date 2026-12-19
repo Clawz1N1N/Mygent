@@ -30,7 +30,7 @@ test('Codex login requires same-origin, explicit empty body and fixed CLI argume
 test('settings tabs, PKCE, model import, memory-only keys, effort control and explicit Codex login', {
   skip: !process.env.CHROMIUM_PATH,
 }, async t => {
-  const server = await serve({port:0,login:async () => ({login:'chatgpt'})});
+  const server = await serve({port:0,login:async () => ({login:'chatgpt'}),invoke:async({listModels})=>{assert.ok(listModels);return {models:['known-model']}}});
   t.after(() => server.close());
   const base = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH});

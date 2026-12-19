@@ -145,23 +145,35 @@ export function mountCompanion(){
     port=e.ports[0]
     // Older companions expose only the system profile. Discovery is local,
     // after the opener handshake, and never starts a CLI or reads a quota.
-    let privateAvailable=false
+    const selectable=new Set([''])
     try{
       const response=await run('/bridge/profiles')
       if(response.ok){
         const {profiles}=await response.json()
-        privateAvailable=Array.isArray(profiles)&&profiles.includes('Mygent')
+        if(Array.isArray(profiles)){
+          for(const id of profiles){
+            if(typeof id!=='string'||selectable.has(id)||selectable.size>=33)continue
+            if(id==='Mygent')selectable.add(id)
+            else if(/^p-[a-f0-9]{32}$/.test(id)){
+              // Profile handles and the selected local route remain in this window.
+              selectable.add(id)
+              profile.add(new Option('Private account · '+id.slice(2,10),id))
+            }
+          }
+        }
       }
     }catch{}
-    if(privateAvailable)profile.parentElement.hidden=false
-    message.textContent='Allow '+site+e.data.path+' to read Codex limits and model names, send approved chats using your ChatGPT quota and receive replies for 30 minutes? Keep this window open.'
+    if(!selectable.has('Mygent'))profile.querySelector('[value=Mygent]')?.remove()
+    if(selectable.size>1)profile.parentElement.hidden=false
+    message.textContent='Allow '+site+e.data.path+' to read your account display name, Codex limits and model names, send approved chats using your ChatGPT quota and receive replies for 30 minutes? Keep this window open.'
     const buttons=document.querySelectorAll('[data-connect]')
     for(const button of buttons){
       button.hidden=false
       button.onclick=async()=>{
         for(const b of buttons)b.disabled=true
         profile.disabled=true
-        suffix=privateAvailable&&profile.value==='Mygent'?'/Mygent':''
+        if(!selectable.has(profile.value))return end()
+        suffix=profile.value?'/'+profile.value:''
         message.textContent='Waiting for Codex. Complete any requested sign-in in your browser.'
         try{
           const login=suffix?'/bridge/profile-login'+suffix:'/bridge/login'
