@@ -306,8 +306,8 @@ export function initUsage(chats, current, route) {
   async function refresh({key, provider, state:codex}) {
     if (codex.checking) return;
     const agy=provider==='antigravity';
-    const help=provider==='copilot'?'Start the local subscription host with the GitHub Copilot SDK installed.':agy?'Open the local subscription host (node tools/subscriptions.mjs) and check agy login.':
-      'Start mygent codex and check your Codex CLI login.';
+    const service=provider==='copilot'?'GitHub Copilot':agy?'Google Antigravity':'ChatGPT';
+    const help='Check '+service+' under Settings → Models → OAuth and reconnect your account.';
     if (!canSubscribe(provider,provider==='codex'?key:'')) {
       delete codex.status;
       codex.error = help;
@@ -360,7 +360,7 @@ export function initUsage(chats, current, route) {
     for(const entry of connected())if(!entry.state.at||Date.now()-entry.state.at>30000)refresh(entry);
   };
   window.addEventListener('mygent:accounts-changed', draw);
-  window.addEventListener('mygent:desktop-disconnected',()=>connected().filter(c=>c.provider==='codex').forEach(refresh));
+  window.addEventListener('mygent:desktop-disconnected',event=>connected().filter(c=>c.provider===event.detail).forEach(refresh));
   window.addEventListener('mygent:language', draw);
   draw();
   return {draw, onLimits};

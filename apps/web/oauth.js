@@ -186,16 +186,17 @@ export function initOAuth({show, connect, configure,profileLabel}) {
   }
   function cli(provider,name,description,id,path,expected) {
     let selector;
-    const paired=provider==='codex'&&officialPage();
+    const paired=officialPage();
+    const disconnectId=provider==='codex'?'disconnectCodex':'disconnectAgy';
     if(paired)description='Connect the installed Mygent desktop app on this computer. Start the app first, then approve access in the pairing window.';
     const card=action(provider,name,description,id,'Sign in',async()=>{
       const profile=selector?.value||'';
       if(paired){
         status.textContent='Approve the connection in the desktop popup. If the popup cannot connect, start Mygent desktop first.';
-        try{await pairDesktop()}catch(error){status.textContent=error.message;return}
-        await connect(provider);
-        status.textContent='Connected to ChatGPT through this computer.';
-        document.getElementById('disconnectCodex').hidden=false;
+        try{await pairDesktop(provider)}catch(error){status.textContent=error.message;return}
+        document.getElementById(disconnectId).hidden=false;
+        try{await connect(provider)}catch(error){status.textContent='Connected. '+error.message;return}
+        status.textContent='Connected to '+name+' through this computer.';
         window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
         return;
       }
@@ -240,10 +241,11 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}))
     })
     if(paired){
-      command(card,'Disconnect','disconnectCodex',disconnectDesktop);
-      const disconnect=document.getElementById('disconnectCodex');
+      command(card,'Disconnect',disconnectId,()=>disconnectDesktop(provider));
+      const disconnect=document.getElementById(disconnectId);
       disconnect.hidden=true;
-      window.addEventListener('mygent:desktop-disconnected',()=>{
+      window.addEventListener('mygent:desktop-disconnected',e=>{
+        if(e.detail!==provider)return;
         disconnect.hidden=true;
         status.textContent='Disconnected from Mygent desktop.';
       });

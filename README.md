@@ -60,7 +60,7 @@ Select part of a reply to **Add to chat** or **Ask in side chat**. A side conver
 1. For ChatGPT, choose **Private account** and **Sign in**, or choose **Use this computer’s Codex sign-in** and **Use signed-in account**. For each additional ChatGPT login, select **+ Add account** and complete the official sign-in. Each profile has its own credentials and quota report.
 2. ChatGPT, Antigravity and Copilot load their model lists on connection. Expand the account to choose a model, enable it or mark it as a backup. **Fetch models** refreshes that account's list. Account labels use the name, email or username when the provider exposes it.
 
-**ChatGPT on the website** · Start the desktop client on the same computer with its Codex plugin installed. In the web app choose **Models → OAuth → ChatGPT → Sign in**. Select one system or private account in the local window. The site receives access only to the approved account. Approve access for up to 30 minutes and leave the window open. Close it to disconnect. A static web page alone cannot launch a local CLI. [Provider setup and restrictions](docs/runtime-providers.md)
+**ChatGPT and Antigravity on the website** · Start the desktop client with the matching provider plugins on this computer. In the web app open **Settings → Models → OAuth** and select **Sign in** for each provider. The local popup asks which Codex account you want to use. Each provider has its own 30-minute permission and connection window. Close one window to disconnect only that provider. A static web page alone cannot launch a local CLI. [Provider setup and restrictions](docs/runtime-providers.md)
 
 ![Connected subscriptions with fictional account labels and quota data](media/providers.png)
 
