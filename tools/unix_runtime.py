@@ -103,12 +103,10 @@ def macos(target, archive, launcher, folder):
         subprocess.run(["xcrun", "lipo", exe, "-verify_arch", cpu], check=True)
     icons = folder / "Mygent.iconset"
     icons.mkdir()
-    for size in (16, 32, 128, 256, 512):
-        for scale in (1, 2):
-            pixels = str(size * scale)
-            name = f"icon_{size}x{size}" + ("@2x" if scale == 2 else "") + ".png"
-            subprocess.run(["rsvg-convert", "-w", pixels, "-h", pixels, ROOT / "apps/web/mark.svg",
-                            "-o", icons / name], check=True)
+    # AppKit rasterizes the same scalable mark as the web app. No Homebrew
+    # dependency tree or conversion of an already rasterized desktop icon.
+    subprocess.run(["xcrun", "swift", ROOT / "tools/mac_icon.swift",
+                    ROOT / "apps/web/mark.svg", icons], check=True, timeout=180)
     icon = resources / "Mygent.icns"
     subprocess.run(["iconutil", "-c", "icns", icons, "-o", icon], check=True)
     # Keep the Rust supervisor out of the Dock. The nested Chromium app owns
