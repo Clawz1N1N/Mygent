@@ -29,6 +29,22 @@ struct State {
     history: bool,
     settings: bool,
     endpoint: String,
+    provider: Provider,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Provider {
+    Api,
+    Codex,
+    Antigravity,
+}
+impl Provider {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Api => "API",
+            Self::Codex => "ChatGPT",
+            Self::Antigravity => "Antigravity",
+        }
+    }
 }
 fn endpoint() -> String {
     #[cfg(target_arch = "wasm32")]
@@ -82,7 +98,7 @@ impl State {
             return;
         }
         let model = self.model.text.trim().to_owned();
-        if model.is_empty() {
+        if model.is_empty() && self.provider == Provider::Api {
             self.settings = true;
             return;
         }
@@ -99,8 +115,12 @@ impl State {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let base = self.endpoint.clone();
+            let provider = self.provider;
             std::thread::spawn(move || {
-                let result = complete(&base, &model, &messages);
+                let result = match provider {
+                    Provider::Api => complete(&base, &model, &messages),
+                    other => subscription(other, &model, &messages),
+                };
                 handle.update(move |s, _| s.receive(i, result));
             });
         }
@@ -114,6 +134,48 @@ impl State {
             handle.update(move |s, _| s.receive(i, response));
         });
     }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn subscription(provider: Provider, model: &str, messages: &[Message]) -> Result<String, String> {
+    let route = match provider {
+        Provider::Codex => "codex",
+        Provider::Antigravity => "agy-chat",
+        Provider::Api => return Err("Choose a subscription".into()),
+    };
+    let endpoint = "http://127.0.0.1:17347";
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_global(Some(std::time::Duration::from_secs(190)))
+        .build()
+        .into();
+    let mut request = agent
+        .post(format!("{endpoint}/bridge/{route}"))
+        .header("Origin", endpoint)
+        .header("X-Mygent-Client", "desktop-v1")
+        .header("Content-Type", "application/json");
+    if !model.is_empty() {
+        request = request.header("X-Mygent-Model", model);
+    }
+    let mut result = request
+        .send_json(messages)
+        .map_err(|_| "Open the local Mygent desktop host and check this account.")?;
+    let data: serde_json::Value = result
+        .body_mut()
+        .with_config()
+        .limit(4 * 1024 * 1024)
+        .read_json()
+        .map_err(|_| "Invalid Mygent response")?;
+    data.get("result")
+        .and_then(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            format!(
+                "{} did not return a reply. Check login and quota.",
+                provider.name()
+            )
+        })
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn complete(base: &str, model: &str, messages: &[Message]) -> Result<String, String> {
@@ -302,6 +364,24 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .gap(14.)
         .child(head);
     if s.settings {
+        if !cfg!(target_arch = "wasm32") {
+            let mut options = if width < 440. { col() } else { row() };
+            for p in [Provider::Api, Provider::Codex, Provider::Antigravity] {
+                options = options.child(button(
+                    p.name(),
+                    p.name(),
+                    s.provider == p,
+                    s.dark,
+                    move |s| {
+                        if p != s.provider {
+                            s.model = TextEdit::new("");
+                            s.provider = p;
+                        }
+                    },
+                ));
+            }
+            body = body.child(options.gap(6.));
+        }
         body = body.child(
             col()
                 .w_full()
@@ -310,7 +390,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .fill(t.card)
                 .padding(14.)
                 .child(
-                    text(s.endpoint.clone())
+                    text(if s.provider==Provider::Api{s.endpoint.clone()}else{format!("{} · Mygent on this device · sends chat history · leave ID empty for default",s.provider.name())})
                         .font(type_::LABEL)
                         .wrap()
                         .color(t.text_secondary),
@@ -417,7 +497,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .gap(10.)
                         .child(
-                            text(if s.model.text.is_empty() {
+                            text(if s.provider != Provider::Api {
+                                format!(
+                                    "{} · {}",
+                                    s.provider.name(),
+                                    if s.model.text.is_empty() {
+                                        "Default"
+                                    } else {
+                                        &s.model.text
+                                    }
+                                )
+                            } else if s.model.text.is_empty() {
                                 "Choose a model".into()
                             } else {
                                 s.model.text.clone()
@@ -459,6 +549,7 @@ fn app() -> App<State> {
         history: false,
         settings: false,
         endpoint: endpoint(),
+        provider: Provider::Api,
     })
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen(start))]
@@ -541,5 +632,23 @@ mod tests {
         );
         server.join().unwrap();
         assert_eq!(result.unwrap(), "hello back");
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "Uses two live subscription quotas. Run explicitly with the local Mygent service."]
+fn live_accounts() {
+    let input = vec![Message {
+        role: "user".into(),
+        content: "Reply with exactly RUNE_OK".into(),
+    }];
+    for provider in [Provider::Codex, Provider::Antigravity] {
+        let answer = subscription(provider, "", &input).unwrap();
+        assert!(
+            answer.contains("RUNE_OK"),
+            "{} returned unexpected content",
+            provider.name()
+        );
     }
 }

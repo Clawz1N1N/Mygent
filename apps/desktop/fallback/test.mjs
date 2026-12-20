@@ -7,9 +7,10 @@ import {join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 
 const cwd = fileURLToPath(new URL('../../../', import.meta.url))
+const source=process.argv[2]==='--source'
 const packaged = process.argv[2] === "--packaged"
-const exe = resolve(packaged ? join(cwd,'target/release/mygent.exe') : process.argv[2] || join(cwd, 'target/windows-fallback/MygentView.exe'))
-const runtime = resolve(process.argv[3] || join(cwd, 'target/runtime6/electron/electron.exe'))
+const exe = resolve(packaged ? join(cwd,'target/release/mygent.exe') : (source?null:process.argv[2]) || join(cwd, 'target/windows-fallback/MygentView.exe'))
+const runtime = resolve(source?process.execPath:process.argv[3] || join(cwd, 'target/runtime6/electron/electron.exe'))
 await Promise.all([access(exe), access(runtime)])
 await mkdir(join(cwd, 'target'), {recursive: true})
 const root = await mkdtemp(join(cwd, 'target', 'mygent-webview-'))
@@ -34,7 +35,8 @@ try {
   if (packaged) Object.assign(env, {
     MYGENT_USE_WEBVIEW2:'1', MYGENT_WEBVIEW_TEST:'1', MYGENT_DESKTOP_DATA:root, MYGENT_RUNTIME_ZIP:runtime
   })
-  const child = spawn(exe, packaged ? [] : ['--self-test'], {
+  if(source)env.MYGENT_WEBVIEW_TEST='1'
+  const child = spawn(source?runtime:exe, source?['apps/desktop/shell/fallback.cjs','--start-view','--source']:packaged ? [] : ['--self-test'], {
     cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
   })
   child.stdout.pipe(process.stdout)

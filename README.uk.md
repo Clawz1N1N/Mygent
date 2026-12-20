@@ -6,6 +6,8 @@
 
 **[Відкрити Mygent](https://clawz1n1n.github.io/Mygent/)** · [Встановлення настільної версії](docs/desktop-distribution.md)
 
+[Клієнт Rune](apps/rune) · [Tokenade для Mygent](plugins/tokenade) · [Браузер Chromium](docs/chromium-workspace.md) · [Вбудовані тести iOS](apps/ios/LinkedGuests.md)
+
 > Старі публічні випуски відкликано. Доступні вебзастосунок і вихідний код.
 
 ### Щоденна робота

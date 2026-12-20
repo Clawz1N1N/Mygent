@@ -19,6 +19,8 @@ Mygent keeps the chat interface, project data and orchestration on your device. 
 
 > **Distribution** · Older binary releases have been withdrawn. Use the web app or build the current source. No desktop or mobile release is currently published.
 
+[Rune client](apps/rune) · [Tokenade for Mygent](plugins/tokenade) · [Chromium browser](docs/chromium-workspace.md) · [Embedded iOS tests](apps/ios/LinkedGuests.md)
+
 ### Daily workflow
 
 - Select one lead model in **Auto** and send your request. The task board is optional. The lead can finish part of a task, send a reviewed assignment to a helper, wait for its reply and continue. Separate agents can use the same model. Use **Tasks** for simultaneous, explicitly routed work. Each handoff shows its author and recipient.

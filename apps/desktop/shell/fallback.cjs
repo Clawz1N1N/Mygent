@@ -46,7 +46,9 @@ async function start(){
   }
   await serve({port:17347,profiles,agyProfiles,providerAllowed:plugins.allowed,systemCodex,native:{token,methods}})
   if(process.argv.includes('--start-view')){
-    const window=require('node:child_process').spawn(join(__dirname,'../../../native/MygentView.exe'),
+    const view=process.argv.includes('--source')?join(__dirname,'../../../target/windows-fallback/MygentView.exe'):
+      join(__dirname,'../../../native/MygentView.exe')
+    const window=require('node:child_process').spawn(view,
       process.env.MYGENT_WEBVIEW_TEST?['--self-test']:[],{stdio:['pipe','inherit','inherit'],windowsHide:!!process.env.MYGENT_WEBVIEW_TEST,
         env:{...process.env,MYGENT_READY_TOKEN:token,MYGENT_READY_PID:String(process.pid)}})
     window.once('error',()=>process.exit(1))
