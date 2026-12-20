@@ -57,7 +57,7 @@ article.user .turn-info {text-align:right}
   .usage-plot {gap:1px}
   #usageBody .usage-column {font-size:10px;grid-template-rows:14px 84px 14px}
   .usage-column>span:first-child {max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  #usageOpen {font-size:11px;flex-shrink:0}
+  #usageOpen {font-size:11px;min-width:0;flex-shrink:1;grid-template-columns:minmax(0,1fr)}
   #usageOpen small {font-size:10px}
   .token-grid>div {padding:7px}
   .token-grid strong {font-size:15px}

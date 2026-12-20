@@ -1,5 +1,6 @@
 // Tokenade's Rust fold engine is installed in Mygent only. Neither the
 // foreign manifest nor a user-installed package can choose the binary here.
+import {setHistoryTransform} from './providers.js'
 import {inspect,install,installed,isolated,active} from './plugins.js'
 
 const pin='ad9368baf6031ed971466e0d4c5677e46ab98fc84693b33edc294d3ddb2e4fd3'
@@ -74,11 +75,16 @@ export function initTokenade(button,idle,notify){
     },
     start(signal){
       sync()
-      if(enabled)turns.set(signal,new Savings(packageInfo()))
+      if(enabled){
+        const savings=new Savings(packageInfo())
+        turns.set(signal,savings)
+        setHistoryTransform(signal,messages=>savings.history(messages))
+      }
     },
     finish(signal){
       const turn=turns.get(signal)
       turns.delete(signal)
+      setHistoryTransform(signal,null)
       return turn?.saved||0
     }
   }

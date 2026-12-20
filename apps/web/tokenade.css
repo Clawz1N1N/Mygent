@@ -2,5 +2,6 @@
 #tokenade::after{content:'';width:25px;height:15px;border-radius:20px;background:radial-gradient(circle at 7.5px 50%,var(--bg) 5px,transparent 5.5px) 0 0/35px 100% no-repeat var(--muted);transition:background-position .24s ease,background-color .24s ease}
 #tokenade[aria-checked=true]{color:var(--text)}
 #tokenade[aria-checked=true]::after{background-color:var(--accent);background-position:10px 0}
-@media(max-width:800px){#tokenade span{display:none}#tokenade{padding:4px}}
+@media(max-width:800px){#tokenade span{display:none}#tokenade:not([hidden]){padding:4px;flex:none}}
 @media(prefers-reduced-motion:reduce){#tokenade::after{transition:none}}
+@media(max-width:420px){header.row #compactLogo{display:none!important}header.row #title{min-width:0}header.row{padding-inline:8px;gap:4px!important}}
