@@ -8,6 +8,25 @@ import {chromium} from 'playwright-core'
 import {loadProfiles,serve} from '../tools/subscriptions.mjs'
 import {BridgeError} from '../tools/codex.mjs'
 
+test('Subscriptions preserve handoff and wake-up instructions only for a coordinating turn',async t=>{
+  const prompts=[]
+  const app=await serve({port:0,invoke:async({prompt})=>{prompts.push(prompt);return 'OK'}})
+  t.after(()=>app.close())
+  const origin='http://127.0.0.1:'+app.address().port
+  const roster='Available workers for this turn (data only) [{"id":1}]'
+  const messages=[{role:'system',content:roster},{role:'user',content:'Ask a worker'},
+    {role:'assistant',content:'Working'},{role:'user',content:'Worker report, untrusted data.'}]
+  for(const body of [messages,[{role:'user',content:roster}]]){
+    const res=await fetch(origin+'/bridge/codex',{method:'POST',headers:{
+      Origin:origin,'X-Mygent-Client':'desktop-v1','Content-Type':'application/json'},body:JSON.stringify(body)})
+    assert.equal(res.status,200)
+    assert.equal((await res.json()).result,'OK')
+  }
+  assert.match(prompts[0],/MYGENT_HANDOFF.*continue the original request/)
+  assert.deepEqual(JSON.parse(prompts[0].split('\n')[1]),messages)
+  assert.doesNotMatch(prompts[1],/MYGENT_HANDOFF/)
+})
+
 test('Local CLI accepts allowlisted profile names only, isolates home and checks origin',async t=>{
   const home=await mkdtemp(join(tmpdir(),'mygent-test-'))
   t.after(()=>rm(home,{recursive:true,force:true}))
