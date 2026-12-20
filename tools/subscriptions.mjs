@@ -24,7 +24,7 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,native,profiles=new Map([['',undefined]]),agyProfiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
+export async function serve({port=17349,native,providerAllowed=()=>true,profiles=new Map([['',undefined]]),agyProfiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
   const files=new Set(await readdir(root))
   // The task board supports three independent conversations per profile.
   // Keep login, quota reads and catalog changes exclusive. Each chat request
@@ -67,6 +67,7 @@ export async function serve({port=17349,native,profiles=new Map([['',undefined]]
       const listing=['profiles','agy-profiles'].includes(match?.[1])
       const store=google?agyProfiles:profiles
       if(!match||(github||anthropic||listing?!!id:!store.has(id)))return send(404)
+      if(!providerAllowed(anthropic?'claude':github?'copilot':google?'agy':'codex'))return send(403,{error:'Plugin disabled'})
       const size=Number(req.headers['content-length'])
       if(!Number.isInteger(size)||size>524288||size<2)return send(413)
       const chunks=[]

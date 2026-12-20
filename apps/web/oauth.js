@@ -142,7 +142,8 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       try {
         const plugin={codex:'codex',anthropic:'claude',antigravity:'agy',copilot:'copilot'}[provider];
         if(plugin&&window.mygentDesktop){
-          const {installed,version,system}=(await window.mygentDesktop.plugins())[plugin];
+          const {installed,version,system,disabled}=(await window.mygentDesktop.plugins())[plugin];
+          if(disabled){status.textContent='Enable this provider in Plugins first.';return}
           const usingExisting=system&&(plugin==='agy'||plugin==='codex'&&card.querySelector('select')?.value==='');
           if(!installed&&!usingExisting){
             if(!confirm('Install the official '+name+' plugin '+version+' privately in Mygent? The download can be several hundred MB.')){status.textContent='';return}
@@ -225,6 +226,7 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       const plugin=google?'agy':'codex'
       const profile=selector?.value||''
       const local=window.mygentDesktop&&(await window.mygentDesktop.plugins())[plugin]
+      if(local?.disabled){status.textContent="Enable this provider in Plugins first.";return}
       if(local&&!local.installed&&!(local.system&&(google||!profile))){
         if(!confirm('Install the official '+name+' plugin in Mygent?')){status.textContent='';return}
         status.textContent='Installing '+name+'…'

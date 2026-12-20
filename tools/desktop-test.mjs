@@ -24,6 +24,9 @@ try{
   await page.waitForFunction(()=>!!document.getElementById('composer')?.onsubmit)
   assert.equal(await page.evaluate(()=>typeof process),'undefined')
   console.log('Standalone window loaded')
+  await page.click('#plugins')
+  await page.waitForFunction(()=>document.querySelectorAll('.providerPackages .registry-actions').length===4)
+  await page.click('#back')
   if(process.env.MYGENT_CHECK_CODEX){
     const plugins=await page.evaluate(()=>mygentDesktop.plugins())
     assert.ok(plugins.codex.installed||plugins.codex.system)

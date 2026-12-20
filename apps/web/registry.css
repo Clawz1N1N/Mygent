@@ -26,3 +26,10 @@
   .registry-group dl{grid-template-columns:minmax(0,1fr);gap:0}
   .registry-group dd+dt{margin-top:8px}
 }
+
+.providerPackages{margin-block:16px;background:var(--bg);border-radius:14px;padding:14px 16px}
+.providerPackages h4{margin:0 0 8px;font-size:14px}
+.providerPackages .registry-actions{padding-block:11px;border-block-start:1px solid var(--border)}
+.providerPackages .registry-actions>div{flex:1;min-width:142px}
+.providerPackages small{display:block;color:var(--muted)}
+.providerPackages .registry-actions button{background:var(--quiet);border:1px solid var(--edge)}

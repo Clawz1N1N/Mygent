@@ -85,7 +85,9 @@ jobs:
       - name: Archive iOS device application and widget for local signing
         working-directory: apps/ios
         run: |
-          xcodebuild -quiet -project Mygent.xcodeproj -scheme Mygent -configuration Release -sdk iphoneos \
+          # Reuse the exact dependency graph already built for Simulator.
+          xcodebuild -skipPackageUpdates -disableAutomaticPackageResolution \
+            -project Mygent.xcodeproj -scheme Mygent -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build -archivePath "$PWD/build/Mygent.xcarchive" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
           app=build/Mygent.xcarchive/Products/Applications/Mygent.app

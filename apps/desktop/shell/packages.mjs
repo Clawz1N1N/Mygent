@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto'
 import {createReadStream} from 'node:fs'
-import {mkdir,mkdtemp,rename,rm,readFile,writeFile,chmod,access,readdir,open} from 'node:fs/promises'
+import {mkdir,mkdtemp,rename,rm,readFile,writeFile,chmod,access,readdir,open,lstat,realpath,rmdir} from 'node:fs/promises'
 import {setTimeout as delay} from 'node:timers/promises'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
@@ -169,7 +169,63 @@ async function unpack(meta,file,out,job,request,raw=false){
   }
 }
 export function manager(root,{request=fetch}={}){
-  const running=new Map()
+  const running=new Map(),changing=new Set(),disabled=new Set()
+  // Only touch a versioned Mygent-managed package. A system CLI and all
+  // authentication profiles live outside of this directory.
+  async function privateFolder(id){
+    const {dir}=entry(id)
+    const parent=dirname(dir)
+    await mkdir(parent,{recursive:true,mode:0o700})
+    const actual=await realpath(root)
+    if(await realpath(parent)!==join(actual,'providers'))throw Error('Unexpected provider directory.')
+    try{
+      const info=await lstat(dir)
+      if(!info.isDirectory()||info.isSymbolicLink()||await realpath(dir)!==join(actual,'providers',relative(parent,dir)))
+        throw Error('Unexpected package directory.')
+      return dir
+    }catch(e){if(e.code!=='ENOENT')throw e}
+  }
+  function flag(id){return join(root,'providers','disabled-'+id)}
+  async function configuration(id){
+    entry(id)
+    try{await lstat(flag(id));disabled.add(id)}
+    catch(e){if(e.code!=='ENOENT')throw e;disabled.delete(id)}
+    const installed=await enable(id)
+    let previous=false
+    if(!installed){
+      const base=join(root,'providers')
+      const rows=await readdir(base,{withFileTypes:true}).catch(()=>[])
+      for(const item of rows){
+        if(!item.isDirectory()||!item.name.startsWith(id+'-'+platform+'-')||join(base,item.name)===entry(id).dir)continue
+        if(await lstat(join(base,item.name,'ready')).then(s=>s.isFile(),()=>false)){previous=true;break}
+      }
+    }
+    return {installed,previous,version:entry(id).meta.version,disabled:disabled.has(id)}
+  }
+  async function configure({id,action}={}){
+    entry(id)
+    if(!['enable','disable','remove'].includes(action))throw Error('Unknown plugin action.')
+    if(running.has(id)||changing.has(id))throw Error('Plugin busy.')
+    changing.add(id)
+    try{
+      const folder=await privateFolder(id)
+      if(action==='enable'){
+        try{await rmdir(flag(id))}catch(e){if(e.code!=='ENOENT')throw e}
+        disabled.delete(id)
+        await enable(id)
+      }else{
+        // Fail closed even if a locked binary prevents immediate removal.
+        await mkdir(flag(id),{recursive:true,mode:0o700})
+        disabled.add(id)
+        if(action==='remove'&&folder){
+          const cached=process.env[variables[id]]
+          if(cached&&(cached===folder||cached.startsWith(folder+'/')||cached.startsWith(folder+'\\')))delete process.env[variables[id]]
+          await rm(folder,{recursive:true,maxRetries:3})
+        }
+      }
+      return true
+    }finally{changing.delete(id)}
+  }
   function entry(id){
     if(!Object.hasOwn(variables,id)||!releases?.[id])throw Error('Unsupported plugin')
     const meta=releases[id]
@@ -223,9 +279,11 @@ export function manager(root,{request=fetch}={}){
     }finally{await rm(stage,{recursive:true,force:true,maxRetries:4})}
   }
   return {
+    configure,
+    allowed:id=>!disabled.has(id)&&!changing.has(id),
     async list(){
       const list={}
-      for(const id of Object.keys(variables))list[id]={version:entry(id).meta.version,installed:await enable(id)}
+      for(const id of Object.keys(variables))if(releases?.[id])list[id]=await configuration(id)
       return list
     },
     progress(){return Array.from(running.values(),job=>({...job.info}))},
@@ -234,6 +292,7 @@ export function manager(root,{request=fetch}={}){
     },
     async ensure(id,offline){
       entry(id)
+      if(disabled.has(id)||changing.has(id))throw Error("Enable this plugin in Plugins first.")
       if(!running.has(id)){
         const job=transfer(id)
         running.set(id,job)

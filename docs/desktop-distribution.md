@@ -1,6 +1,6 @@
 # Desktop installation packages
 
-> This guide describes packages built from the development branch. The [latest public release](https://github.com/Clawz1N1N/Mygent/releases/latest) is v0.5.0. The v0.6.0 release was withdrawn.
+> These packages are built for verification from the development branch. All previous public releases have been withdrawn.
 
 The Windows MSI and portable EXE, Linux tar.gz and AppImage, and macOS DMG include [Electron 45.8.1](https://github.com/electron/electron/releases/tag/v45.8.1). Packaging checks each archive against the SHA-256 for its architecture in [shell.rs](../apps/desktop/src/shell.rs). You can start these builds offline. Downloads of models, provider plugins and updates are separate. Flatpak uses the system browser.
 

@@ -26,7 +26,7 @@ async function start(){
   }
   await plugins.list()
   const methods={
-    createProfile:create,plugins:listPlugins,progress:()=>plugins.progress(),
+    createProfile:create,plugins:listPlugins,managePlugin:plugins.configure,progress:()=>plugins.progress(),
     install:id=>plugins.ensure(id),download:arg=>plugins.download(arg),
     async github(raw){
       const url=new URL(raw)
@@ -43,7 +43,7 @@ async function start(){
       child.stdin.end(JSON.stringify(arg))
     })
   }
-  await serve({port:17347,profiles,agyProfiles,systemCodex,native:{token,methods}})
+  await serve({port:17347,profiles,agyProfiles,providerAllowed:plugins.allowed,systemCodex,native:{token,methods}})
   console.log('READY')
 }
 start().catch(()=>{console.error('Local service unavailable');process.exitCode=1})

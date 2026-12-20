@@ -38,7 +38,7 @@ async function start(){
   await plugins.list()
   const {profileStore}=await import('./profiles.mjs')
   const {profiles,agyProfiles,create}=await profileStore(home)
-  host=await serve({port:17347,profiles,agyProfiles,systemCodex})
+  host=await serve({port:17347,profiles,agyProfiles,providerAllowed:plugins.allowed,systemCodex})
   app.on('before-quit',()=>host.close())
   const {controller}=require('./tabs.cjs')
   const browser=controller(()=>{
@@ -95,6 +95,7 @@ async function start(){
   expose('progress',()=>plugins.progress())
   expose('download',arg=>plugins.download(arg))
   expose('plugins',listPlugins)
+  expose('managePlugin',plugins.configure)
   expose('install',id=>plugins.ensure(id))
   expose('github',url=>{if(new URL(url).origin==='https://github.com')external(url)})
   expose('update',body=>new Promise((resolve,reject)=>{

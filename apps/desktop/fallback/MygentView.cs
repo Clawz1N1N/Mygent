@@ -152,6 +152,7 @@ sealed class MygentView : Form
   Object.defineProperty(window, 'mygentDesktop', {value: Object.freeze({
     browser,
     plugins: () => invoke('plugins'),
+    managePlugin: arg => invoke('managePlugin', arg),
     install: arg => invoke('install', arg),
     progress: () => invoke('progress'),
     download: arg => invoke('download', arg),
@@ -345,6 +346,9 @@ sealed class MygentView : Form
           check((await call('status')).granted,'site handed over')
           document.querySelector('#browserPanel').close()
           await call('stop')
+          await document.querySelector('#plugins').onclick()
+          await wait(()=>document.querySelectorAll('.providerPackages .registry-actions').length===4,'provider package inventory')
+          document.querySelector('#back').click()
           window.__mygentTest='OK'
         })().catch(e=>window.__mygentTest=e.message)";
         await view.CoreWebView2.ExecuteScriptAsync(script);

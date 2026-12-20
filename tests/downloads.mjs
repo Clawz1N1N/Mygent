@@ -181,3 +181,29 @@ test('Real download progress stays usable over modal settings and on a narrow vi
     await result
     await panel.waitFor({state:'detached'})
   })
+
+test('Desktop plugin removal preserves profiles and blocks new CLI calls until explicitly enabled',async t=>{
+  const {m,root}=await fixture(t,(_req,res,data)=>res.end(data))
+  const profile=join(root,'profiles')
+  await mkdir(profile)
+  await writeFile(join(profile,'state'),'preserved')
+  await m.ensure('claude')
+  assert.equal((await m.list()).claude.installed,true)
+  await assert.rejects(m.configure({id:'../profiles',action:'remove'}))
+  await m.configure({id:'claude',action:'disable'})
+  const server=await serve({port:0,providerAllowed:m.allowed,claude:async()=>({test:true})})
+  t.after(()=>server.close())
+  const origin='http://127.0.0.1:'+server.address().port
+  const status=()=>fetch(origin+'/bridge/claude-status',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:'{}'})
+  assert.equal((await status()).status,403)
+  assert.equal((await m.list()).claude.disabled,true)
+  await m.configure({id:'claude',action:'enable'})
+  assert.equal((await status()).status,200)
+  await m.configure({id:'claude',action:'remove'})
+  const state=(await m.list()).claude
+  assert.equal(state.installed,false)
+  assert.equal(state.disabled,true)
+  assert.equal((await status()).status,403)
+  await assert.rejects(m.ensure('claude'),/Enable/)
+  assert.equal(await readFile(join(profile,'state'),'utf8'),'preserved')
+})

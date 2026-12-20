@@ -124,3 +124,18 @@ dialog select,#workboard select{cursor:pointer}
  #oauthOptions .subscriptionModel>.modelLimits button{width:100%}
  #oauthOptions .linkedProfile>.row>strong{flex-basis:100%}
 }
+
+/* Keep the chevron on the text baseline, including legacy block selects. */
+@supports (appearance:base-select){
+ dialog select:not([multiple]):not([hidden]),#workboard select:not([multiple]):not([hidden]){
+   display:flex!important;align-items:center;justify-content:space-between;gap:12px;line-height:1.4
+ }
+ dialog select::picker-icon,#workboard select::picker-icon{flex:none;margin-inline-start:auto}
+ #oauthOptions .subscriptionModel .modelEffort select{min-width:94px}
+}
+@media(max-width:780px),(max-height:529px){
+ #settings>.row{position:sticky;top:0;z-index:4;background:var(--bg);padding:10px 16px}
+}
+@media(max-width:640px){
+ #oauthOptions .subscriptionModel .modelLimits>div>label{padding-inline:3px}
+}

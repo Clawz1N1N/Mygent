@@ -199,6 +199,54 @@ export function mountRegistry(root,{webPeers}={}){
     }
     parent.append(button)
   }
+  const desktop=window.mygentDesktop
+  if(desktop?.managePlugin&&desktop.plugins){
+    const section=element('section',undefined,'providerPackages')
+    const cards=element('div')
+    section.append(element('h4',label('Desktop provider plugins','Настільні плагіни провайдерів')),cards)
+    box.insertBefore(section,list)
+    const names={codex:'ChatGPT · Codex',agy:'Google Antigravity',claude:'Claude Code',copilot:'GitHub Copilot'}
+    let loading=false
+    async function load(){
+      if(loading||listeners.signal.aborted)return
+      loading=true
+      try{
+        const packages=await desktop.plugins()
+        cards.replaceChildren()
+        for(const [id,name] of Object.entries(names)){
+          const pkg=packages[id]
+          if(!pkg)continue
+          const card=element('div',undefined,'registry-actions')
+          const status=pkg.disabled?label('Disabled','Вимкнено'):pkg.installed?label('Installed','Встановлено'):
+            pkg.system?label('System CLI','Системний CLI'):pkg.previous?label('Update available','Доступне оновлення'):label('Not installed','Не встановлено')
+          const info=element('div')
+          info.append(element('strong',name),element('small',status+' · '+pkg.version))
+          card.append(info)
+          async function manage(action){
+            if(action==='remove'&&!confirm(label('Remove the private plugin files? Logins and system installations are kept.','Видалити файли приватного плагіна? Акаунти та системні інсталяції залишаться.')))return
+            try{
+              if(action==='install'){
+                if(!confirm(label('Download and verify ','Завантажити й перевірити ')+name+' '+pkg.version+'?'))return
+                const request=desktop.install(id)
+                window.dispatchEvent(new Event('mygent:download'))
+                await request
+              }else await desktop.managePlugin({id,action})
+              report.textContent=name+' · '+label('Settings updated','Налаштування оновлено')
+              dispatchEvent(new Event('mygent:status'))
+            }finally{await load()}
+          }
+          if(pkg.disabled||pkg.installed||pkg.system)
+            control(card,pkg.disabled?label('Enable','Увімкнути'):label('Disable','Вимкнути'),()=>manage(pkg.disabled?'enable':'disable'))
+          if(pkg.installed)control(card,label('Remove','Видалити'),()=>manage('remove'))
+          else if(!pkg.disabled)control(card,pkg.previous?label('Update','Оновити'):label('Install','Встановити'),()=>manage('install'))
+          cards.append(card)
+        }
+      }catch{report.textContent=label('Could not check desktop plugins.','Не вдалося перевірити настільні плагіни.')}
+      finally{loading=false}
+    }
+    control(section,label('Check installation','Перевірити встановлення'),load)
+    load()
+  }
   function notify(){
     dispatchEvent(new Event('mygent:plugin-installed'))
     refresh()
