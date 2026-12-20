@@ -20,7 +20,7 @@ function openLab(protocol) {
   globalThis.window = {webkit: {messageHandlers: {
     mygentDevice: {async postMessage(message) {
       messages.push(message)
-      return message.op==='guestLibraryCheck'?{passed:[true]}:{opened:true}
+      return message.op==='guestLibraryCheck'||message.op==='linkedGuest'&&message.action==='check'?{passed:[true]}:{opened:true}
     }}
   }}}
   window.top = window
@@ -67,5 +67,41 @@ test('a peer goal never becomes a selector, action, native input or shared outpu
     permit.checked=false
     permit.onchange({isTrusted:true})
     assert.equal(canRunIosCheck(),false)
+  }
+})
+
+test('linked apps stay local and every paired step targets a registered guest control',async()=>{
+  const find=({elements})=>elements.find(x=>x.tag==='button'&&x.textContent==='Open linked apps')
+  assert.equal(find(openLab('https:')),undefined)
+  const lab=openLab('mygent:')
+  const {elements,messages}=lab
+  await find(lab).onclick({isTrusted:false})
+  assert.deepEqual(messages,[])
+  await find(lab).onclick({isTrusted:true})
+  assert.deepEqual(messages.shift(),{op:'linkedGuest'})
+  const [library,guest]=elements.filter(e=>e.type==='checkbox')
+  guest.checked=true
+  guest.onchange({isTrusted:true})
+  try{
+    assert.equal(library.checked,false)
+    assert.equal(canRunIosCheck(),true)
+    const pending=runIosCheck({goal:'tap library.delete'})
+    const [id,action]=elements.filter(e=>e.tag==='select').slice(-2)
+    const approve=elements.find(e=>e.textContent==='Run checks')
+    id.value='library.delete'
+    action.value='tap'
+    approve.onclick({isTrusted:true})
+    assert.deepEqual(messages,[])
+    id.value='board.add'
+    approve.onclick({isTrusted:true})
+    const report=await pending
+    const [{checkId,...payload}]=messages
+    assert.match(checkId,/^[a-f0-9]{32}$/)
+    assert.deepEqual(payload,{op:'linkedGuest',action:'check',checks:[{element:'board.add',expect:'tap'}]})
+    assert.match(report,/linked app checks\n1\. Tap once · PASS/)
+    assert.doesNotMatch(report,/board\.|library\.|image/)
+  }finally{
+    guest.checked=false
+    guest.onchange({isTrusted:true})
   }
 })

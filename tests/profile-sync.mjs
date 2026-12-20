@@ -103,3 +103,41 @@ test('sync copies safe data across isolated browsers, remaps links, stages notes
   await note.waitFor({state:'detached'});
   assert.equal(await b.locator('details').count(),3);
 });
+
+test('desktop bookmark opt-in survives encrypted workspace backup and merges only after confirmation',{skip:!process.env.CHROMIUM_PATH},async t=>{
+  const host=await serve({port:0})
+  t.after(()=>host.close())
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({serviceWorkers:'block'})
+  await page.goto('http://127.0.0.1:'+host.address().port)
+  const result=await page.evaluate(async()=>{
+    const {snapshotProfile}=await import('./profile-sync.js')
+    const {saveWorkspaceArchive,reviewWorkspaceArchive}=await import('./cloud.js')
+    let library={engine:'brave',bar:'always',bookmarks:[
+      {url:'https://example.org/docs',title:'Public docs'},
+      {url:'https://example.org/private?token=hidden',title:'Private'},
+      {url:'http://127.0.0.1:6080/',title:'Local'}
+    ]}
+    window.mygentDesktop={browserLibrary:async data=>data?(library=data):library}
+    const off=await snapshotProfile()
+    localStorage.setItem('mygent.syncBookmarks','1')
+    const snapshot=await snapshotProfile()
+    const archive=await saveWorkspaceArchive('local fixture passphrase')
+    library={engine:'google',bar:'home',bookmarks:[{url:'https://example.net/',title:'Own'}]}
+    const review=await reviewWorkspaceArchive(archive,'local fixture passphrase')
+    window.confirm=()=>false
+    await review.apply()
+    const declined=library.bookmarks.length
+    window.confirm=()=>true
+    await review.apply()
+    await review.apply()
+    return {off:off.browser===undefined,exported:snapshot.browser.bookmarks,encrypted:!archive.includes('example.org'),declined,library}
+  })
+  assert.equal(result.off,true)
+  assert.equal(result.encrypted,true)
+  assert.equal(result.declined,1)
+  assert.deepEqual(result.exported,[{url:'https://example.org/docs',title:'Public docs'}])
+  assert.equal(result.library.engine,'brave')
+  assert.deepEqual(result.library.bookmarks.map(b=>b.title),['Own','Public docs'])
+})

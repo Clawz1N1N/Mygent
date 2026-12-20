@@ -1,15 +1,45 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; form-action 'none'; base-uri 'none'">
 <title>Mygent Browser</title>
 <link rel="stylesheet" href="view.css"><script defer src="view.js"></script></head>
 <body>
 <header><nav aria-label="Tabs"></nav><button id="add" title="New personal tab" aria-label="New tab">＋</button></header>
-<form>
+<form id="location">
 <button type="button" id="back" aria-label="Back">←</button>
 <button type="button" id="forward" aria-label="Forward">→</button>
 <button type="button" id="reload" aria-label="Reload">↻</button>
-<input aria-label="Address" placeholder="Search Google or enter a web address" autocomplete="off" spellcheck="false">
+<button type="button" id="home" title="Home" aria-label="Home">⌂</button>
+<input aria-label="Address" placeholder="Search or enter a web address" autocomplete="off" spellcheck="false">
+<button type="button" id="star" title="Bookmark this page" aria-label="Bookmark this page">☆</button>
 <button type="button" id="handoff" hidden>Ask Mygent</button>
-<small></small></form>
-<main><img alt="Read-only agent view" draggable="false"><p></p></main></body></html>
+<small></small>
+<button type="button" id="more" title="Browser tools" aria-label="Browser tools" aria-expanded="false">•••</button>
+</form>
+<div id="bar" role="toolbar" aria-label="Bookmarks" hidden></div>
+<section id="tools" class="strip" hidden>
+<button id="findBtn">Find</button><button id="source">Save code</button><button id="mediaBtn">Media</button>
+<button id="devtools">DevTools</button><button id="shield"></button><button id="rules" title="Import host-only EasyList rules for this session">Import rules</button>
+<label>Bookmarks<select id="barMode"><option value="home">Home only</option><option value="always">All pages</option><option value="never">Hide bar</option></select></label>
+<button id="site" title="Review and clear the current site's cookies">Site data</button>
+</section>
+<form id="find" class="strip" hidden>
+<input id="query" type="search" placeholder="Find on page" aria-label="Find on page" maxlength="256" autocomplete="off">
+<output id="findCount"></output><button type="button" id="prev">Previous</button>
+<button>Next</button><button type="button" class="close">Done</button></form>
+<div id="media" class="strip" hidden>
+<select aria-label="Media on this page"></select><button id="saveMedia">Save file</button><button class="close">Done</button></div>
+<main>
+<section id="start" hidden>
+<div class="center">
+<div class="brand"><svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="11" fill="#ef5426"/><path d="M7 24L13 11L18 23L23 11L29 24" fill="none" stroke="white" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Mygent</div>
+<form id="search">
+<select id="engine" aria-label="Search engine"><option value="duckduckgo">DuckDuckGo</option><option value="brave">Brave</option><option value="google">Google</option><option value="bing">Bing</option><option value="ecosia">Ecosia</option></select>
+<input aria-label="Search the web" placeholder="Search the web or enter an address" autocomplete="off">
+<button aria-label="Search">→</button>
+</form>
+<h2>Bookmarks</h2><div id="grid"></div>
+</div>
+</section>
+<img alt="Read-only agent view" draggable="false"><p></p>
+</main></body></html>

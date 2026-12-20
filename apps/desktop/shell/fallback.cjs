@@ -7,7 +7,7 @@ async function start(){
   const {serve}=await import('../../../tools/subscriptions.mjs')
   const {profileStore}=await import('./profiles.mjs')
   const {manager,existingCodex,existingAntigravity}=await import('./packages.mjs')
-  const home=process.env.MYGENT_DATA,token=process.env.MYGENT_NATIVE_TOKEN
+  const home=process.env.MYGENT_DATA,token=process.argv.includes('--start-view')?require('node:crypto').randomBytes(32).toString('hex'):process.env.MYGENT_NATIVE_TOKEN
   delete process.env.MYGENT_NATIVE_TOKEN
   if(!home||!/^[0-9a-f]{64}$/.test(token||''))throw Error()
   const tmp=join(home,'tmp')
@@ -26,6 +26,7 @@ async function start(){
   }
   await plugins.list()
   const methods={
+    browserLibrary:require('./library.cjs').library(home),
     createProfile:create,plugins:listPlugins,managePlugin:plugins.configure,progress:()=>plugins.progress(),
     install:id=>plugins.ensure(id),download:arg=>plugins.download(arg),
     async github(raw){
@@ -44,6 +45,12 @@ async function start(){
     })
   }
   await serve({port:17347,profiles,agyProfiles,providerAllowed:plugins.allowed,systemCodex,native:{token,methods}})
-  console.log('READY')
+  if(process.argv.includes('--start-view')){
+    const window=require('node:child_process').spawn(join(__dirname,'../../../native/MygentView.exe'),
+      process.env.MYGENT_WEBVIEW_TEST?['--self-test']:[],{stdio:['pipe','inherit','inherit'],windowsHide:!!process.env.MYGENT_WEBVIEW_TEST,
+        env:{...process.env,MYGENT_READY_TOKEN:token,MYGENT_READY_PID:String(process.pid)}})
+    window.once('error',()=>process.exit(1))
+    window.once('exit',code=>process.exit(code??1))
+  }else console.log('READY')
 }
 start().catch(()=>{console.error('Local service unavailable');process.exitCode=1})

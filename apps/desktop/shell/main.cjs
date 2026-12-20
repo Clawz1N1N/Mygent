@@ -45,7 +45,7 @@ async function start(){
     if(!main||main.isDestroyed())return
     main.show();main.focus()
     main.webContents.send('mygent:browser-task')
-  })
+  },home,()=>main?.webContents.send('mygent:browser-library'))
   main=new BrowserWindow({width:1360,height:900,minWidth:390,minHeight:540,show:false,
     icon:join(__dirname,'mygent.ico'),autoHideMenuBar:true,title:'Mygent',backgroundColor:'#1b1b1a',
     webPreferences:{preload:join(__dirname,'preload.cjs'),sandbox:true,contextIsolation:true,nodeIntegration:false}})
@@ -91,6 +91,7 @@ async function start(){
     })
   }
   expose('browser',browser)
+  expose('browserLibrary',browser.library)
   expose('createProfile',create)
   expose('progress',()=>plugins.progress())
   expose('download',arg=>plugins.download(arg))

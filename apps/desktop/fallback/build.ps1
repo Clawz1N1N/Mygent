@@ -35,6 +35,27 @@ try {
         [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($entry.Key), (Join-Path $output $entry.Value), $true)
     }
 } finally { $zip.Dispose() }
+# Distribute a verified, private Node host. No npm, package manager or global install.
+$nodeName = 'node-v26.14.0-win-x64'
+$nodeZip = Join-Path $root "target/$nodeName.zip"
+if (!(Test-Path -LiteralPath $nodeZip)) {
+    $nodeTemp = "$nodeZip.$([Guid]::NewGuid().ToString('N')).tmp"
+    Invoke-WebRequest -UseBasicParsing -Uri "https://nodejs.org/dist/v26.14.0/$nodeName.zip" -OutFile $nodeTemp
+    Move-Item -LiteralPath $nodeTemp -Destination $nodeZip
+}
+if ((Get-FileHash -LiteralPath $nodeZip).Hash -ne '3A86E25CDDBF8D669289F91130C59BA6B0D4A0F4726A5A1D85F26EA50806920C') { throw 'Invalid Node distribution' }
+$bundle = [IO.Compression.ZipFile]::OpenRead($nodeZip)
+try {
+    $stage = Join-Path $root "target/host-$([Guid]::NewGuid().ToString('N')).zip"
+    $packed = [IO.Compression.ZipFile]::Open($stage,[IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $src = $bundle.GetEntry("$nodeName/node.exe").Open()
+        $dest = $packed.CreateEntry('node.exe').Open()
+        try { $src.CopyTo($dest) } finally { $dest.Dispose(); $src.Dispose() }
+    } finally { $packed.Dispose() }
+    Move-Item -LiteralPath $stage -Destination (Join-Path $output 'host.zip') -Force
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($bundle.GetEntry("$nodeName/LICENSE"),(Join-Path $output 'NODE-LICENSE.txt'),$true)
+} finally { $bundle.Dispose() }
 $icon = (Resolve-Path (Join-Path $PSScriptRoot '../mygent.ico')).Path
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /utf8output /warnaserror+ `
     "/win32icon:$icon" "/out:$output/MygentView.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll `

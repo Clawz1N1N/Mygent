@@ -40,6 +40,7 @@ function features(kernelReady){
       access,removable:false,...extra})
   }
   add('files','Workspace files and terminal','file-tools.js, composer-tools.js','Private project files or a folder opened by the user. Permissions follow the active chat.')
+  add('tokenade','Tokenade','tokenade.js','Optional local token reduction before model requests.')
   add('prompts','Prompt composition and context','prompt-context.js','Trusted plugin instructions, selected notes and recent turns.')
   add('parallel','Parallel conversations','parallel.js, participants.js','Messages between approved participants.')
   add('ios-lab','iOS test tools','ios-lab.js','Review and run native UI checks in the Mygent library. External tests use a companion.')
@@ -62,7 +63,7 @@ function features(kernelReady){
   add('skills','Skill learning','learning.js','Creates skill drafts for review.')
   add('commands','Local commands','local.js','Text and explicitly attached files, subject to kernel permissions.')
   add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js, agent-import.js, agent-packages.js, agent-archive.js','Local package storage and optional pinned GitHub imports.')
-  add('market','Plugin Market','market.js','Public GitHub projects tagged mygent. Only reviewed plugins can be installed.')
+  add('market','Plugin Market','market.js, market-sources.js','Public GitHub projects tagged mygent. Only reviewed plugins can be installed.')
   add('workflow','Agent and team workflows','workflow.js, workboard.js, handoffs.js','Selected model profiles and supplied context.')
   add('permissions','Agent permissions','permissions.js','Local per-chat review rules for approved workspaces and commands.')
   add('profiles','Model profiles','accounts.js, providers.js','Configured providers and model requests.',

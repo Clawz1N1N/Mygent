@@ -1,0 +1,6 @@
+#tokenade:not([hidden]){font-size:12px;display:inline-flex;gap:7px;align-items:center;min-height:30px;color:var(--muted);padding:4px 8px;border-radius:16px}
+#tokenade::after{content:'';width:25px;height:15px;border-radius:20px;background:radial-gradient(circle at 7.5px 50%,var(--bg) 5px,transparent 5.5px) 0 0/35px 100% no-repeat var(--muted);transition:background-position .24s ease,background-color .24s ease}
+#tokenade[aria-checked=true]{color:var(--text)}
+#tokenade[aria-checked=true]::after{background-color:var(--accent);background-position:10px 0}
+@media(max-width:800px){#tokenade span{display:none}#tokenade{padding:4px}}
+@media(prefers-reduced-motion:reduce){#tokenade::after{transition:none}}

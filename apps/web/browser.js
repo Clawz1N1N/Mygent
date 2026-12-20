@@ -234,6 +234,7 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
         session=await call(step.action,step.args,signal)
         history.push(step.label)
         note(step.label)
+        if(session.paused){outcome=t('Paused for your action in the browser.','Очікується ваша дія в браузері.');return}
         await new Promise(done=>setTimeout(done,500))
       }
       outcome=t('Step limit reached. Check the tab before continuing.','Досягнуто межі кроків. Перевірте вкладку.')

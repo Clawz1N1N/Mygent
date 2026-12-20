@@ -1,24 +1,56 @@
 *{box-sizing:border-box}
-body{margin:0;background:#191918;color:#eee;font:13px system-ui;overflow:hidden}
-header,form,nav{display:flex;gap:4px;align-items:center;height:42px}
-nav{overflow:auto;max-width:calc(100vw - 60px);scrollbar-width:none}
-button,input{border:0;border-radius:9px;color:inherit;background:transparent;padding:7px 10px;font:inherit;transition:background-color .24s,color .22s}
-button{cursor:pointer;white-space:nowrap}
+[hidden]{display:none!important}
+:root{color-scheme:dark;--panel:#242425;--hover:#39393a;--edge:#414142;--orange:#ff8357;--tool:0px;--bar:0px}
+body{margin:0;background:#181819;color:#eee;font:13px system-ui;overflow:hidden}
+body.bar{--bar:36px}
+body.tools{--tool:44px}
+header,form,nav,#bar,.strip,.brand,label{display:flex;gap:4px;align-items:center}
+header,form{height:42px;padding:0 10px}
+nav,#bar,.strip{overflow:auto;scrollbar-width:none}
+nav{max-width:calc(100vw - 60px)}
+button,input,select{border:0;border-radius:9px;color:inherit;background:transparent;padding:7px 10px;font:inherit;transition:background-color .24s,color .22s,transform .18s}
+button,select{cursor:pointer;white-space:nowrap}
 button:disabled{opacity:.4;cursor:auto}
-button:not(:disabled):hover{background:#414140}
-nav button{max-width:210px;min-width:85px;text-align:start;text-overflow:ellipsis;overflow:hidden}
+button:not(:disabled):hover,select:hover{background:var(--hover)}
+button:not(:disabled):active{transform:scale(.96)}
+nav button,#bar button{max-width:210px;min-width:85px;text-align:start;text-overflow:ellipsis;overflow:hidden}
 nav button.active{background:#343433;color:#fff}
 nav button.remove{font-size:17px;padding:2px 7px;min-width:auto}
 input{background:#171717;border-radius:19px;flex:1;min-width:0;padding-inline:15px}
-:focus-visible{outline:2px solid #e97755;outline-offset:-2px}
-#handoff{background:#bd421c;color:white;font-weight:600}
-#handoff:hover{background:#d7522a}
-#add,#back,#forward,#reload{font-size:19px;padding:3px 7px}
-small{color:#ffb98b}
-header,form{padding:0 10px}
-form{background:#282826}
-main{height:calc(100vh - 84px);display:grid;place-items:center}
+:focus-visible{outline:2px solid var(--orange);outline-offset:-2px}
+#handoff,#search button{background:#cd481e;color:white;font-weight:600}
+#handoff:hover,#search button:hover{background:#df5529}
+#add,#back,#forward,#reload,#star,#home{font-size:19px;padding:3px 7px}
+#star[aria-pressed=true]{color:var(--orange)}
+#more[aria-expanded=true]{background:#383839}
+small{color:#ffb98b;white-space:nowrap}
+#location,#bar,.strip{background:var(--panel)}
+#bar,.strip{height:var(--bar);padding:0 10px;border-bottom:1px solid #ffffff0e}
+#bar button{font-size:12px;min-width:auto;flex:none;max-width:180px;color:#ceced2}
+#bar:empty::after{content:'Use the star to bookmark a site.';color:#aaa;font-size:12px;margin-left:8px}
+.strip{height:var(--tool);gap:6px;animation:slide .2s ease-out}
+.strip button,.strip select{background:#313132}
+#media select{flex:1;min-width:0}
+#shield[aria-pressed=true]{color:#8cdfba}
+main{height:calc(100dvh - 84px - var(--bar) - var(--tool));display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center}
 main>*{grid-area:1/1}
-img{width:100%;height:calc(100vh - 84px);object-fit:contain;pointer-events:none}
-img:not([src]){display:none}
-@media(prefers-reduced-motion:reduce){*{transition:none}}
+img{width:100%;height:100%;object-fit:contain;pointer-events:none;min-height:0}
+img:not([src]),p:empty{display:none}
+#start{height:100%;width:100%;overflow:auto;scrollbar-width:none;background:radial-gradient(ellipse at 50% 0%,#35241e55,transparent 70%);animation:slide .32s ease-out}
+.center{max-width:680px;width:92%;margin:clamp(32px,18vh,170px) auto 32px}
+.brand{justify-content:center;gap:12px;font-size:30px;font-weight:650;letter-spacing:-1px}
+#search{margin:28px auto 44px;height:58px;border-radius:19px;padding:8px;gap:6px;background:var(--panel);border:1px solid var(--edge);box-shadow:0 14px 42px #0002}
+#search:focus-within{border-color:#ff835799}
+#search input{padding:8px;font-size:15px;background:transparent;outline:0;border-radius:0;border-inline-start:1px solid var(--edge)}
+#search select{font-size:13px;color:#eee}
+#search button{font-size:19px;min-width:40px;border-radius:13px}
+h2{font-size:14px;font-weight:550;color:#cbcbcc}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:10px}
+#grid:empty::before{content:'Saved pages will appear here. Choose ☆ next to the address to add a bookmark.';color:#999;grid-column:1/-1}
+#grid div{display:flex;align-items:center;min-width:0;border-radius:14px;background:#242425}
+#grid button:first-child{text-align:start;min-width:0;flex:1;text-overflow:ellipsis;overflow:hidden;padding:14px}
+#grid button:last-child{color:#aaa;font-size:17px}
+#grid span{display:block;color:#999;margin-top:4px;font-size:11px;text-overflow:ellipsis;overflow:hidden}
+@keyframes slide{from{transform:translateY(-4px);opacity:.3}to{transform:none;opacity:1}}
+@media(max-width:700px){#location{padding:0 4px;gap:2px}small{display:none}#location button{padding:5px}#search input{font-size:13px}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

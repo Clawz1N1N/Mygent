@@ -24,6 +24,7 @@ import {initPanels} from './panels.js'
 import {$,node,icon,button} from "./ui.js";
 import {storage,transact,snapshot,restore,uid} from "./store.js";
 import {initAccounts} from "./accounts.js";
+import {initTokenade} from './tokenade.js';
 import {generate} from "./providers.js";
 import {boot, compose, inspectSkill, requireRight} from "./kernel.js";
 import {runLocal} from "./local.js";
@@ -159,6 +160,7 @@ const learning=initLearning({$,node,uid,context:()=>context,generate,route,chat:
   }
 });
 const kernel=boot().then(()=>true,()=>false);
+const tokenade=initTokenade($("tokenade"),requireIdle,notify);
 
 function theme(dark) {
   document.documentElement.dataset.theme=dark?"dark":"light";
@@ -217,6 +219,7 @@ function showHub(show) {
   if(!show)$("hub").dispatchEvent(new Event("hide-hub"));
   hideRail();
   $("workToggle").hidden=show;
+  $("tokenade").hidden=show;
   $("chat").hidden=show;
   $("hubWrap").hidden=$("back").hidden=!show;
   $("chatMemory").hidden=show||!current;
@@ -272,6 +275,10 @@ function renderReply(body,m){
     if(m.author)tint(byline,m.author)
     body.before(byline)
   }
+  if(m.savedChars&&!body.parentNode.querySelector('.tokenSavings')){
+    const caption=document.documentElement.lang==='uk'?' символів заощаджено':' characters saved';
+    body.after(node('small','Tokenade · '+Number(m.savedChars).toLocaleString()+caption,'tokenSavings'))
+  }
   if(m.pluginDraft)studioControls(body,m.content);
   if(m.journey?.length&&!body.parentNode.querySelector('.deviceJourney')){
     const route=node('details',null,'deviceJourney');
@@ -316,6 +323,7 @@ function openChat(chat,draft) {
   board.reset();
   projects.setDraft(draft);
   current=chat;
+  tokenade.open(chat?.id);
   permissions.open(chat?.id);
   composerTools.reset();
   participants.refresh();
@@ -485,6 +493,7 @@ function appendUser(m) {
     const id=uid();
     participants.moveTo(id);
     permissions.save(id);
+    tokenade.save(id);
     current={id,projectId:projects.draft(),title:m.content.slice(0,68),messages:[]};
     chats.push(current);
   }
@@ -637,6 +646,7 @@ $("composer").onsubmit=async e=>{
         await projects.command(text)??await runLocal({text,files:attachments,signal})??"Unknown command. Try /help.";
       notify("Completed on device");
     } else {
+      tokenade.start(signal);
       const skill=context.skills.find(s=>s.id===context.skill)?.body??"";
       const notes=projects.recall(text)
       const addon=await extensions({mode:pluginMode?"plugin":isParallel?"parallel":isTeam?"team":isAgent?"agent":"chat",project:!!current.projectId,notes:!!notes,media:media.length,live:live.audience.length,workspace:!!workspace})
@@ -714,6 +724,8 @@ $("composer").onsubmit=async e=>{
     if(!reply.content) body.parentNode.remove();
   } finally {
     const pinned=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90;
+    const saved=tokenade.finish(signal);
+    if(saved)reply.savedChars=saved;
     if(reply.content) {
       reply.time??=Date.now();
       reply.elapsed??=Math.round(performance.now()-started);

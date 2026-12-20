@@ -16,3 +16,19 @@
 .market-toggle::after{content:'＋';color:var(--accent)}
 .market-toggle[aria-expanded=true]::after{content:'−'}
 @media(prefers-reduced-motion:no-preference){.plugin-market{animation:enterSurface .32s var(--motion)}}
+
+.agent-directory{border-radius:14px;background:var(--quiet);border:1px solid var(--edge);margin:12px 0;padding:0 14px;min-width:0;overflow-wrap:anywhere}
+.agent-directory [hidden]{display:none!important}
+.agent-directory .directoryToggle{display:flex;align-items:center;justify-content:space-between;width:100%;font-weight:600;padding:13px 0;margin:0}
+.agent-directory .directoryToggle::after{content:'＋';color:var(--accent)}
+.agent-directory .directoryToggle[aria-expanded=true]::after{content:'−'}
+.agent-directory .directoryBar,.agent-directory .directoryRow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;padding-block:10px}
+.agent-directory .directoryBar :is(input,select){margin:0;min-width:0;flex:1 1 156px;height:38px}
+.agent-directory .directoryRow{border-top:1px solid var(--edge)}
+.agent-directory .directoryRow>div{flex:1 1 236px;min-width:0}
+.agent-directory :is(code,small){display:block;font-size:12px;color:var(--muted);line-height:1.4;white-space:normal}
+.agent-directory p{font-size:13px;margin:6px 0 10px;line-height:1.45}
+.agent-directory output:empty{display:none}
+.agent-directory .directoryRow button{padding:7px 10px;background:var(--card);border-radius:10px;border:1px solid var(--edge);font-size:13px}
+.agent-directory .directoryRow button:hover{border-color:var(--accent)}
+@media(prefers-reduced-motion:no-preference){.agent-directory .directoryRow{animation:enterSurface .25s var(--motion)}}

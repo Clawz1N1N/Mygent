@@ -34,11 +34,16 @@ const checks=new Map([
   ['unique','Exactly one match'],['visible','Visible'],['enabled','Enabled'],['disabled','Disabled'],
   ['selected','Selected'],['absent','No matches']
 ])
+const guestIds=['board.add','board.complete','board.clear']
+const guestChecks=new Map([['find','Exactly one match'],['tap','Tap once'],['enabled','Enabled'],
+  ['disabled','Disabled'],['selected','Selected'],['absent','No matches']])
 const libraryIds=['library.import','library.refresh','library.details','library.addFile','library.export','library.delete']
 
 // A coordinator may describe a goal, never provide a selector or choose an
 // operation or target. Even the selector drafts live only in this modal.
-function reviewCheck(bundle,goal,signal,library=false){
+function reviewCheck(bundle,goal,signal,library=false,guest=false){
+  const choices=guest?guestChecks:checks
+  const ids=guest?guestIds:library?libraryIds:null
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')
     dialog.className='stepReview'
@@ -54,7 +59,8 @@ function reviewCheck(bundle,goal,signal,library=false){
     add(dialog,'p','Agent request. Choose checks yourself. Never enter secrets.')
     const description=add(dialog,'pre',String(goal||'').slice(0,500).replace(/[\p{Cc}\p{Cf}]/gu,' '))
     description.dir='auto'
-    add(dialog,'p','Read-only assertions. No taps, typing, screenshots or UI text. Only the outcome of each assertion can be shared after review.')
+    if(guest)add(dialog,'p','Select actions on a fresh, linked Task board. Taps change this temporary instance only. Approve the plan on the native screen. Frames stay local.')
+    else add(dialog,'p','Read-only assertions. No taps, typing, screenshots or UI text. Only the outcome of each assertion can be shared after review.')
     const rows=add(dialog,'div')
     const extra=add(dialog,'button','Add assertion')
     const info=add(dialog,'output')
@@ -68,14 +74,14 @@ function reviewCheck(bundle,goal,signal,library=false){
     function addRow(){
       if(inputs.length===4)return
       const row=add(rows,'div')
-      const input=add(add(row,'label','Accessibility ID'),library?'select':'input')
-      if(library)for(const id of libraryIds)input.add(new Option(id,id))
+      const input=add(add(row,'label','Accessibility ID'),ids?'select':'input')
+      if(ids)for(const id of ids)input.add(new Option(id,id))
       input.maxLength=128
       input.autocomplete='off'
       input.autocapitalize='none'
       input.spellcheck=false
-      const choice=add(add(row,'label','Expected state'),'select')
-      for(const [key,label] of checks)choice.add(new Option(label,key))
+      const choice=add(add(row,'label',guest?'Action or state':'Expected state'),'select')
+      for(const [key,label] of choices)choice.add(new Option(label,key))
       const entry={input,choice}
       if(inputs.length){
         add(row,'button','Remove').onclick=()=>{
@@ -94,7 +100,7 @@ function reviewCheck(bundle,goal,signal,library=false){
     start.onclick=e=>{
       if(!e.isTrusted||document.hidden)return
       const values=inputs.map(({input,choice})=>({element:input.value.trim(),expect:choice.value}))
-      if(values.some(({element,expect})=>!checks.has(expect)||!element||
+      if(values.some(({element,expect})=>!choices.has(expect)||!element||(ids&&!ids.includes(element))||
         new TextEncoder().encode(element).length>128||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(element))){
         info.textContent='Enter a single-line accessibility ID of up to 128 bytes per assertion.'
         return
@@ -159,7 +165,7 @@ export function mountIosLab(root){
   }
   if(window.top!==window)return box.remove()
   const native=window.webkit?.messageHandlers?.mygentDevice
-  let libraryOptIn
+  let libraryOptIn,guestOptIn
   const onDevice=location.protocol==='mygent:'&&location.host==='localhost'&&location.pathname==='/index.html'&&!!native
   const onMac=location.protocol==='http:'&&['127.0.0.1','localhost'].includes(location.hostname)&&location.port
   if(onDevice){
@@ -172,6 +178,15 @@ export function mountIosLab(root){
     })
     libraryOptIn=field('Allow reviewed library checks from verified coordinators','','checkbox')
     add(box,'small','For 15 minutes. Choose the controls yourself. Only pass or fail is shared. No imported code runs.')
+    add(box,'h4','Linked iOS apps')
+    add(box,'p','Run native scenes compiled and signed with Mygent. Inspect the live UI, run a test plan and capture a local frame. Each new instance starts with empty session storage.')
+    action('Open linked apps',async()=>{
+      const result=await native.postMessage({op:'linkedGuest'})
+      if(!result?.opened)throw Error(result?.error||'Update Mygent to open linked apps.')
+      output.textContent=''
+    })
+    guestOptIn=field('Allow reviewed Task board tests from verified coordinators','','checkbox')
+    add(box,'small','For 15 minutes. Review all taps and assertions on this device. Only outcomes are shared.')
     add(box,'h4','External launch · LiveContainer')
     add(box,'p','Check for an existing host or start installation from the official LiveContainer release. Finish signing in your installer and complete setup inside LiveContainer.')
     const checkHost=async()=>{
@@ -280,6 +295,7 @@ export function mountIosLab(root){
       deadline=0
       optIn.checked=false
       if(libraryOptIn)libraryOptIn.checked=false
+      if(guestOptIn)guestOptIn.checked=false
       checking?.abort()
       notify()
     }
@@ -358,50 +374,53 @@ export function mountIosLab(root){
     const configured=()=>status?.active===true&&typeof status.bundleId==='string'&&
       /^(?!com\.apple\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(status.bundleId)&&
       status.bundleId.length<=200&&(!bundle||bundle.value.trim()===status.bundleId)
-    let useLibrary=false
-    const allow=(e,library)=>{
-      const selected=library?libraryOptIn:optIn
+    let targetMode='runner'
+    const allow=(e,mode)=>{
+      const library=mode!=='runner'
+      const selected=mode==='guest'?guestOptIn:library?libraryOptIn:optIn
       if(!e.isTrusted||!selected.checked||(!library&&!configured())){
         if(selected.checked&&!library)output.textContent='Check your test app and the signed runner first.'
         disable()
         return
       }
-      useLibrary=library
+      targetMode=mode
       optIn.checked=!library
-      if(libraryOptIn)libraryOptIn.checked=library
+      if(libraryOptIn)libraryOptIn.checked=mode==='library'
+      if(guestOptIn)guestOptIn.checked=mode==='guest'
       deadline=Date.now()+900000
       clearTimeout(expiry)
       expiry=setTimeout(disable,900000)
       notify()
     }
-    optIn.onchange=e=>allow(e,false)
-    if(libraryOptIn)libraryOptIn.onchange=e=>allow(e,true)
+    optIn.onchange=e=>allow(e,'runner')
+    if(libraryOptIn)libraryOptIn.onchange=e=>allow(e,'library')
+    if(guestOptIn)guestOptIn.onchange=e=>allow(e,'guest')
     const eligible=()=>box.isConnected&&deadline>Date.now()&&
-      (useLibrary?libraryOptIn?.checked:optIn.checked&&configured())
+      (targetMode==='guest'?guestOptIn?.checked:targetMode==='library'?libraryOptIn?.checked:optIn.checked&&configured())
     localLab={
       available:()=>!busy&&eligible(),
       async run(goal,signal){
         if(document.hidden||document.querySelector('dialog[open]'))throw Error('Open Mygent and close other dialogs first.')
-        const library=useLibrary
-        const bundleId=library?'Mygent IPA library':status.bundleId
+        const mode=targetMode,guest=mode==='guest',library=mode==='library'
+        const bundleId=guest?'Task board · linked app':library?'Mygent IPA library':status.bundleId
         const local=checking=new AbortController()
         const stop=signal?AbortSignal.any([local.signal,signal]):local.signal
         busy=true
         update()
         clear()
         try{
-          const plan=await reviewCheck(bundleId,goal,stop,library)
+          const plan=await reviewCheck(bundleId,goal,stop,library,guest)
           stop.throwIfAborted()
           if(!plan)throw new DOMException('Check cancelled.','AbortError')
-          if(!eligible()||library!==useLibrary||document.hidden)throw Error('Confirm the check target again.')
+          if(!eligible()||mode!==targetMode||document.hidden)throw Error('Confirm the check target again.')
           output.textContent='Checking the local test app…'
           let result
           if(onDevice){
             const checkId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
-            const op=library?'guestLibraryCheck':'wda'
+            const op=guest?'linkedGuest':library?'guestLibraryCheck':'wda'
             const halt=()=>native.postMessage({op,action:'cancelCheck',checkId}).catch(()=>{})
             stop.addEventListener('abort',halt,{once:true})
-            try{result=await native.postMessage({op,action:'check',...(library?{}:{bundleId}),checks:plan,checkId})}
+            try{result=await native.postMessage({op,action:'check',...(library||guest?{}:{bundleId}),checks:plan,checkId})}
             finally{stop.removeEventListener('abort',halt)}
           }else{
             const token=code.value.trim()
@@ -419,9 +438,9 @@ export function mountIosLab(root){
           if(result.cancelled)throw new DOMException('Check cancelled.','AbortError')
           if(!Array.isArray(result.passed)||result.passed.length!==plan.length||!result.passed.every(v=>typeof v==='boolean'))
             throw Error('Runner did not complete the requested checks.')
-          const lines=plan.map((step,i)=>(i+1)+'. '+checks.get(step.expect)+' · '+(result.passed[i]?'PASS':'FAIL'))
+          const lines=plan.map((step,i)=>(i+1)+'. '+(guest?guestChecks:checks).get(step.expect)+' · '+(result.passed[i]?'PASS':'FAIL'))
           output.textContent=lines.map((line,i)=>line+' · '+plan[i].element).join('\n')
-          return (library?'iOS · local library assertions\n':'iOS · local WebDriverAgent assertions\n')+lines.join('\n')
+          return (guest?'iOS · linked app checks\n':library?'iOS · local library assertions\n':'iOS · local WebDriverAgent assertions\n')+lines.join('\n')
         }catch(error){
           output.textContent=stop.aborted?'Check stopped. Inspect the runner before retrying.':error.message
           checking=null

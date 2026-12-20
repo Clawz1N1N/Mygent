@@ -1,3 +1,4 @@
+import {mountDirectory} from './market.js'
 import {node,button} from './ui.js'
 
 const sessions=new Map()
@@ -253,7 +254,23 @@ export function manageMcp(){
     connection.append(label)
     return input
   }
-  dialog.append(header,connection)
+  dialog.append(header)
+  mountDirectory(dialog,{add:link=>{
+    const address=serverAddress(link).href
+    const entries=[...new Set([...saved(),address])]
+    if(entries.length>128)throw Error('Remove some saved MCP addresses first.')
+    localStorage.setItem(storageKey,JSON.stringify(entries))
+    url.value=address
+    token.value=''
+    filter.value=''
+    remember.checked=true
+    connection.open=false
+    options()
+    draw()
+    output.textContent=document.documentElement.lang.startsWith('uk')?'Адресу збережено. Для підключення натисніть Увімкнути.':'Address saved. Choose Enable to connect.'
+    output.scrollIntoView({block:'nearest'})
+  }})
+  dialog.append(connection)
   connection.append(node('p','Streamable HTTP · Connect only to trusted servers. Credentials stay in this tab. Agent mode receives only the tools you explicitly offer.'))
   const url=field('Server URL','url'),token=field('Bearer token (optional)','password')
   const list=node('div'),output=node('pre'),catalog=node('select')

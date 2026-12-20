@@ -220,12 +220,39 @@ fn launch(root: &Path, work: &Path) -> Result<()> {
     Ok(())
 }
 #[cfg(all(windows, webview_fallback))]
-fn fallback(root: &Path, work: &Path, runtime: &Path) -> Result<()> {
+fn fallback(root: &Path, work: &Path, _runtime: &Path) -> Result<()> {
     static VIEW: Dir<'_> = include_dir!("$MYGENT_WINDOWS_FALLBACK");
     let dir = work.join("native");
     fs::create_dir(&dir)?;
     VIEW.extract(&dir)?;
-    let mut child = Command::new(dir.join("MygentView.exe"));
+    // Start the local service first. WebView2 must never own Codex's process tree.
+    // Reuse an identical signed installation when present. Never execute via PATH.
+    const NODE_SHA: &str = "14c768f33959dd5678c37be4d8c31784f6821dedd3b7fe49831858d6d1345623";
+    let installed = std::env::var_os("ProgramFiles")
+        .map(PathBuf::from)
+        .map(|p| p.join("nodejs/node.exe"))
+        .filter(|path| path.is_absolute() && digest(path).is_ok_and(|hash| hash == NODE_SHA));
+    let host = if let Some(path) = installed {
+        path
+    } else {
+        let host = dir.join("node.exe");
+        let unpacked = Command::new(
+            PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?)
+                .join("System32/tar.exe"),
+        )
+        .creation_flags(0x0800_0000)
+        .arg("-xf")
+        .arg(dir.join("host.zip"))
+        .arg("-C")
+        .arg(&dir)
+        .arg("node.exe")
+        .status()?;
+        if !unpacked.success() || digest(&host)? != NODE_SHA {
+            return Err("Failed to verify the private subscription runtime".into());
+        }
+        host
+    };
+    let mut child = Command::new(host);
     child
         .current_dir(work)
         .creation_flags(0x0800_0000)
@@ -234,10 +261,8 @@ fn fallback(root: &Path, work: &Path, runtime: &Path) -> Result<()> {
         .env_remove("ELECTRON_RUN_AS_NODE")
         .env("MYGENT_LAUNCHER", std::env::current_exe()?)
         .env("MYGENT_DATA", root)
-        .env("MYGENT_ELECTRON", runtime);
-    if std::env::var_os("MYGENT_WEBVIEW_TEST").is_some() {
-        child.arg("--self-test");
-    }
+        .arg(work.join("apps/desktop/shell/fallback.cjs"))
+        .arg("--start-view");
     let status = child.status()?;
     if !status.success() {
         return Err(format!(

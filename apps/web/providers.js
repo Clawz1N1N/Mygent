@@ -1,3 +1,4 @@
+import {savingsFor} from './tokenade.js';
 import {reserveBudget, settleBudget, resetTime} from './budgets-ledger.js';
 import {canSubscribe,subscriptionFetch} from './subscription-link.js';
 import {attachMedia, supportsMedia, validateMedia} from './media-input.js';
@@ -415,7 +416,7 @@ export async function generate({accounts, worker, messages, image, media = [], m
       messages.some(m => !['system', 'assistant', 'user'].includes(m?.role) || typeof m.content !== 'string')) {
     throw new ProviderError('Expected text history ending with a user request.');
   }
-  const history = messages.map(({role, content}) => ({role, content}));
+  const history = (savingsFor(signal)?.history(messages)??messages).map(({role, content}) => ({role, content}));
   if (!Array.isArray(media)) throw new ProviderError('Invalid attachment list.');
   if (media.length && (mediaConfirmed !== true || image !== undefined)) {
     throw new ProviderError('Confirm media attachments in a separate chat request.');

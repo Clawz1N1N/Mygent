@@ -229,6 +229,14 @@ export function mountWorkspaceBackup({box,root,pass,target,url,token,backupLog})
   const panel=add(box,'details')
   const heading=add(panel,'summary','Workspace backup and schedule')
   add(panel,'p','Uses the archive password and storage fields above. Includes saved chats, projects, notes, instructions, skills, portable API settings and MCP addresses. Excludes files, local models, keys, login sessions and drafts. Chats and notes may themselves contain sensitive text.')
+  if(window.mygentDesktop?.browserLibrary){
+    const label=add(panel,'label','Include public HTTPS bookmarks and search settings in device transfers and encrypted workspace backups. Excludes URLs with queries, sign-ins, cookies and passwords.');
+    const sync=document.createElement('input');
+    sync.type='checkbox';
+    sync.checked=localStorage.getItem('mygent.syncBookmarks')==='1';
+    sync.onchange=()=>localStorage.setItem('mygent.syncBookmarks',sync.checked?'1':'0');
+    label.prepend(sync);
+  }
   add(panel,'p','Use a separate destination from the chat backup. OneDrive and Dropbox use mygent-workspace.json. Google Drive needs a file ID for scheduled updates. For S3 use separate signed PUT and GET links.')
   const every=add(add(panel,'label','Upload when data changes'),'select')
   for(const [id,label] of [['turn','After completed turns'],['5','Every five minutes'],['15','Every fifteen minutes'],['60','Hourly'],['both','After turns and every fifteen minutes']])
@@ -362,6 +370,7 @@ export function mountWorkspaceBackup({box,root,pass,target,url,token,backupLog})
     finally{clearTimeout(timeout);manual=null;draw()}
   }
   draw()
+  window.addEventListener('mygent:browser-library',enqueue)
   window.addEventListener('mygent:turn-complete',enqueue)
   window.addEventListener('pagehide',()=>{stop();manual?.abort();clear()})
   root.addEventListener('hide-hub',()=>manual?.abort())

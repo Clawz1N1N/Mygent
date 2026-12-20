@@ -50,8 +50,9 @@ export async function serve({port=17349,native,providerAllowed=()=>true,profiles
         req.headers['content-type']!=='application/json')return send(403)
       if(native&&req.url.startsWith('/native/')){
         const size=Number(req.headers['content-length'])
-        if(req.headers['x-mygent-session']!==native.token||!Number.isInteger(size)||size>2048||size<2)return send(403)
         const op=req.url.slice(8)
+        const limit=op==='browserLibrary'?1048576:2048
+        if(req.headers['x-mygent-session']!==native.token||!Number.isInteger(size)||size>limit||size<2)return send(403)
         if(!Object.hasOwn(native.methods,op))return send(404)
         const chunks=[]
         for await(const chunk of req)chunks.push(chunk)

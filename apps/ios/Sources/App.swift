@@ -49,6 +49,8 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
             controller.browser.handle(command, from: controller, reply: replyHandler)
         case "activity":
             ActivityPlugin.shared.handle(fields, reply: replyHandler)
+        case "linkedGuest":
+            LinkedGuestController.present(fields, from: controller, reply: replyHandler)
         case "guestLibraryCheck":
             GuestLibraryController.check(fields, from: controller, reply: replyHandler)
         case "guestLibrary":

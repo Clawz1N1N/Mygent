@@ -1,0 +1,298 @@
+import UIKit
+import GuestKit
+
+/// Register developer-owned app scenes in this target at build time. A guest
+/// is linked and signed with Mygent. A supplied IPA is never used as code.
+@MainActor
+struct LinkedGuest {
+    let name: String
+    let ids: Set<String>
+    let tappable: Set<String>
+    let initialPlan: String
+    let minimumHeight: CGFloat
+    let makeController: @MainActor (GuestSession) -> UIViewController
+
+    static var available: [LinkedGuest] {
+        [LinkedGuest(name: "Task board", ids: ["board.add", "board.complete", "board.clear"],
+                     tappable: ["board.add", "board.complete", "board.clear"],
+                     initialPlan: "disabled board.complete\ntap board.add\nenabled board.complete\ntap board.complete\nselected board.complete",
+                     minimumHeight: 220, makeController: { session in
+                         let host = UIViewController()
+                         host.view = TaskBoard.makeView(session)
+                         return host
+                     })]
+    }
+}
+
+@MainActor
+private enum TaskBoard {
+    static func makeView(_ session: GuestSession) -> UIView {
+        let count = UILabel()
+        count.textAlignment = .center
+        count.font = .preferredFont(forTextStyle: .headline)
+        let add = UIButton(configuration: .filled())
+        let complete = UIButton(configuration: .tinted())
+        let clear = UIButton(configuration: .gray())
+        add.accessibilityIdentifier = "board.add"
+        complete.accessibilityIdentifier = "board.complete"
+        clear.accessibilityIdentifier = "board.clear"
+        add.setTitle("Add task", for: .normal)
+        clear.setTitle("Clear tasks", for: .normal)
+        let refresh = { [weak add, weak count, weak complete, weak clear] in
+            let total = session.read("total")?.first ?? 0
+            let done = session.read("done")?.first ?? 0
+            count?.text = "\(done) of \(total) completed"
+            add?.isEnabled = total < 50
+            complete?.isSelected = total > 0 && done == total
+            complete?.isEnabled = done < total
+            complete?.setTitle(done == total && total > 0 ? "All done" : "Complete next", for: .normal)
+            clear?.isEnabled = total > 0
+        }
+        for (control, key) in [(add, "total"), (complete, "done")] {
+            control.addAction(UIAction { _ in
+                let value = session.read(key)?.first ?? 0
+                guard value < 50 else { return }
+                session.write(Data([value + 1]), for: key)
+                refresh()
+            }, for: .touchUpInside)
+        }
+        clear.addAction(UIAction { _ in session.clear(); refresh() }, for: .touchUpInside)
+        refresh()
+        let panel = UIStackView(arrangedSubviews: [count, add, complete, clear])
+        panel.axis = .vertical
+        panel.spacing = 10
+        panel.backgroundColor = .secondarySystemGroupedBackground
+        panel.layer.cornerRadius = 16
+        panel.isLayoutMarginsRelativeArrangement = true
+        panel.directionalLayoutMargins = .init(top: 16, leading: 16, bottom: 16, trailing: 16)
+        return panel
+    }
+}
+
+@MainActor
+final class LinkedGuestController: UIViewController {
+    private let stack = UIStackView()
+    private let controls = UISegmentedControl(items: LinkedGuest.available.map(\.name))
+    private let script = UITextView()
+    private let report = UILabel()
+    private let frame = UIImageView()
+    private let run = UIButton(configuration: .filled())
+    private let reset = UIButton(configuration: .tinted())
+    private let capture = UIButton(configuration: .tinted())
+    private var sceneHost: UIViewController?
+    private var scene: UIView? { sceneHost?.viewIfLoaded }
+    private var session = GuestSession()
+    private var task: Task<Void, Never>?
+    private var peer: (id: String, plan: GuestTestPlan, reply: PluginReply)?
+    private var guest: LinkedGuest { LinkedGuest.available[controls.selectedSegmentIndex] }
+
+    static func present(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
+        let action = fields["action"] as? String
+        let id = fields["checkId"] as? String
+        if action == "cancelCheck" {
+            let nav = host.presentedViewController as? UINavigationController
+            if let lab = nav?.topViewController as? LinkedGuestController, let id, lab.peer?.id == id {
+                lab.exit(nil)
+            }
+            reply(["ok": true], nil)
+            return
+        }
+        guard UIApplication.shared.applicationState == .active, host.presentedViewController == nil else {
+            reply(nil, "Close other dialogs and open Mygent first.")
+            return
+        }
+        let lab = LinkedGuestController()
+        let nav = UINavigationController(rootViewController: lab)
+        if action == "check" {
+            let first = LinkedGuest.available[0]
+            guard fields.count == 4, let id, id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
+                  let checks = fields["checks"] as? [[String: String]],
+                  let plan = try? GuestTestPlan(checks: checks, controls: first.ids, tappable: first.tappable)
+            else { reply(nil, "Invalid signed scene test."); return }
+            lab.peer = (id, plan, reply)
+            nav.isModalInPresentation = true
+            host.present(nav, animated: true)
+        } else if fields.count == 1 {
+            host.present(nav, animated: true) { reply(["opened": true], nil) }
+        } else { reply(nil, "Invalid scene request.") }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "Linked apps"
+        view.backgroundColor = .systemGroupedBackground
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction {
+            [weak self] _ in self?.exit(nil)
+        })
+        let scroll = UIScrollView()
+        scroll.keyboardDismissMode = .interactive
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        let previewHeight = frame.heightAnchor.constraint(equalToConstant: 190)
+        previewHeight.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 16),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor, constant: -16),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -16),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -32),
+            script.heightAnchor.constraint(equalToConstant: 106),
+            previewHeight
+        ])
+        controls.selectedSegmentIndex = 0
+        controls.addAction(UIAction { [weak self] _ in self?.restart() }, for: .valueChanged)
+        script.isEditable = peer == nil
+        script.autocorrectionType = .no
+        script.autocapitalizationType = .none
+        script.smartDashesType = .no
+        script.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
+        script.accessibilityLabel = "Test plan"
+        frame.contentMode = .scaleAspectFit
+        frame.accessibilityLabel = "Most recent local frame"
+        report.font = .preferredFont(forTextStyle: .footnote)
+        report.numberOfLines = 0
+        reset.setTitle("New instance", for: .normal)
+        reset.addAction(UIAction { [weak self] _ in self?.restart() }, for: .touchUpInside)
+        capture.setTitle("Snapshot", for: .normal)
+        capture.addAction(UIAction { [weak self] _ in self?.snapshot() }, for: .touchUpInside)
+        run.addAction(UIAction { [weak self] _ in self?.execute() }, for: .touchUpInside)
+        let row = UIStackView(arrangedSubviews: [reset, capture])
+        row.spacing = 8
+        row.distribution = .fillEqually
+        let sections: [UIView] = [controls, row, script, run, report, frame]
+        for child in sections { stack.addArrangedSubview(child) }
+        restart()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        task?.cancel()
+        if peer != nil { exit(nil) }
+    }
+
+    private func exit(_ passed: [Bool]?) {
+        task?.cancel()
+        let pending = peer
+        peer = nil
+        navigationController?.dismiss(animated: true)
+        guard let pending else { return }
+        if let passed { pending.reply(["passed": passed], nil) }
+        else { pending.reply(["cancelled": true], nil) }
+    }
+
+    private func restart() {
+        guard task == nil else { return }
+        session.clear()
+        session = GuestSession()
+        sceneHost?.willMove(toParent: nil)
+        scene?.removeFromSuperview()
+        sceneHost?.removeFromParent()
+        let child = guest.makeController(session)
+        sceneHost = child
+        addChild(child)
+        let root = child.view!
+        root.heightAnchor.constraint(greaterThanOrEqualToConstant: guest.minimumHeight).isActive = true
+        stack.insertArrangedSubview(root, at: 1)
+        child.didMove(toParent: self)
+        frame.image = nil
+        frame.isHidden = true
+        controls.isEnabled = peer == nil
+        reset.isEnabled = peer == nil
+        if let peer {
+            script.text = peer.plan.steps.map { $0.action.rawValue + " " + $0.id }.joined(separator: "\n")
+            report.text = "Run these steps in a new session? Taps may change this scene. Only pass or fail is shared."
+            run.setTitle("Run and share outcomes", for: .normal)
+            root.isUserInteractionEnabled = false
+        } else {
+            script.text = guest.initialPlan
+            report.text = "Local instance · \(session.id.uuidString.prefix(8))\n" + guest.ids.sorted().joined(separator: " · ")
+            run.setTitle("Run checks", for: .normal)
+        }
+    }
+
+    private func snapshot() {
+        guard let scene, scene.window?.isKeyWindow == true, !scene.bounds.isEmpty,
+              UIApplication.shared.applicationState == .active else { return }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = min(1, 1024 / max(scene.bounds.width, scene.bounds.height))
+        frame.image = UIGraphicsImageRenderer(bounds: scene.bounds, format: format).image { ctx in
+            scene.layer.render(in: ctx.cgContext)
+        }
+        frame.isHidden = false
+    }
+
+    private func matches(_ id: String, in root: UIView) -> [UIButton] {
+        guard !root.isHidden, root.alpha > 0.01, root.window != nil else { return [] }
+        if let button = root as? UIButton, button.accessibilityIdentifier == id { return [button] }
+        return root.subviews.flatMap { matches(id, in: $0) }
+    }
+
+    private func execute() {
+        if let task { task.cancel(); return }
+        script.resignFirstResponder()
+        guard let scene else { return }
+        let plan: GuestTestPlan
+        do {
+            if let peer { plan = peer.plan }
+            else { plan = try GuestTestPlan(script: script.text, controls: guest.ids, tappable: guest.tappable) }
+        } catch { report.text = "Use 1–16 commands with a registered ID.\n" + guest.ids.sorted().joined(separator: " · "); return }
+        scene.isUserInteractionEnabled = false
+        script.isEditable = false
+        controls.isEnabled = false
+        reset.isEnabled = false
+        report.text = ""
+        run.setTitle("Stop", for: .normal)
+        task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                self.task = nil
+                if self.peer == nil {
+                    self.script.isEditable = true
+                    self.controls.isEnabled = true
+                    self.reset.isEnabled = true
+                    scene.isUserInteractionEnabled = true
+                    self.run.setTitle("Run checks", for: .normal)
+                }
+            }
+            var outcomes: [Bool] = []
+            for step in plan.steps {
+                guard self.ready else { self.stop(); return }
+                self.view.layoutIfNeeded()
+                let found = self.matches(step.id, in: scene)
+                let target = found.first
+                let ok = step.passes(matches: found.count, enabled: target?.isEnabled == true,
+                                     selected: target?.isSelected == true, approved: self.guest.tappable.contains(step.id))
+                outcomes.append(ok)
+                if ok && step.action == .tap { target?.sendActions(for: .touchUpInside) }
+                self.report.text = (self.report.text ?? "") + "\(ok ? "PASS" : "FAIL") · \(step.action.rawValue) \(step.id)\n"
+                try? await Task.sleep(nanoseconds: 320_000_000)
+                guard self.ready else { self.stop(); return }
+                self.snapshot()
+                // A failed precondition must never trigger a follow-up mutation.
+                if !ok {
+                    if self.peer == nil { break }
+                    if outcomes.count < plan.steps.count { self.stop(); return }
+                }
+            }
+            if self.peer != nil { self.exit(outcomes) }
+        }
+    }
+
+    private var ready: Bool {
+        !Task.isCancelled && view.window?.isKeyWindow == true && presentedViewController == nil &&
+        UIApplication.shared.applicationState == .active
+    }
+
+    private func stop() {
+        if peer != nil { exit(nil) }
+        else { report.text = (report.text ?? "") + "Stopped." }
+    }
+}

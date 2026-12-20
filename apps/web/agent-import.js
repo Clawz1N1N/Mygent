@@ -50,6 +50,17 @@ function review(root,scan,draw){
   const origin={source,repository:scan.repository,subfolder:scan.subfolder}
   root.replaceChildren()
   element(root,'p',source)
+  const tokenadeSource=/^https:\/\/github\.com\/pi-infected\/tokenade(?:\/tree\/[a-zA-Z0-9_.-]+)?\/?$/i.test(scan.repository||'')
+  if(tokenadeSource){
+    element(root,'p','Tokenade · Mygent edition. Installs the bundled Rust/Wasm adapter only, pinned to a3c0795. Use the Tokenade switch in chat. No CLI hooks or account changes.')
+    const result=element(root,'output')
+    action(root,'Install Tokenade for Mygent',async()=>{
+      const {installTokenade}=await import('./tokenade.js')
+      await installTokenade()
+      draw()
+      result.textContent='Installed in Mygent'
+    },result)
+  }
   for(const info of packages){
     const row=element(root,'details')
     element(row,'summary',[info.family,info.name,info.version].filter(Boolean).join(' · '))
@@ -61,7 +72,7 @@ function review(root,scan,draw){
     for(const text of warnings)element(note,'p',text)
   }
   if(!items.length&&!servers.length&&!modules.length){
-    element(root,'p','No portable instructions or MCP addresses were found. This importer cannot run foreign plugin code.')
+    if(!tokenadeSource)element(root,'p','No portable instructions or MCP addresses were found. This importer cannot run foreign plugin code.')
     return
   }
   if(modules.length){

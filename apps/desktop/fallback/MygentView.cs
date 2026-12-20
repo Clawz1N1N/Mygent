@@ -50,7 +50,8 @@ sealed class MygentView : Form
         test = selfTest;
         var bytes = new byte[32];
         using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(bytes);
-        token = BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        token = Environment.GetEnvironmentVariable("MYGENT_READY_TOKEN") ?? BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+        Environment.SetEnvironmentVariable("MYGENT_READY_TOKEN",null);
         Text = "Mygent";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
@@ -90,6 +91,14 @@ sealed class MygentView : Form
 
     async Task StartHost()
     {
+        if (Environment.GetEnvironmentVariable("MYGENT_READY_PID") != null) {
+            // The parent holds a private pipe open until the local service ends.
+            var input = Console.OpenStandardInput();
+            var lifetime = Task.Run(() => input.ReadByte()).ContinueWith(done => {
+                if (!closing && IsHandleCreated) BeginInvoke((Action)(() => { if (!closing) Close(); }));
+            });
+            return;
+        }
         var bin = Environment.GetEnvironmentVariable("MYGENT_ELECTRON");
         var script = Path.GetFullPath("apps/desktop/shell/fallback.cjs");
         if (String.IsNullOrEmpty(bin) || !Path.IsPathRooted(bin) || !File.Exists(bin) || !File.Exists(script))
@@ -151,6 +160,14 @@ sealed class MygentView : Form
   };
   Object.defineProperty(window, 'mygentDesktop', {value: Object.freeze({
     browser,
+    browserLibrary: async arg => {
+      const result = await invoke('browserLibrary', arg);
+      if (arg !== undefined) {
+        await browser({action:'refreshLibrary'});
+        window.dispatchEvent(new Event('mygent:browser-library'));
+      }
+      return result;
+    },
     plugins: () => invoke('plugins'),
     managePlugin: arg => invoke('managePlugin', arg),
     install: arg => invoke('install', arg),
@@ -225,10 +242,13 @@ sealed class MygentView : Form
         object response;
         try
         {
-            if (sites == null) sites = new SiteWindow(test, Icon, async delegate {
+            if (sites == null) sites = new SiteWindow(test, Icon, token, async delegate {
                 if (closing || !Local(view.CoreWebView2.Source)) return;
                 Activate();
                 await view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('mygent:browser-task'))");
+            }, async delegate {
+                if (!closing && Local(view.CoreWebView2.Source))
+                    await view.CoreWebView2.ExecuteScriptAsync("window.dispatchEvent(new Event('mygent:browser-library'))");
             });
             var result = await sites.Run(cmd);
             response = new { id, result };

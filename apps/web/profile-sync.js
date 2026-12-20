@@ -65,8 +65,43 @@ function chatCopy(chat) {
   for (const m of copy.messages) delete m.command;
   return copy;
 }
+// Only include explicit bookmarks. Neither the browser session nor its store is portable.
+function library(raw){
+  fields(raw,'bookmarks engine bar');
+  check(['home','always','never'].includes(raw.bar));
+  check(['google','duckduckgo','bing','brave','ecosia'].includes(raw.engine));
+  const bookmarks=array(raw.bookmarks,300).map(b=>{
+    fields(b,'url title');
+    const url=new URL(text(b.url,2048,true));
+    check(url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash);
+    check(!/localhost$|\.local$|^[\d.]+$|^\[/i.test(url.hostname));
+    check(!/(?:^|\/)(?:sk-|ghp_|token\/|key\/|[a-z0-9_-]{32,})/i.test(decodeURIComponent(url.pathname)));
+    const title=text(b.title,120);
+    check(!/[\x00-\x1f\u202a-\u202e\u2066-\u2069]/.test(title));
+    return {url:url.href,title};
+  });
+  return {bar:raw.bar,engine:raw.engine,bookmarks};
+}
+async function portableLibrary(){
+  if(!globalThis.window?.mygentDesktop?.browserLibrary || localStorage.getItem('mygent.syncBookmarks')!=='1')return {};
+  const {engine,bar,bookmarks}=await window.mygentDesktop.browserLibrary();
+  const clean=safe(bookmarks,b=>library({engine,bar,bookmarks:[b]}).bookmarks[0]);
+  return {browser:library({engine,bar,bookmarks:clean})};
+}
+async function receiveLibrary(remote){
+  if(!remote||!globalThis.window?.mygentDesktop?.browserLibrary)return;
+  const current=await window.mygentDesktop.browserLibrary();
+  const urls=new Set(current.bookmarks.map(b=>b.url));
+  const add=remote.bookmarks.filter(b=>!urls.has(b.url)&&urls.add(b.url));
+  if(!add.length&&remote.engine===current.engine&&remote.bar===current.bar)return;
+  const room=Math.max(0,300-current.bookmarks.length);
+  if(!confirm('Merge '+Math.min(room,add.length)+' bookmarks into this browser and use '+remote.engine+' with the bookmarks bar set to '+remote.bar+'?'+
+    (add.length>room?'\nSkipped due to the bookmark limit: '+(add.length-room):'')+
+    '\n'+add.slice(0,8).map(b=>new URL(b.url).hostname).join('\n')))return;
+  await window.mygentDesktop.browserLibrary({...remote,bookmarks:[...current.bookmarks,...add.slice(0,room)]});
+}
 function validate(data) {
-  fields(data, 'kind version projects chats memory instructions skills accounts theme locale mcp');
+  fields(data, 'kind version projects chats memory instructions skills accounts theme locale mcp browser');
   check(data.kind === 'mygent-profile' && data.version === 1);
   check(data.theme === null || ['light','dark'].includes(data.theme));
   check(data.locale === null || locales.has(data.locale));
@@ -95,7 +130,7 @@ function validate(data) {
   });
   const mcp = [...new Set(array(data.mcp,128).map(address))];
   return {kind:data.kind,version:1,projects,chats,memory:text(data.memory,120000),
-    instructions:text(data.instructions,8000),skills,accounts,theme:data.theme,locale:data.locale,mcp};
+    instructions:text(data.instructions,8000),skills,accounts,theme:data.theme,locale:data.locale,mcp,...(data.browser===undefined?{}:{browser:library(data.browser)})};
 }
 function savedList(key) {
   const list = JSON.parse(localStorage.getItem(key) || '[]');
@@ -135,6 +170,7 @@ export async function snapshotProfile() {
     theme:typeof theme === 'boolean' ? theme ? 'dark':'light' : null,
     locale:locales.has(locale)?locale:null,
     mcp:safe(savedList(mcpKey),address),
+    ...await portableLibrary(),
   });
   bounded(data);
   return data;
@@ -226,9 +262,11 @@ export async function previewProfile(input) {
     data.projects.length+' projects, '+data.chats.length+' archived chats, '+data.skills.length+' inactive skills.',
     data.accounts.length+' disabled API profiles, '+data.mcp.length+' disconnected MCP addresses.',
     'Notes and instructions require separate review. Existing settings are kept. Identical imports are skipped.',
+    ...(data.browser?[data.browser.bookmarks.length+' browser bookmarks and search preferences · desktop review required.']:[]),
   ].join('\n');
   return {summary, async apply() {
     await write((store,rows)=>merge(store,rows,data,marker));
+    await receiveLibrary(data.browser);
     try {
       if (data.mcp.length) {
         const saved = savedList(mcpKey);
