@@ -124,3 +124,36 @@ test('MCP manager tracks failures, restores a fresh session and removes it witho
   assert.equal(await card.count(),0)
   assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(localStorage)),/private-authorization/)
 })
+
+test('MCP keeps management visible across multiple servers without carrying arguments between tools',{skip:!base},async t=>{
+  const {page,button}=await setup(t)
+  const manager=page.locator('#mcpManager')
+  const cards=manager.locator('.serverCard')
+  await page.getByLabel('JSON arguments').fill('{"topic":"first"}')
+  await manager.locator('.serverSetup summary').click()
+  const other='https://mcp-example.invalid/other'
+  await page.route(other,async route=>{
+    const request=route.request()
+    const {method,id}=request.postDataJSON()
+    assert.equal(request.headers().authorization,undefined)
+    const headers={'Access-Control-Allow-Origin':'*'}
+    if(method==='notifications/initialized')return route.fulfill({headers,status:202})
+    const result=method==='initialize'?{protocolVersion:'2025-06-18',serverInfo:{name:'Calendar',version:'1'}}:
+      {tools:[{name:'schedule',inputSchema:{type:'object'}}]}
+    await route.fulfill({headers,json:{id,jsonrpc:'2.0',result}})
+  })
+  await page.getByLabel('Server URL').fill(other)
+  await button('Connect')
+  await manager.getByText('Connected · 2').waitFor()
+  assert.equal(await cards.count(),2)
+  assert.equal(await manager.locator('.serverTools[open]').count(),0)
+  const search=manager.getByRole('searchbox')
+  await search.fill('schedule')
+  assert.equal(await cards.first().isVisible(),false)
+  await cards.last().locator('summary').click()
+  assert.equal(await cards.last().locator('textarea').inputValue(),'{}')
+  await cards.last().getByRole('button',{name:'Disconnect'}).click()
+  await search.fill('')
+  assert.equal(await cards.first().locator('textarea').inputValue(),'{"topic":"first"}')
+  await manager.getByText('Disabled · 1').waitFor()
+})

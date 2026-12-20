@@ -242,15 +242,19 @@ export function manageMcp(){
   dialog.id='mcpManager'
   header.append(node('h2','MCP'),button('x','Close',()=>dialog.close()))
   header.lastChild.classList.add('push')
+  const connection=node('details',null,'serverSetup')
+  connection.append(node('summary','Add or edit a server'))
+  connection.open=!sessions.size&&!inactive.size&&!saved().length
   const field=(name,type)=>{
     const label=node('label',name),input=node('input')
     input.type=type
     input.autocomplete='off'
     label.append(input)
-    dialog.append(label)
+    connection.append(label)
     return input
   }
-  dialog.append(header,node('p','Streamable HTTP · Connect only to trusted servers. Credentials stay in this tab. Agent mode receives only the tools you explicitly offer.'))
+  dialog.append(header,connection)
+  connection.append(node('p','Streamable HTTP · Connect only to trusted servers. Credentials stay in this tab. Agent mode receives only the tools you explicitly offer.'))
   const url=field('Server URL','url'),token=field('Bearer token (optional)','password')
   const list=node('div'),output=node('pre'),catalog=node('select')
   output.setAttribute('role','status')
@@ -282,7 +286,9 @@ export function manageMcp(){
     url.value=token.value=''
     draw()
   }
-  dialog.append(catalog,save,remove)
+  connection.append(catalog,save,remove)
+  const totals=node('div',null,'registry-counts')
+  const editors=new WeakMap()
   async function run(b,fn){
     b.disabled=true
     output.textContent='Connecting…'
@@ -322,17 +328,30 @@ export function manageMcp(){
         connect.click()
       }
       const edit=node('button','Edit connection')
-      edit.onclick=()=>{url.value=key;token.value='';remember.checked=saved().includes(key);token.focus()}
+      edit.onclick=()=>{connection.open=true;url.value=key;token.value='';remember.checked=saved().includes(key);token.focus()}
       card.append(enable,edit)
     }
     list.append(card)
     return card
   }
   function draw(){
+    const idle=[...new Set([...inactive.keys(),...saved()])].filter(key=>!sessions.has(key))
+    const failures=idle.filter(key=>inactive.get(key))
+    totals.replaceChildren()
+    for(const [label,count] of [['Needs attention',failures.length],['Connected',sessions.size],['Disabled',idle.length-failures.length]]){
+      if(!count)continue
+      const badge=node('span',label+' · '+count)
+      badge.dataset.state=label
+      totals.append(badge)
+    }
     updateLabels=[]
     list.replaceChildren()
+    for(const key of failures)serverCard(key)
     for(const [key,client] of sessions){
       const card=serverCard(key,client)
+      const previous=editors.get(client)
+      const tools=node('details',null,'serverTools')
+      tools.open=sessions.size===1&&(previous?.tools.open??true)
       const select=node('select'),args=node('textarea'),schema=node('pre')
       select.setAttribute('aria-label','Tool')
       args.setAttribute('aria-label','JSON arguments')
@@ -359,7 +378,10 @@ export function manageMcp(){
         args.value='{}'
         show()
       }
+      if(previous&&previous.revision===client.tools)select.value=previous.select.value
       select.onchange()
+      if(previous&&previous.revision===client.tools)args.value=previous.args.value
+      editors.set(client,{tools,select,args,revision:client.tools})
       const call=node('button','Run tool'),disconnect=node('button','Disconnect'),check=node('button','Refresh')
       call.disabled=!select.length
       call.onclick=()=>run(call,async()=>{
@@ -385,12 +407,14 @@ export function manageMcp(){
         draw()
       }
       const row=node('div',null,'row')
-      row.append(call,check,disconnect)
+      row.append(check,disconnect)
       check.title='Update available tools and revoke previous grants'
       disconnect.title='Disable and revoke all grants'
-      card.append(select,schema,offer,status,args,row)
+      tools.append(node('summary','Tools and permissions'),select,schema,offer,status,args,call)
+      card.append(row,tools)
     }
-    for(const key of new Set([...inactive.keys(),...saved()]))if(!sessions.has(key))serverCard(key)
+    for(const key of idle)if(!inactive.get(key))serverCard(key)
+    if(!list.childElementCount)connection.open=true
     filter.hidden=!list.childElementCount
     filter.oninput()
     changed()
@@ -421,9 +445,12 @@ export function manageMcp(){
     }
     sessions.get(client.url.href)?.close()
     sessions.set(client.url.href,client)
+    connection.open=false
+    filter.value=''
     draw()
   })
-  dialog.append(connect,output,filter,list)
+  connection.append(connect)
+  dialog.append(output,totals,filter,list)
   document.body.append(dialog)
   dialog.onclose=()=>{
     removeEventListener('mygent:mcp-grants',update)

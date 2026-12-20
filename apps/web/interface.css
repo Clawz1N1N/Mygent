@@ -71,6 +71,20 @@ dialog select,#workboard select{cursor:pointer}
 #feed .assistant{margin-inline-end:auto}
 #mcpManager{width:min(94vw,820px)}
 #mcpManager>pre:empty{display:none}
+#mcpManager .serverSetup{margin:14px 0;border:1px solid var(--edge);border-radius:12px;padding:0 14px}
+#mcpManager .serverSetup[open]{padding-bottom:14px}
+#mcpManager summary{cursor:pointer;font-size:14px;font-weight:600;padding:12px 0}
+#mcpManager summary::marker{color:var(--muted)}
+#mcpManager .registry-counts:not(:empty){margin-block:14px}
+#mcpManager [data-state=Connected]{color:light-dark(#007455,#77dcbc);background:#1baa7517}
+#mcpManager .serverTools{border-top:1px solid var(--edge);margin-top:8px}
+#mcpManager .serverTools:not([open]) summary{padding-bottom:0}
+#mcpManager .serverTools small{display:block}
+#mcpManager .serverCard .row button{font-size:13px;padding:6px 9px}
+#mcpManager .serverCard[data-state=error]>p{color:light-dark(#af321f,#ff9387)}
+#mcpManager .serverCard>.row>strong::before{content:'';display:inline-block;width:8px;height:8px;margin-inline-end:8px;border-radius:50%;background:var(--dot,var(--muted))}
+#mcpManager .serverCard[data-state=connected]{--dot:#23b888}
+#mcpManager .serverCard[data-state=error]{--dot:#f06554}
 #mcpManager .serverCard{padding:16px 18px;margin-block:12px;background:var(--card);border-radius:16px;border:1px solid var(--edge);overflow-wrap:anywhere}
 .serverCard>.row{flex-wrap:wrap}
 .serverCard>.row>strong{flex:1;min-width:100px}
