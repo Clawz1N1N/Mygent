@@ -38,14 +38,17 @@ async function gitJson(url){
 }
 
 export const examples=[
-  ['Claude Code · Code review','anthropics/claude-plugins-official','03ee161f621d745fa84a4b88e935cebdbf446fd3','plugins/code-review'],
-  ['Codex · Build macOS apps','openai/plugins','b81fd9eb0c96f5cfa06cab4479560bdec4c52592','plugins/build-macos-apps'],
-  ['OpenCode · Project commands and agents','anomalyco/opencode','3d7a012f4bf829704bd9c6fac94761f75eaf8691','.opencode'],
-  ['Hermes · Meeting action items','NousResearch/hermes-agent','35ee9b9acefe61751292a3fc3383c2a4f710fbce','skills/productivity/meeting-action-items'],
-  ['Superpowers · Skills and agents','obra/superpowers','522986dabe61efd8bee711a6ffe30df679cf6195','']
-].map(([label,repo,commit,path])=>({label,url:'https://github.com/'+repo+'/tree/'+commit+(path?'/'+path:'')}))
+  ['Claude Code · Code review','anthropics/claude-plugins-official','03ee161f621d745fa84a4b88e935cebdbf446fd3','plugins/code-review','commands/code-review.md'],
+  ['Codex · Build macOS apps','openai/plugins','b81fd9eb0c96f5cfa06cab4479560bdec4c52592','plugins/build-macos-apps','skills/test-triage/SKILL.md'],
+  ['OpenCode · Spellcheck','anomalyco/opencode','3d7a012f4bf829704bd9c6fac94761f75eaf8691','.opencode','command/spellcheck.md'],
+  ['Hermes · Meeting action items','NousResearch/hermes-agent','35ee9b9acefe61751292a3fc3383c2a4f710fbce','skills/productivity/meeting-action-items','SKILL.md'],
+  ['Superpowers · Writing plans','obra/superpowers','522986dabe61efd8bee711a6ffe30df679cf6195','','skills/writing-plans/SKILL.md'],
+  ['Kilo Code · Review an upstream merge','Kilo-Org/kilocode','44ee6a5462e1eab8fb408e24db685c0bf86d5851','.kilo','command/review-upstream-merge.md'],
+  ['Continue · Generate unit tests','continuedev/continue','5522c6f44ca0ac3528b37244818fbfa39b5af470','.continue','prompts/core-unit-test.prompt'],
+  ['Cline · Writing documentation','cline/cline','9989d14323e87ca176c90916100e9437751b9129','.clinerules','workflows/writing-documentation.md']
+].map(([label,repo,commit,path,entry])=>({label,entry,url:'https://github.com/'+repo+'/tree/'+commit+(path?'/'+path:'')}))
 
-export async function repositorySource(input){
+export async function repositorySource(input,{latest=false}={}){
   const match=/^https:\/\/github\.com\/([a-zA-Z0-9_.-]+)\/([a-zA-Z0-9_.-]+)(?:\/(tree|blob)\/([a-zA-Z0-9_.-]{1,128})(?:\/(.*?))?)?\/?$/i.exec(input.trim())
   let selected
   try{selected=decodeURIComponent(match?.[5]||'')}catch{}
@@ -55,7 +58,7 @@ export async function repositorySource(input){
     throw Error('Enter a public GitHub repository, folder or portable file URL.')
   const repo=match[1]+'/'+match[2]
   const api='https://api.github.com/repos/'+repo
-  const ref=match[4]||'HEAD'
+  const ref=latest?'HEAD':match[4]||'HEAD'
   const commit=/^[a-f0-9]{40}$/i.test(ref)?ref:(await gitJson(api+'/commits/'+ref)).sha
   if(!/^[a-f0-9]{40}$/i.test(commit))throw Error('No valid GitHub revision.')
   const folder=file?selected.split('/').slice(0,-1).join('/'):selected
@@ -63,8 +66,7 @@ export async function repositorySource(input){
   // limit or our download budget even when the plugin has only two files.
   // Each bundled example previews a portable entry point without spending
   // the GitHub tree allowance. Other URLs review the repository.
-  const sample=examples.findIndex(e=>e.url===input.trim())
-  const entry=['commands/code-review.md','skills/test-triage/SKILL.md','command/spellcheck.md','SKILL.md','skills/writing-plans/SKILL.md'][sample]
+  const entry=examples.find(e=>e.url===input.trim())?.entry
   const tree=entry?{tree:[{type:'blob',mode:'100644',path:entry}],partial:true}:await gitJson(api+'/git/trees/'+commit+(folder?encodeURIComponent(':'+folder):'')+(file?'':'?recursive=1'))
   if(tree.truncated||!Array.isArray(tree.tree))throw Error('Incomplete GitHub listing. Import a local folder instead.')
   const entries=[]
@@ -80,15 +82,19 @@ export async function repositorySource(input){
     }else entries.push({path,size:item.size,read})
   }
   if(!entries.length)throw Error('No regular plugin files found at this revision.')
-  return {name:folder.split('/').at(-1)||match[2],source:repo+' @ '+commit+(tree.partial?' · Starter template only':'')+(selected?' · '+selected:''),entries}
+  return {name:folder.split('/').at(-1)||match[2],source:repo+' @ '+commit+(tree.partial?' · Starter template only':'')+(selected?' · '+selected:''),entries,repository:input.trim()}
 }
 
 const families={claude:'Claude Code',codex:'Codex',hermes:'Hermes',cursor:'Cursor',antigravity:'Antigravity',kimi:'Kimi',devin:'Devin',muse:'Muse'}
 function manifest(path){
   const named=/(^|\/)\.(claude|codex|hermes|cursor|antigravity|kimi|devin|muse)-plugin\/plugin\.(json|ya?ml)$/i.exec(path)
   if(named)return {family:families[named[2].toLowerCase()],root:path.slice(0,named.index+(named[1]?1:0))}
-  const generic=/(^|\/)(plugin\.ya?ml|plugin\.json|gemini-extension\.json|opencode\.jsonc?)$/i.exec(path)
-  if(generic)return {family:/^opencode/i.test(generic[2])?'OpenCode':/^gemini/i.test(generic[2])?'Gemini':/ya?ml$/i.test(path)?'Hermes':'Plugin',root:path.slice(0,generic.index+(generic[1]?1:0))}
+  const generic=/(^|\/)(plugin\.ya?ml|plugin\.json|gemini-extension\.json|(?:opencode|kilo|kilocode)\.jsonc?|\.kilocodemodes|\.roomodes)$/i.exec(path)
+  if(generic){
+    const family=/^opencode/i.test(generic[2])?'OpenCode':/^\.?kilo/i.test(generic[2])?'Kilo Code':
+      /^\.roomodes/i.test(generic[2])?'Roo Code':/^gemini/i.test(generic[2])?'Gemini':/ya?ml$/i.test(path)?'Hermes':'Plugin'
+    return {family,root:path.slice(0,generic.index+(generic[1]?1:0))}
+  }
 }
 
 // A marketplace may have thousands of files. Scope the scan before fetching
@@ -106,16 +112,17 @@ export function packageFolder(input,folder){
   if(!safe(folder)||excluded.test(folder)||!packageFolders(input).includes(folder))throw Error('Unknown plugin folder.')
   const prefix=folder+'/'
   const entries=input.entries.filter(e=>e.path.startsWith(prefix)).map(e=>({...e,path:e.path.slice(prefix.length)}))
-  return {name:folder.split('/').at(-1),source:input.source+' · '+folder,entries}
+  return {name:folder.split('/').at(-1),source:input.source+' · '+folder,entries,repository:input.repository,subfolder:folder}
 }
 function standardKind(path){
   if(/(^|\/)SKILL\.md$/i.test(path))return 'skill'
   if(/(^|\/)(\.?mcp\.jsonc?|mcp_config\.json|claude_desktop_config\.json|cline_mcp_settings\.json|config\.toml|\.gemini\/settings\.json|\.vscode\/settings\.json)$/i.test(path))return 'config'
   if(/(^|\/)(AGENTS(?:\.override)?|CLAUDE|GEMINI|SOUL|copilot-instructions|CONVENTIONS|QWEN|CRUSH|KIMI|CODEX|AGENT)\.md$/i.test(path))return 'instructions'
-  if(/(^|\/)\.(cursorrules|windsurfrules|clinerules|roorules|goosehints|aider\.instructions\.md)$/i.test(path))return 'rule'
+  if(/(^|\/)\.(cursorrules|windsurfrules|clinerules|roorules|kilocoderules|goosehints|aider\.instructions\.md)$/i.test(path))return 'rule'
   if(/(^|\/)agents?\/.+\.(md|toml)$/i.test(path)||/\.agent\.md$/i.test(path))return 'agent'
-  if(/(^|\/)(commands?|prompts|workflows|output-styles)\/.+\.(md|toml)$/i.test(path)||/\.prompt\.md$/i.test(path))return 'command'
-  if(/(^|\/)(\.(cursor|claude|windsurf|roo|continue|agent|agents|kiro)\/(rules|steering)|\.clinerules|\.roorules)\/.+\.mdc?$/i.test(path)||/\.instructions\.md$/i.test(path))return 'rule'
+  if(/(^|\/)(commands?|prompts|workflows|output-styles)\/.+\.(md|toml)$/i.test(path)||/\.prompt(?:\.md)?$/i.test(path))return 'command'
+  if(/(^|\/)\.continue\/checks\/.+\.md$/i.test(path))return 'command'
+  if(/(^|\/)(\.(cursor|claude|windsurf|roo|continue|agent|agents|kiro|kilo|kilocode|opencode)\/(rules(?:-[\w-]+)?|steering)|\.clinerules|\.roorules|\.kilocoderules)\/.+\.mdc?$/i.test(path)||/\.instructions\.md$/i.test(path))return 'rule'
 }
 function jsonConfig(text,path){
   if(path.endsWith('.jsonc'))text=text.replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g,
@@ -153,7 +160,7 @@ function safeMcp(raw){
 
 // Resolve conventional layouts and explicit relative paths inside the chosen
 // tree. Multiple manifests in one package share the same files.
-export async function scanPackage({name,source,entries}){
+export async function scanPackage({name,source,entries,repository,subfolder}){
   const warnings=[],items=[],servers=[],packages=[],locations=[],roots=new Map()
   const available=new Map()
   let budget=0,count=0
@@ -195,7 +202,7 @@ export async function scanPackage({name,source,entries}){
   const addText=async(path,kind,data,raw)=>{
     const body=typeof data.body==='string'?data.body.trim():''
     if(!body||items.length>=128){warn('Skipped empty or excess item · '+path);return}
-    const title=typeof data.name==='string'&&data.name||path.split('/').at(-1).replace(/\.(mdc?|toml)$/i,'')
+    const title=typeof data.name==='string'&&data.name||path.split('/').at(-1).replace(/\.(mdc?|toml|prompt)$/i,'')
     const origin=[...roots.keys()].filter(root=>path.startsWith(root)).sort((a,b)=>b.length-a.length)[0]
     const prefix=roots.get(origin)||name
     const tail=slug(title==='SKILL'?path.split('/').at(-2)||name:title)
@@ -234,7 +241,15 @@ export async function scanPackage({name,source,entries}){
       const rel=config.contextFileName.replace(/^\.\//,'')
       if(safe(rel)&&/\.md$/i.test(rel))locations.push({path:info.root+rel,kind:'instructions'})
     }
-    if(info.family==='OpenCode')for(const [section,attr] of [['command','template'],['agent','prompt']]){
+    if(['Kilo Code','Roo Code'].includes(info.family)&&Array.isArray(config.customModes)){
+      for(const [index,mode] of config.customModes.slice(0,128).entries()){
+        if(!record(mode))continue
+        const body=[mode.roleDefinition,mode.customInstructions].filter(v=>typeof v==='string').join('\n\n')
+        await addText(path+'#customModes.'+index,'agent',{name:mode.name||mode.slug,description:mode.whenToUse,body},raw)
+      }
+      warn('Custom modes imported as text only. Tool permissions are ignored · '+path)
+    }
+    if(['OpenCode','Kilo Code'].includes(info.family))for(const [section,attr] of [['command','template'],['agent','prompt']]){
       if(!record(config[section]))continue
       for(const [key,definition] of Object.entries(config[section])){
         const body=definition?.[attr]
@@ -248,7 +263,7 @@ export async function scanPackage({name,source,entries}){
           }
           const file=await read(target)
           if(file)await addText(target+'#'+section+'.'+key,section,{...markdown(file.text),name:key,description:definition.description},file)
-        }else if(/\{(?:file|env):/.test(body))warn('Dynamic OpenCode substitution skipped · '+path)
+        }else if(/\{(?:file|env):/.test(body))warn('Dynamic '+info.family+' substitution skipped · '+path)
         else await addText(path+'#'+section+'.'+key,section,{name:key,description:definition.description,body},raw)
       }
     }
@@ -273,8 +288,16 @@ export async function scanPackage({name,source,entries}){
     }
   }
   let ignored=0
+  const modules=[]
   for(const path of available.keys()){
     if(manifest(path))continue
+    if(/^(?:(?:\.?mygent|plugins)\/)?[a-z][a-z0-9._-]{0,95}\.wasm$/.test(path)){
+      const entry=available.get(path)
+      if(modules.length<32&&Number.isInteger(entry.size)&&entry.size>0&&entry.size<=262144)modules.push(entry)
+      else warn('Skipped oversized or excess Wasm file · '+path)
+      continue
+    }
+    if(/(^|\/)hooks\//i.test(path)){ignored++;continue}
     if(/(^|\/)(hooks|scripts|extensions|plugins)\/|(?:\.[cm]?[jt]s|\.py|\.sh|\.exe|\.dll)$/i.test(path))ignored++
     const custom=locations.find(l=>path===l.path)||locations.find(l=>path.startsWith(l.path+'/'))
     let kind=standardKind(path)||standardKind(name+'/'+path)
@@ -298,7 +321,8 @@ export async function scanPackage({name,source,entries}){
       }
       continue
     }
-    const data=toml?{name:scalar(raw.text,'name','='),description:scalar(raw.text,'description','='),body:tomlText(raw.text,kind==='agent'?'developer_instructions':'prompt')}:markdown(raw.text)
+    const prompt=/\.prompt$/i.test(path)&&/^(?:name|description):/.test(raw.text)?'---\n'+raw.text:raw.text
+    const data=toml?{name:scalar(raw.text,'name','='),description:scalar(raw.text,'description','='),body:tomlText(raw.text,kind==='agent'?'developer_instructions':'prompt')}:markdown(prompt)
     if(custom?.alias&&kind==='agent'){
       data.name||=custom.alias
       data.description||=custom.description
@@ -306,7 +330,7 @@ export async function scanPackage({name,source,entries}){
     await addText(path,kind,data,raw)
   }
   if(ignored)warn(ignored+' possible script, hook or native files ignored. No external code is executed.')
-  return {packages,items,servers,warnings,source}
+  return {packages,items,servers,modules,warnings,source,repository,subfolder}
 }
 
 export function renderDraft(pkg,args){

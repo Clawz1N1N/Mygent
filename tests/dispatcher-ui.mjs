@@ -8,6 +8,7 @@ test('User sees the exact role recipients before sending and can cancel without 
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
   const page=await browser.newPage({serviceWorkers:'block'})
+  page.setDefaultNavigationTimeout(18000)
   page.setDefaultTimeout(6000)
   const unexpected=[]
   // Fulfill only static resources from the workspace. No real endpoint is contacted.

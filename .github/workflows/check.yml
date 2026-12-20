@@ -57,6 +57,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - run: swift test --package-path apps/ios/GuestKit
       - name: Verify and extract XcodeGen 2.49.1
         working-directory: ${{ runner.temp }}
         run: |

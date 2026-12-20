@@ -52,6 +52,7 @@ export function transcribe(audio,language,signal,model=starter){
 
 export function initSpeech(){
   const panel=$('voiceSettings'),mic=$('mic'),prompt=$('prompt')
+  const tr=(en,ua)=>document.documentElement.lang==='uk'?ua:en
   const title=node('h3','Voice model')
   const description=node('p','Whisper · ONNX int8. Audio is transcribed on this device and never uploaded.')
   const manage=node('button','Download model','primary')
@@ -86,7 +87,7 @@ export function initSpeech(){
   async function devices(){
     const previous=device.value
     const list=(await navigator.mediaDevices?.enumerateDevices?.().catch(()=>[]))||[]
-    device.replaceChildren(new Option('System default',''))
+    device.replaceChildren(new Option(tr('System default','Системний'),''))
     let n=0
     for(const item of list)if(item.kind==='audioinput'&&item.deviceId&&item.deviceId!=='default')
       device.add(new Option(item.label||'Input '+(++n),item.deviceId))
@@ -126,7 +127,7 @@ export function initSpeech(){
     manage.disabled=!!session||loading
     modelSelect.disabled=!!session||loading||!!download
     device.disabled=!!session
-    manage.textContent=download?'Cancel download':ready?'Remove voice model':'Download model'
+    manage.textContent=download?tr('Cancel download','Скасувати завантаження'):ready?tr('Remove voice model','Видалити модель'):tr('Download model','Завантажити модель')
     manage.classList.toggle('primary',!download&&!ready)
     choose.disabled=!ready||!!session||!!download||loading
     language.disabled=!!session
@@ -144,7 +145,7 @@ export function initSpeech(){
       ready=value
       options()
       remember()
-      report.textContent=value?'Installed · available offline':'Not installed'
+      report.textContent=value?tr('Installed · available offline','Встановлено · доступно офлайн'):tr('Not installed','Не встановлено')
     }finally{loading=false;draw()}
   }
   modelSelect.onchange=()=>selectModel(models.find(m=>m.revision===modelSelect.value))
@@ -200,6 +201,26 @@ export function initSpeech(){
   notice.setAttribute('role','status')
   catalog.append(node('summary','Hugging Face · speech recognition'),node('small','Public Whisper models with merged int8 ONNX files. Parameter counts are approximate. Review the publisher and license before downloading.'),search,sort,limit,find,notice,results,more)
   panel.append(catalog)
+  const states=()=>ready?tr('Installed · available offline','Встановлено · доступно офлайн'):tr('Not installed','Не встановлено')
+  const labels=[
+    [title,'Модель розпізнавання мовлення'],[description,'Whisper · ONNX int8. Аудіо розпізнається на цьому пристрої та не надсилається на сервер.'],
+    [label,'Мова запису'],[choose,'Розпізнати аудіофайл'],[upload.nextElementSibling,'Запишіть звук у чаті або виберіть файл до 30 секунд і 8 МіБ. Перевірте текст перед надсиланням.'],
+    [modelLabel,'Модель на пристрої'],[deviceLabel,'Мікрофон'],[find,'Шукати на Hugging Face'],[more,'Ще результати'],
+    [catalog.firstChild,'Hugging Face · розпізнавання мовлення'],[catalog.children[1],'Публічні моделі Whisper з об’єднаними файлами ONNX int8. Кількість параметрів приблизна. Перевірте автора та ліцензію.']
+  ].map(([el,ua])=>[el.firstChild,el.firstChild.nodeValue,ua])
+  const localize=()=>{
+    for(const [el,en,ua] of labels)el.nodeValue=tr(en,ua)
+    const codes=['Автовизначення','Українська','Англійська','Польська','Німецька','Іспанська','Французька','Російська']
+    for(const [select,names] of [[language,codes],[sort,['Найбільше завантажень','Найбільше вподобань','Нещодавно оновлені']],[limit,['Будь-який розмір']]]){
+      names.forEach((name,i)=>{const opt=select.options[i];opt.dataset.en??=opt.text;opt.text=tr(opt.dataset.en,name)})
+    }
+    if(device.length)device.options[0].text=tr('System default','Системний')
+    search.placeholder=tr('Whisper repository or keyword','Репозиторій Whisper або ключове слово')
+    if(!loading&&!download)report.textContent=states()
+    draw()
+  }
+  window.addEventListener('mygent:language',localize)
+  localize()
   let request,next
   async function list(cursor){
     request?.abort()

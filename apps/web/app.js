@@ -1,6 +1,7 @@
 import {mountMenus} from './menus.js'
 import {mountDownloads} from './downloads.js'
 import {initBrowser} from './browser.js'
+import {coordinate,assistants} from './handoffs.js'
 import {initWorkboard} from './workboard.js'
 import {actionLabels} from './action-labels.js'
 import {initUpdates} from './updates.js'
@@ -248,20 +249,31 @@ $("devices").onclick=async()=>{
   }
 };
 
+function tint(el,author){
+  let hash=0
+  for(const c of author||'')hash=(hash*31+c.codePointAt(0))>>>0
+  el.style.setProperty('--speaker','hsl('+hash%360+' 68% 65%)')
+  el.classList.add('modelMessage')
+}
 function renderReply(body,m){
   if(m.exchanges?.length){
     body.replaceChildren()
     for(const {from,to,content,stage} of m.exchanges){
       const item=node("div",null,"parallelTurn");
+      tint(item,from)
       item.append(node("strong",[stage,from+" → "+to].filter(Boolean).join(" · ")),node("div",content));
       body.append(item)
     }
   }else body.textContent=m.content;
   const line=[m.exchanges?.length?"":m.author,m.compressed?"Context shortened · "+m.compressed+" previous messages":""
   ].filter(Boolean).join(" · ");
-  if(line)body.before(node("div",line,"turnByline"))
+  if(line&&!body.parentNode.querySelector('.turnByline')){
+    const byline=node("div",line,"turnByline")
+    if(m.author)tint(byline,m.author)
+    body.before(byline)
+  }
   if(m.pluginDraft)studioControls(body,m.content);
-  if(m.journey?.length){
+  if(m.journey?.length&&!body.parentNode.querySelector('.deviceJourney')){
     const route=node('details',null,'deviceJourney');
     route.append(node('summary',(document.documentElement.lang==='uk'?'Кроки на пристроях':'Device steps')+' · '+m.journey.length));
     const list=node('ol');
@@ -553,7 +565,8 @@ $("composer").onsubmit=async e=>{
       if(manual){proposed={...manual,goal:text};isParallel=manual.parallel;isTeam=true;}
     }catch(error){return notify(error.message)}
   }
-  if(!proposed&&!media.length&&mode==="auto"&&!text.startsWith("/")&&!current?.messages.some(m=>m.local===false)){
+  const peers=!proposed&&!media.length&&mode==='auto'&&!text.startsWith('/')?assistants(text,route()[0],route.profiles()):[]
+  if(!peers.some(p=>p.exact)&&!proposed&&!media.length&&mode==="auto" &&!text.startsWith("/")&&!current?.messages.some(m=>m.local===false)){
     const planning=new AbortController();
     busy(planning);
     const planningId=uid();
@@ -650,19 +663,31 @@ $("composer").onsubmit=async e=>{
         body.append(delta);
         if(pinned) feed.scrollTop=feed.scrollHeight;
       };
-      const execute=isParallel?parallel:isTeam?team:isAgent?agent:generate;
+      const execute=isParallel?parallel:isTeam?team:isAgent?agent:peers.length?coordinate:generate;
+      const reportExchange=item=>{
+        const pinned=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90
+        const from=typeof item.from==="string"?item.from:author(item.from);
+        const to=typeof item.to==="string"?item.to:item.to?author(item.to):"You";
+        (reply.exchanges??=[]).push({from,to,stage:item.stage,content:item.content})
+        renderReply(body,reply)
+        liveUpdate(reply.exchanges.map(e=>e.content).join("\n\n"))
+        if(pinned)feed.scrollTop=feed.scrollHeight
+      }
+      const authorize=(target,assignment,resume)=>{
+        const uk=document.documentElement.lang==='uk'
+        return confirm((uk?'Передати лише це завдання моделі ':'Send only this assignment to ')+author(target)+'?\n\n'+assignment+
+          (resume?(uk?'\n\nВідповідь розбудить головну модель.':'\n\nThe reply will wake the lead model.'):''))
+      }
       const result=await execute({accounts,messages,signal,routes,goals:proposed?.goals,onWorker:board.update,workspace,mcp,plugin:addon.plugin,projectSearch:isAgent?projects.searchAccess():null,
-        onExchange:item=>{
-          const from=typeof item.from==="string"?item.from:author(item.from);
-          const to=typeof item.to==="string"?item.to:item.to?author(item.to):"You";
-          (reply.exchanges??=[]).push({from,to,stage:item.stage,content:item.content})
-        },onStatus:status=>{if(!isTeam)board.update(0,status,"Running");notify(status);taskStatus(status)},onToken:stream,onStage:stream,files:texts,media,mediaConfirmed:media.length>0,
+        peers,authorize,onAssignment:board.assign,onExchange:reportExchange,onCompact:n=>{reply.compressed+=n},
+        onStatus:(status,worker=0)=>{if(!isTeam)board.update(worker,status,"Running");notify(status);taskStatus(status)},
+        onToken:stream,onStage:delta=>{reply.content+=delta;liveUpdate(reply.content)},files:texts,media,mediaConfirmed:media.length>0,
         onRecovery:dispatcher.recover,roles:proposed?.roles,teamFallback:true,
         onUsage:record=>reply.usage.push(record),onLimits:usage.onLimits});
       signal.throwIfAborted();
       reply.content=result.text;
       if(pluginMode)reply.pluginDraft=true;
-      const actual=recipients.find(a=>a.id===result.accountId)||accounts[0];
+      const actual=recipients.find(a=>a.id===result.accountId)||peers.find(p=>p.account.id===result.accountId)?.account||accounts[0];
       const used=reply.usage.findLast(r=>r.accountId===actual.id);
       reply.author=author({...actual,modelLabel:used?.model||actual.modelLabel});
       user.local=false;
@@ -684,6 +709,7 @@ $("composer").onsubmit=async e=>{
       notify([error.message+hint,advice,delivery].filter(Boolean).join(" "));
     }
     if(!signal.aborted){prompt.value=originalDraft;quotes.set(excerpts)}
+    if(reply.exchanges?.length)reply.content=reply.exchanges.map(e=>e.content).join("\n\n")
     if(!reply.content&&(reply.usage.length||reply.journey?.length))reply.content=signal.aborted?"Stopped.":"Could not finish the response.";
     if(!reply.content) body.parentNode.remove();
   } finally {

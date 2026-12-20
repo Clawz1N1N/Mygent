@@ -2,6 +2,30 @@ import {inspectSkill,call,builtins} from './kernel.js'
 const storage='mygent.modules.v1'
 const grants='mygent.prompt-grants.v1'
 export function installed(){return JSON.parse(localStorage.getItem(storage)||'[]')}
+export function active(pkg){
+  return installed().some(p=>p.id===pkg.id&&p.hash===pkg.hash&&!p.disabled)
+}
+export function setEnabled(ids,enabled){
+  const targets=new Set(ids)
+  const modules=installed()
+  const changed=modules.filter(p=>targets.has(p.id)&&Boolean(p.disabled)===enabled)
+  if(!changed.length)return
+  // Re-enabling is a local availability decision, never a prompt grant.
+  revoke(changed.map(p=>p.id))
+  for(const pkg of changed)pkg.disabled=!enabled
+  localStorage.setItem(storage,JSON.stringify(modules))
+}
+const payloadHash=p=>digest(new TextEncoder().encode(JSON.stringify([p.id,p.kind,p.description,p.body])))
+export async function checkPackage(pkg){
+  if(!/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(pkg.id)||!/^[a-f0-9]{64}$/.test(pkg.hash))throw Error('Invalid package metadata')
+  if(pkg.kind==='wasm'){
+    await isolated(pkg,'',true)
+    return 'Wasm checksum and ABI verified'
+  }
+  if(pkg.kind!=='skill'||typeof pkg.body!=='string'||!pkg.body.trim()||typeof pkg.description!=='string')throw Error('Invalid skill')
+  if(pkg.payloadHash&&await payloadHash(pkg)!==pkg.payloadHash)throw Error('Skill content changed')
+  return pkg.payloadHash?'Skill content verified':'Reinstall for content verification'
+}
 function revoke(ids){
   if(!localStorage.getItem(grants))return
   const allowed=JSON.parse(localStorage.getItem(grants))
@@ -44,7 +68,8 @@ export async function inspect(file){
     return pkg
   }
   const parsed=inspectSkill(new TextDecoder().decode(bytes))
-  return {id:parsed.name,hash,kind:'skill',description:parsed.description,body:parsed.body}
+  const pkg={id:parsed.name,hash,kind:'skill',description:parsed.description,body:parsed.body}
+  return {...pkg,payloadHash:await payloadHash(pkg)}
 }
 export function install(pkg){
   installBatch([pkg])
@@ -52,7 +77,9 @@ export function install(pkg){
 export function installBatch(packages){
   if(!packages.length)return
   const ids=new Set(packages.map(p=>p.id))
-  const next=[...installed().filter(m=>!ids.has(m.id)),...packages]
+  const current=installed()
+  const disabled=new Set(current.filter(m=>m.disabled).map(m=>m.id))
+  const next=[...current.filter(m=>!ids.has(m.id)),...packages.map(p=>disabled.has(p.id)?{...p,disabled:true}:p)]
   call({op:'resolve',modules:[...builtins(),...next.map(({id,kind})=>({id,kind,api:1}))]})
   // Reinstalling a previously trusted version must not reactivate its grant.
   revoke(ids)
@@ -61,6 +88,7 @@ export function installBatch(packages){
 export async function isolated(pkg,text,validate=false,signal){
   signal?.throwIfAborted()
   if(await digest(Uint8Array.from(atob(pkg.binary),c=>c.charCodeAt(0)))!==pkg.hash)throw Error('Контрольна сума модуля змінилася')
+  if(!validate&&!active(pkg))throw Error('Plugin disabled, changed or removed')
   signal?.throwIfAborted()
   const worker=new Worker(new URL('./plugin-worker.js',import.meta.url),{type:'module'})
   return new Promise((resolve,reject)=>{

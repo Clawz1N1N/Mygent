@@ -90,9 +90,38 @@ export async function checkAPI(account) {
 }
 
 const cliCatalog=id=>['codex','copilot','antigravity'].includes(id);
+// Group only siblings from the same provider catalog. A single model ending
+// in '-high' or a genuine unsuffixed model keeps its exact provider ID.
+export function subscriptionCatalog(provider,result) {
+  const ids=new Set(result.models.filter(id=>typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id)));
+  const rows=new Map();
+  for(const model of ids) {
+    const variant=provider==='antigravity'&&/^(.+)-(none|off|minimal|low|medium|high|xhigh|max)$/.exec(model);
+    if(variant&&!ids.has(variant[1])){
+      const [,base]=variant;
+      const level=variant[2]==='none'?'off':variant[2];
+      if(!rows.has(base))rows.set(base,{model:base,variants:{}});
+      rows.get(base).variants[level]=model;
+      continue;
+    }
+    const row={model};
+    if(provider==='codex'){
+      const {reasoningLevels}=modelMetadata({reasoning_efforts:result.efforts?.[model]});
+      if(reasoningLevels.length)row.reasoningLevels=reasoningLevels;
+    }
+    rows.set(model,row);
+  }
+  return [...rows.values()].map(row=>{
+    if(!row.variants)return row;
+    const options=levels.filter(level=>Object.hasOwn(row.variants,level));
+    if(options.length===1)return {model:row.variants[options[0]]};
+    return {...row,reasoningLevels:options};
+  });
+}
+
 async function cliModels({provider,cliProfile=''},signal){
   if(!canSubscribe(provider,cliProfile))throw Error('Connect Mygent desktop to list models.');
-  if(cliProfile&&(provider!=='codex'||!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile)))throw Error('Invalid subscription profile.');
+  if(cliProfile&&(!['codex','antigravity'].includes(provider)||!/^[a-zA-Z0-9_-]{1,40}$/.test(cliProfile)))throw Error('Invalid subscription profile.');
   const path='/bridge/'+(provider==='antigravity'?'agy':provider)+'-models'+(cliProfile?'/'+cliProfile:'');
   const response=await subscriptionFetch(path,{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',signal,
     headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:'{}'});
@@ -100,7 +129,9 @@ async function cliModels({provider,cliProfile=''},signal){
   if(!response.ok)throw Error('Start the local subscription client and sign in first.');
   const {result}=await response.json();
   if(!Array.isArray(result?.models)||result.models.length>500)throw Error('The CLI could not list models. Check your login and SDK version.');
-  return Array.from(new Set(result.models.filter(id=>typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id)))).map(model=>({model}));
+  const rows=subscriptionCatalog(provider,result);
+  if(typeof result.displayName==='string'&&rows.length)rows[0].displayName=result.displayName;
+  return rows;
 }
 
 export async function fetchModels(account, signal) {

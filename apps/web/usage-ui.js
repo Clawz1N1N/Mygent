@@ -258,13 +258,14 @@ export function initUsage(chats, current, route) {
   const open = $('usageOpen'), dialog = $('usageDialog'), body = $('usageBody');
   const sessions = new Map(), rates = new Map();
   const chartState = {weekly:false, selected:null};
+  const sessionKey=a=>a.provider+'@'+(a.cliProfile||'');
   const connected = () => {
     const list = new Map();
     for (const a of route.accounts()) {
       if (!a.enabled || !isSubscription(a.provider)) continue;
-      const key = a.provider==='copilot'?'copilot:':a.provider==='antigravity'?'agy:':a.cliProfile || '';
+      const key = sessionKey(a);
       if (!sessions.has(key)) sessions.set(key, {});
-      if (!list.has(key)) list.set(key, {key,provider:a.provider,label:a.label,state:sessions.get(key)});
+      if (!list.has(key)) list.set(key, {key,profile:a.cliProfile||'',provider:a.provider,label:a.label,state:sessions.get(key)});
     }
     return [...list.values()];
   };
@@ -303,12 +304,12 @@ export function initUsage(chats, current, route) {
       body.append(el);
     }
   }
-  async function refresh({key, provider, state:codex}) {
+  async function refresh({profile, provider, state:codex}) {
     if (codex.checking) return;
     const agy=provider==='antigravity';
     const service=provider==='copilot'?'GitHub Copilot':agy?'Google Antigravity':'ChatGPT';
     const help='Check '+service+' under Settings → Models → OAuth and reconnect your account.';
-    if (!canSubscribe(provider,provider==='codex'?key:'')) {
+    if (!canSubscribe(provider,profile)) {
       delete codex.status;
       codex.error = help;
       route.healthChanged?.();
@@ -319,14 +320,14 @@ export function initUsage(chats, current, route) {
     route.healthChanged?.();
     draw();
     try {
-      const {busy,status}=await readSubscription(provider,provider==='codex'?key:'');
+      const {busy,status}=await readSubscription(provider,profile);
       if (busy) {
         codex.error = 'CLI busy. Refresh after the response.';
         return;
       }
       if (!status?.login) throw Error();
       codex.status = status;
-      route.identity?.(provider,provider==='codex'?key:'',status);
+      route.identity?.(provider,profile,status);
       codex.at = Date.now();
     } catch {
       codex.error = help;
@@ -338,7 +339,7 @@ export function initUsage(chats, current, route) {
     }
   }
   route.subscription = (a,recheck=false) => {
-    const key=a.provider==='copilot'?'copilot:':a.provider==='antigravity'?'agy:':a.cliProfile||'';
+    const key=sessionKey(a);
     const entry=connected().find(item=>item.key===key);
     if(entry&&recheck)refresh(entry);
     return entry?.state;
@@ -347,7 +348,7 @@ export function initUsage(chats, current, route) {
     const account=route.accounts().find(a=>a.id===id);
     if(recheck&&account)route.subscription(account,true);
     if (status && account) {
-      const profile=connected().find(item=>item.key===(account.cliProfile||''));
+      const profile=connected().find(item=>item.key===sessionKey(account));
       if(profile) Object.assign(profile.state, {status,at:Date.now(),error:''});
       route.healthChanged?.();
     }

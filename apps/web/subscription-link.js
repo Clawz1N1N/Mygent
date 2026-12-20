@@ -12,24 +12,29 @@ const allowed={
   antigravity:['/bridge/agy-status','/bridge/agy-models','/bridge/agy-chat']
 }
 const sessions=new Map()
+const slot=/^web-[0-9a-f]{32}$/
+const sessionKey=(provider,profile='')=>provider+'@'+profile
+export const pairedWith=provider=>[...sessions.values()].some(s=>s.provider===provider&&s.ready&&!s.popup.closed)
 export function canSubscribe(provider,profile){
-  const session=sessions.get(provider)
-  return local()||!!(!profile&&officialPage()&&session?.ready&&!session.popup.closed)
+  const session=sessions.get(sessionKey(provider,profile))
+  return local()||!!(officialPage()&&session?.ready&&!session.popup.closed)
 }
 
-export function pairDesktop(provider='codex'){
+export function pairDesktop(provider='codex',profile=''){
+  if(profile&&!slot.test(profile))throw Error('Invalid pairing slot.')
+  const key=sessionKey(provider,profile)
   if(!Object.hasOwn(allowed,provider))throw Error('Unsupported subscription.')
   if(!officialPage())throw Error('Open the official Mygent site.')
-  sessions.get(provider)?.end()
+  sessions.get(key)?.end()
   const nonce=crypto.randomUUID()
   const popup=window.open(desktop+'/subscription-window.html#'+nonce,'_blank','popup,width=490,height=570')
   if(!popup)throw Error('Allow popups to connect Mygent.')
   return new Promise((resolve,reject)=>{
-    const state={popup,ready:false,pending:new Map(),end,expires:Date.now()+210000}
-    sessions.set(provider,state)
+    const state={provider,popup,ready:false,pending:new Map(),end,expires:Date.now()+210000}
+    sessions.set(key,state)
     function end(){
-      if(sessions.get(provider)!==state)return
-      sessions.delete(provider)
+      if(sessions.get(key)!==state)return
+      sessions.delete(key)
       clearInterval(watch)
       window.removeEventListener('message',ready)
       window.removeEventListener('pagehide',end)
@@ -66,12 +71,20 @@ export function pairDesktop(provider='codex'){
     window.addEventListener('pagehide',end,{once:true})
   })
 }
-export function disconnectDesktop(provider='codex'){sessions.get(provider)?.end()}
+export function disconnectDesktop(provider='codex',profile){
+  if(profile!==undefined)return sessions.get(sessionKey(provider,profile))?.end()
+  for(const session of sessions.values())if(session.provider===provider)session.end()
+}
 export function subscriptionFetch(path,options){
   if(local())return fetch(path,options)
+  // Website slot IDs select only previously approved MessagePorts. Strip the
+  // slot before crossing the port. Only the desktop window chooses a CLI home.
+  const profile=path.split('/').at(-1)
+  const alias=slot.test(profile)?profile:''
+  if(alias)path=path.slice(0,-alias.length-1)
   const provider=Object.keys(allowed).find(id=>allowed[id].includes(path))
-  const session=sessions.get(provider)
-  if(!provider||!canSubscribe(provider))throw Error('Connect Mygent desktop first.')
+  const session=sessions.get(sessionKey(provider,alias))
+  if(!provider||!canSubscribe(provider,alias))throw Error('Connect Mygent desktop first.')
   const {pending,port}=session
   const {signal}=options
   signal?.throwIfAborted()
@@ -92,7 +105,7 @@ export function subscriptionFetch(path,options){
     const timer=setTimeout(abort,185000)
     pending.set(id,finish)
     signal?.addEventListener('abort',abort,{once:true})
-    port.postMessage({kind:'request',path,id,body:options.body,model:options.headers['X-Mygent-Model']})
+    port.postMessage({kind:'request',path,id,body:options.body,model:options.headers['X-Mygent-Model'],effort:options.headers['X-Mygent-Effort']})
   })
 }
 
@@ -103,39 +116,42 @@ export function mountCompanion(){
   if(!caller||window.top!==window||location.origin!==desktop||location.pathname!=='/subscription-window.html'||
      !/^[a-f0-9-]{36}$/.test(nonce))return
   const profile=document.querySelector('#profile')
-  let active,port,expiry,connected=false,suffix='',routes,provider,name
+  const active=new Map()
+  let port,expiry,connected=false,suffix='',routes,provider,name
   function end(){
     connected=false
     clearTimeout(expiry)
-    active?.controller.abort()
+    for(const controller of active.values())controller.abort()
     port?.postMessage({kind:'disconnect'})
     port?.close()
     window.close()
   }
   window.addEventListener('pagehide',end,{once:true})
   stop.onclick=end
-  async function run(path,body='{}',model,id){
+  async function run(path,body='{}',model,id,effort){
     const controller=new AbortController()
-    active={controller,id}
+    active.set(id,controller)
     const headers={'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'}
     if(model)headers['X-Mygent-Model']=model
+    if(effort)headers['X-Mygent-Effort']=effort
     try{
       return await fetch(path,{method:'POST',headers,body,credentials:'omit',cache:'no-store',redirect:'error',
         signal:AbortSignal.any([controller.signal,AbortSignal.timeout(180000)])})
-    }finally{active=null}
+    }finally{active.delete(id)}
   }
   async function receive({data}){
     if(!connected||typeof data?.id!=='string'||!/^[a-f0-9-]{36}$/.test(data.id))return
-    const {id,path,body,model}=data
+    const {id,path,body,model,effort}=data
     if(data.kind==='abort'){
-      if(id===active?.id)active.controller.abort()
+      active.get(id)?.abort()
       return
     }
     const reply=(status,body='{}')=>port.postMessage({kind:'reply',id,status,body})
     if(data.kind!=='request'||!routes.includes(path)||typeof body!=='string'||body.length>524288||
       (path!==routes[2]&&(body!=='{}'||model!==undefined))||
+      (effort!==undefined&&(provider!=='codex'||!model||!['none','minimal','low','medium','high','xhigh','max'].includes(effort)))||
       (model!==undefined&&(typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model))))return reply(400)
-    if(active)return reply(409)
+    if(active.has(id)||active.size>=3||active.size&&path!==routes[2])return reply(409)
     if(path===routes[2]){
       try{
         const rows=JSON.parse(body)
@@ -146,11 +162,11 @@ export function mountCompanion(){
     message.textContent=path===routes[2]?'Waiting for '+name+'…':'Checking '+name+'…'
     try{
       // The website never gets the list of profiles or chooses the local route.
-      const response=await run(path+suffix,body,model,id)
+      const response=await run(path+suffix,body,model,id,effort)
       const result=await response.text()
       if(connected)reply(response.status,result)
     }catch{if(connected)reply(503)}
-    finally{message.textContent='Connected. Close this window to disconnect.'}
+    finally{message.textContent=active.size?'Active requests · '+active.size:'Connected. Close this window to disconnect.'}
   }
   async function request(e){
     if(e.origin!==site||e.source!==caller||e.data?.kind!=='mygent-pair'||e.data.nonce!==nonce||
@@ -168,15 +184,19 @@ export function mountCompanion(){
     // Older companions expose only the system profile. Discovery is local,
     // after the opener handshake, and never starts a CLI or reads a quota.
     const selectable=new Set([''])
-    if(!agy)try{
-      const response=await run('/bridge/profiles')
+    if(agy){
+      profile.parentElement.firstChild.textContent='Google Antigravity CLI profile';
+      profile.options[0].textContent='Existing Antigravity profile';
+    }
+    try{
+      const response=await run(agy?'/bridge/agy-profiles':'/bridge/profiles')
       if(response.ok){
         const {profiles}=await response.json()
         if(Array.isArray(profiles)){
           for(const id of profiles){
             if(typeof id!=='string'||selectable.has(id)||selectable.size>=33)continue
-            if(id==='Mygent')selectable.add(id)
-            else if(/^p-[a-f0-9]{32}$/.test(id)){
+            if(!agy&&id==='Mygent')selectable.add(id)
+            else if((agy?/^a-[a-f0-9]{32}$/:/^p-[a-f0-9]{32}$/).test(id)){
               // Profile handles and the selected local route remain in this window.
               selectable.add(id)
               profile.add(new Option('Private account · '+id.slice(2,10),id))
@@ -198,7 +218,7 @@ export function mountCompanion(){
         suffix=profile.value?'/'+profile.value:''
         message.textContent='Waiting for '+name+'. Complete any requested sign-in in your browser.'
         try{
-          const login=agy?'/bridge/agy-login':suffix?'/bridge/profile-login'+suffix:'/bridge/login'
+          const login=agy?'/bridge/agy-login'+suffix:suffix?'/bridge/profile-login'+suffix:'/bridge/login'
           const response=await run(button.dataset.connect==='login'?login:routes[0]+suffix)
           const data=response.ok?await response.json():{}
           if(data.code==='profile-access'){

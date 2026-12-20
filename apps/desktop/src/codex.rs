@@ -24,7 +24,7 @@ try {
   } else {
   const details = {};
   const result = process.argv[1] === 'login' ? await loginCodex()
-    : await codex({listModels:process.argv[1]==='models',prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
+    : await codex({includeIdentity:!text,effort:process.env.MYGENT_CODEX_EFFORT,listModels:process.argv[1]==='models',prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
   console.log(JSON.stringify({result,...details}));
   }
 } catch (e) {
@@ -32,12 +32,21 @@ try {
 }
 "#
 );
-fn execute(input: &[u8], action: &str, selection: Option<&str>) -> std::io::Result<String> {
+fn execute(
+    input: &[u8],
+    action: &str,
+    selection: Option<&str>,
+    effort: Option<&str>,
+) -> std::io::Result<String> {
     let mut cmd = Command::new("node");
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     cmd.args(["--input-type=module", "-e", BRIDGE]);
     cmd.env_remove("MYGENT_CODEX_MODEL");
+    cmd.env_remove("MYGENT_CODEX_EFFORT");
+    if let Some(level) = effort {
+        cmd.env("MYGENT_CODEX_EFFORT", level);
+    }
     if let Some(model) = selection {
         cmd.env("MYGENT_CODEX_MODEL", model);
     }
@@ -91,6 +100,7 @@ pub fn handle(mut req: Request, addr: &str) {
             | "/bridge/login"
             | "/bridge/codex-models"
             | "/bridge/agy-login"
+            | "/bridge/agy-models"
             | "/bridge/agy-status"
             | "/bridge/agy-chat"
             | "/bridge/claude-open"
@@ -135,6 +145,7 @@ pub fn handle(mut req: Request, addr: &str) {
             "/bridge/login" => "login",
             "/bridge/codex-models" => "models",
             "/bridge/agy-login" => "agy-login",
+            "/bridge/agy-models" => "agy-models",
             "/bridge/agy-status" => "agy-status",
             "/bridge/agy-chat" => "agy-chat",
             "/bridge/claude-open" => "claude-open",
@@ -146,6 +157,23 @@ pub fn handle(mut req: Request, addr: &str) {
             .iter()
             .find(|h| h.field.equiv("X-Mygent-Model"))
             .map(|h| h.value.as_str().to_owned());
+        let effort = req
+            .headers()
+            .iter()
+            .find(|h| h.field.equiv("X-Mygent-Effort"))
+            .map(|h| h.value.as_str().to_owned());
+        if effort.as_deref().is_some_and(|level| {
+            req.url() != "/bridge/codex"
+                || selection.is_none()
+                || !matches!(
+                    level,
+                    "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+                )
+        }) {
+            drop(release);
+            let _ = req.respond(Response::empty(400));
+            return;
+        }
         if selection.as_ref().is_some_and(|id| {
             id.len() > 120
                 || !id.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -180,9 +208,10 @@ pub fn handle(mut req: Request, addr: &str) {
             prompt.append(&mut input);
             input = prompt;
         }
-        let output = execute(&input, action, selection.as_deref()).unwrap_or_else(|_| {
-            json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
-        });
+        let output = execute(&input, action, selection.as_deref(), effort.as_deref())
+            .unwrap_or_else(|_| {
+                json!({"error":"Перевірте встановлення Node.js і Codex CLI"}).to_string()
+            });
         // The next request can arrive as soon as the client sees the response.
         drop(release);
         send(req, output);

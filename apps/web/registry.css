@@ -1,4 +1,11 @@
 .module-registry{min-width:0;overflow-wrap:anywhere}
+.registry-counts,.registry-actions{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.registry-counts span{font-size:12px;border-radius:16px;padding:5px 10px;background:var(--panel);color:var(--muted)}
+.registry-counts span[data-state="Enabled"]{color:light-dark(#22653b,#82db98);background:color-mix(in srgb,#529962 15%,transparent)}
+.registry-counts :is([data-state="Error"],[data-state="Needs attention"]){color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent)}
+.module-registry .registry-actions button{font-size:13px;padding:6px 9px;margin:0}
+.registry-actions{padding-block:4px 10px}
+.module-registry output:empty{display:none}
 .registry-list{max-height:min(52dvh,500px);overflow:auto;padding-inline-end:6px;scrollbar-gutter:stable}
 .registry-list details{margin:0;min-width:0}
 .registry-list summary{cursor:pointer;padding:10px 6px;margin:0;text-align:left;color:var(--text)}

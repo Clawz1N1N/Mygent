@@ -1,0 +1,150 @@
+import Foundation
+import ZIPFoundation
+
+public enum GuestError: LocalizedError {
+    case package, manifest, file, missing
+
+    public var errorDescription: String? {
+        switch self {
+        case .package: return "Choose a single-app IPA up to 2 GiB with a readable executable entry."
+        case .manifest: return "The package has an invalid or oversized Info.plist."
+        case .file: return "Choose a regular test file up to 128 MiB."
+        case .missing: return "The selected profile no longer exists."
+        }
+    }
+}
+
+public struct GuestProfile: Codable, Sendable {
+    public let id: UUID
+    public let title: String
+    public let bundle: String
+    public let version: String
+    public let build: String
+    public let minimumOS: String
+    public let executable: String
+    public let hasCodeResources: Bool
+    public let hasProvisioningFile: Bool
+    public let created: Date
+
+    // No untrusted archive path is ever joined to a filesystem path. Only the root
+    // app's metadata is decompressed, with a bound independent of the ZIP headers.
+    static func inspect(_ ipa: URL, id: UUID) throws -> Self {
+        let archive = try Archive(url: ipa, accessMode: .read)
+        var manifest: Entry?
+        var entries = Set<String>()
+        for (index, entry) in archive.enumerated() {
+            guard index < 100_000 else { throw GuestError.package }
+            let path = entry.path
+            let parts = path.components(separatedBy: "/")
+            guard parts.count >= 3, parts[0] == "Payload", parts[1].hasSuffix(".app"),
+                  parts.count == 3 || (parts.count == 4 && parts[2] == "_CodeSignature") else { continue }
+            guard path.utf8.count <= 1024, entries.count < 16_384,
+                  entries.insert(path).inserted else { throw GuestError.package }
+            if entry.type != .file || entry.uncompressedSize == 0 {
+                entries.remove(path)
+                continue
+            }
+            if parts.count == 3 && parts[2] == "Info.plist" {
+                guard manifest == nil else { throw GuestError.package }
+                manifest = entry
+            }
+        }
+        let limit = 1_048_576
+        guard let manifest, manifest.uncompressedSize <= UInt64(limit),
+              manifest.compressedSize <= UInt64(2 * limit) else { throw GuestError.manifest }
+        var data = Data()
+        let crc = try archive.extract(manifest, bufferSize: Int(16_384)) { chunk in
+            guard chunk.count <= limit - data.count else { throw GuestError.manifest }
+            data.append(chunk)
+        }
+        guard UInt64(data.count) == manifest.uncompressedSize, crc == manifest.checksum,
+              let info = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+                as? [String: Any], info["CFBundlePackageType"] as? String == "APPL"
+        else { throw GuestError.manifest }
+        func field(_ key: String) -> String? {
+            guard let value = info[key] as? String, !value.isEmpty, value.utf8.count <= 256,
+                  value.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+            return value
+        }
+        guard let bundle = field("CFBundleIdentifier"),
+              bundle.range(of: #"^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$"#, options: .regularExpression) != nil,
+              let executable = field("CFBundleExecutable"), !executable.contains("/"),
+              !executable.contains("\\"), ![".", "..", "Info.plist"].contains(executable)
+        else { throw GuestError.manifest }
+        let prefix = String(manifest.path.dropLast("Info.plist".count))
+        guard entries.contains(prefix + executable) else { throw GuestError.package }
+        return Self(id: id, title: field("CFBundleDisplayName") ?? field("CFBundleName") ?? bundle,
+                    bundle: bundle, version: field("CFBundleShortVersionString") ?? "—",
+                    build: field("CFBundleVersion") ?? "—", minimumOS: field("MinimumOSVersion") ?? "—",
+                    executable: executable,
+                    hasCodeResources: entries.contains(prefix + "_CodeSignature/CodeResources"),
+                    hasProvisioningFile: entries.contains(prefix + "embedded.mobileprovision"),
+                    created: Date())
+    }
+}
+
+/// One private directory per import, even for two versions of the same app.
+/// These are Mygent test fixtures, never the installed app's sandbox.
+public actor GuestLibrary {
+    private let root: URL
+    private let fm = FileManager.default
+    public init(root: URL) { self.root = root }
+    private func directory(_ id: UUID) -> URL { root.appendingPathComponent(id.uuidString) }
+
+    public func profiles() throws -> [GuestProfile] {
+        if !fm.fileExists(atPath: root.path) { return [] }
+        return try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .compactMap { url -> GuestProfile? in
+                guard let id = UUID(uuidString: url.lastPathComponent),
+                      let data = try? Data(contentsOf: url.appendingPathComponent("profile.json")),
+                      let item = try? JSONDecoder().decode(GuestProfile.self, from: data), item.id == id
+                else { return nil }
+                return item
+            }.sorted { $0.created > $1.created }
+    }
+
+    private func copy(_ pickerURL: URL, to destination: URL, ipa: Bool) throws {
+        let access = pickerURL.startAccessingSecurityScopedResource()
+        defer { if access { pickerURL.stopAccessingSecurityScopedResource() } }
+        let values = try pickerURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size <= (ipa ? 2048 : 128) * 1024 * 1024
+        else { throw ipa ? GuestError.package : GuestError.file }
+        try fm.copyItem(at: pickerURL, to: destination)
+    }
+
+    public func importPackage(_ selected: URL) throws -> GuestProfile {
+        guard selected.pathExtension.lowercased() == "ipa" else { throw GuestError.package }
+        var privateRoot = root
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try privateRoot.setResourceValues(values)
+        let id = UUID()
+        let stage = root.appendingPathComponent(".import-\(id.uuidString)")
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: stage) }
+        let ipa = stage.appendingPathComponent("Guest.ipa")
+        try copy(selected, to: ipa, ipa: true)
+        let item = try GuestProfile.inspect(ipa, id: id)
+        try JSONEncoder().encode(item).write(to: stage.appendingPathComponent("profile.json"))
+        try fm.createDirectory(at: stage.appendingPathComponent("Files"), withIntermediateDirectories: false)
+        try fm.moveItem(at: stage, to: directory(id))
+        return item
+    }
+
+    public func package(_ id: UUID) -> URL { directory(id).appendingPathComponent("Guest.ipa") }
+    public func files(_ id: UUID) throws -> [URL] {
+        try fm.contentsOfDirectory(at: directory(id).appendingPathComponent("Files"),
+                                   includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+    public func addFile(_ selected: URL, to id: UUID) throws {
+        guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
+        let name = selected.lastPathComponent
+        guard !name.isEmpty, ![".", ".."].contains(name), !name.contains("/"),
+              name.rangeOfCharacter(from: .controlCharacters) == nil else { throw GuestError.file }
+        let destination = directory(id).appendingPathComponent("Files").appendingPathComponent(name)
+        try copy(selected, to: destination, ipa: false)
+    }
+    public func remove(_ id: UUID) throws { try fm.removeItem(at: directory(id)) }
+}

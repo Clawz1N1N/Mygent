@@ -33,12 +33,12 @@ const checking=new Map();
 const profileKey=(provider,profile)=>provider+'/'+(profile||'');
 export function readSubscription(provider,profile) {
   if(!isSubscription(provider)||(profile&&!/^[a-zA-Z0-9_-]{1,40}$/.test(profile)))throw Error();
-  const url=provider==='copilot'?'/bridge/copilot-status':provider==='antigravity'?'/bridge/agy-status':'/bridge/status'+(profile?'/'+profile:'');
+  const url=(provider==='copilot'?'/bridge/copilot-status':provider==='antigravity'?'/bridge/agy-status':'/bridge/status')+(profile?'/'+profile:'');
   const key=profileKey(provider,profile);
   if(!checking.has(key)) {
     const check=subscriptionFetch(url,{
       method:'POST',headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
-      body:'{}',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(15000),
+      body:'{}',redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(32000),
     }).then(async response=>({
       busy:response.status===409,
       status:response.ok&&(await response.json()).result,
@@ -194,7 +194,7 @@ async function browserAnswer(messages, signal, emit) {
 const levels = ['auto','off','minimal','low','medium','high','xhigh','max'];
 export function reasoningOptions(account) {
   if (!account.reasoningLevels?.length) return levels;
-  return levels.filter(level => level === 'auto' || account.reasoningLevels.includes(level));
+  return levels.filter(level => level === 'auto' ? !account.variants : account.reasoningLevels.includes(level));
 }
 
 function configureRequest(account, body, output) {
@@ -237,8 +237,8 @@ async function attempt({account, worker, history, image, media, extraInput, inpu
       throw new ProviderError('Use the Mygent subscription host on this computer.');
     if (account.cliProfile && !/^[a-zA-Z0-9_-]{1,40}$/.test(account.cliProfile))
       throw new ProviderError('Invalid CLI profile ID.');
-    path = provider==='copilot'?'/bridge/copilot-chat':provider === 'antigravity' ? '/bridge/agy-chat' :
-      account.cliProfile ? '/bridge/codex/' + account.cliProfile : '/bridge/codex';
+    path = (provider==='copilot'?'/bridge/copilot-chat':provider === 'antigravity' ? '/bridge/agy-chat':'/bridge/codex') +
+      (account.cliProfile ? '/'+account.cliProfile : '');
     const check=checking.get(profileKey(provider,account.cliProfile));
     if(check)await check.catch(()=>{});
   } else if (!['browser', 'local-hf'].includes(provider)) {
@@ -284,10 +284,17 @@ async function attempt({account, worker, history, image, media, extraInput, inpu
     // Resolve the display name locally, never expose account credentials.
     if(typeof window!=='undefined')window.dispatchEvent(new CustomEvent('mygent:model-in-use',{detail:{id:account.id,worker}}));
     if (isSubscription(provider)) {
-      const customModel=model&&model!==preset.model
-      if(customModel&&!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model))throw new ProviderError('Invalid subscription model ID.')
+      // Budgets and history use the stable model family. Only the CLI
+      // receives the exact catalog token for the selected effort.
+      const requested=provider==='antigravity'&&account.variants?account.variants[account.reasoning]:model;
+      const customModel=model&&model!==preset.model;
+      if(customModel&&(typeof requested!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(requested)))
+        throw new ProviderError('Refresh this subscription’s model list and choose a supported reasoning level.');
+      const effort=provider==='codex'&&customModel&&account.reasoning!=='auto'&&
+        account.reasoningLevels?.includes(account.reasoning)?(account.reasoning==='off'?'none':account.reasoning):undefined;
       const response = await subscriptionFetch(path, {method:'POST', redirect:'error', credentials:'omit',
-        headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1',...(customModel?{'X-Mygent-Model':model}:{})},
+        headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1',...(customModel?{'X-Mygent-Model':requested}:{}),
+          ...(effort?{'X-Mygent-Effort':effort}:{})},
         body:JSON.stringify(history), signal, cache:'no-store'});
       if (!response.ok) {
         rejected = true;

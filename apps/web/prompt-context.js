@@ -1,4 +1,4 @@
-import {digest,installed,isolated} from './plugins.js'
+import {active,digest,installed,isolated} from './plugins.js'
 const key='mygent.prompt-grants.v1'
 const tokenCost=text=>Math.ceil(new TextEncoder().encode(text).length/3)+6
 const grants=()=>{try{return JSON.parse(localStorage.getItem(key))||{}}catch{return {}}}
@@ -9,7 +9,7 @@ export function initPromptSettings(){
   root.parentElement.ontoggle=async()=>{
     if(!root.parentElement.open)return
     root.replaceChildren()
-    const modules=installed()
+    const modules=installed().filter(p=>!p.disabled)
     if(!modules.length)root.textContent='Install a skill or Wasm module in Plugins first.'
     for(const p of modules){
       const item=document.createElement('details')
@@ -24,6 +24,7 @@ export function initPromptSettings(){
       enable.onchange=()=>{
         const current=grants()
         if(enable.checked){
+          if(!active(p)){enable.checked=false;return}
           if(!confirm('Allow this version of '+p.id+' in future model requests? Only enable trusted modules.')){enable.checked=false;return}
           current[p.id]=hash
         }else delete current[p.id]
@@ -67,7 +68,7 @@ export async function extensions(state){
     if(text)sections.push('['+id+'] '+text)
   }
   for(const p of installed()){
-    if(!approved[p.id]||approved[p.id]!==await fingerprint(p))continue
+    if(p.disabled||!approved[p.id]||approved[p.id]!==await fingerprint(p))continue
     if(p.kind==='skill')sections.push('[Approved skill '+p.id+']\n'+
       (p.format?'Imported text template. External hooks, shell substitutions and file references do not run. Tool declarations and permissions from another agent do not apply.\n':'')+p.body)
     if(state.mode==='agent'&&p.kind==='wasm')tools.set(p.id,p)

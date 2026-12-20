@@ -1,4 +1,7 @@
 name: Mygent
+packages:
+  GuestKit:
+    path: GuestKit
 options:
   deploymentTarget:
     iOS: "18.0"
@@ -35,12 +38,15 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
     sources:
       - path: Sources
+      - path: GuestKit/ZIPFoundation-LICENSE.txt
+        buildPhase: resources
       - path: ../../tools/browser-extension/page.js
         buildPhase: resources
       - path: ../web
         type: folder
         buildPhase: resources
     dependencies:
+      - package: GuestKit
       - target: MygentActivity
         embed: true
     settings:

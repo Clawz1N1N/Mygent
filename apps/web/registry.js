@@ -1,5 +1,5 @@
 import {builtins} from './kernel.js'
-import {installed} from './plugins.js'
+import {checkPackage,installed,setEnabled,uninstall} from './plugins.js'
 import {supportsNativeModels} from './mobile.js'
 import {peersOnline} from './direct.js'
 import {presets} from './providers.js'
@@ -42,9 +42,9 @@ function features(kernelReady){
   add('files','Workspace files and terminal','file-tools.js, composer-tools.js','Private project files or a folder opened by the user. Permissions follow the active chat.')
   add('prompts','Prompt composition and context','prompt-context.js','Trusted plugin instructions, selected notes and recent turns.')
   add('parallel','Parallel conversations','parallel.js, participants.js','Messages between approved participants.')
-  add('ios-lab','iOS test tools','ios-lab.js','Approved tests with an available companion.')
+  add('ios-lab','iOS test tools','ios-lab.js','Review and run native UI checks in the Mygent library. External tests use a companion.')
   add('wda','WebDriverAgent · iOS','ios-lab.js','Requires a separately signed WebDriverAgentRunner. Local, approved test actions only.',native&&device==='iOS'?'iOS host':'iOS or paired Mac required')
-  add('livecontainer','LiveContainer · iOS','ios-lab.js','Open a user-selected guest through the installed LiveContainer application.',native&&device==='iOS'?'iOS host':'iOS required')
+  add('livecontainer','LiveContainer · iOS','ios-lab.js','Inspect a selected package and manage guest profile data locally. External guest launch requires LiveContainer.',native&&device==='iOS'?'iOS host':'iOS required')
   add('ios-files','iOS folder access','ios-files.js','Folders selected in the iOS document picker.',native&&device==='iOS'?'iOS host':'iOS required')
   add('android-files','Android folder access','android-files.js','Folders selected through the Android document picker.',native&&device==='Android'?'Android host':'Android required')
   add('android-control','Android app testing','mobile.js','Reviewed testing on selected Android development apps.',native&&device==='Android'?'Android host':'Android required')
@@ -62,7 +62,8 @@ function features(kernelReady){
   add('skills','Skill learning','learning.js','Creates skill drafts for review.')
   add('commands','Local commands','local.js','Text and explicitly attached files, subject to kernel permissions.')
   add('plugins','Plugin manager','plugins.js, plugin-worker.js, registry.js, agent-import.js, agent-packages.js, agent-archive.js','Local package storage and optional pinned GitHub imports.')
-  add('workflow','Agent and team workflows','workflow.js, workboard.js','Selected model profiles and supplied context.')
+  add('market','Plugin Market','market.js','Public GitHub projects tagged mygent. Only reviewed plugins can be installed.')
+  add('workflow','Agent and team workflows','workflow.js, workboard.js, handoffs.js','Selected model profiles and supplied context.')
   add('permissions','Agent permissions','permissions.js','Local per-chat review rules for approved workspaces and commands.')
   add('profiles','Model profiles','accounts.js, providers.js','Configured providers and model requests.',
     enabled==null?'Bundled':count(enabled,'enabled profile'),{integrations:presets.map(p=>p.label)})
@@ -75,7 +76,7 @@ function features(kernelReady){
       models==null?'Bundled':count(models,'installed model'))
   add('dispatcher','Local dispatcher','dispatcher.js, dispatcher-core.js','Selected local model, tasks and recovery decisions.',
     has('#openDispatcher')?.dataset.active==='true'?'Configured':'No active dispatcher')
-  add('budgets','Request and token limits','budgets.js, budgets-ledger.js','Local counters and reservations.',ready(globalThis.indexedDB))
+  add('budgets','Request and token limits','budgets.js, budgets-ledger.js, model-limits.js','Local counters and reservations.',ready(globalThis.indexedDB))
   add('usage','Token history and quotas','usage-ui.js, usage.js','Saved usage counters and requested subscription status.')
   add('media','Media inputs','media-input.js','Selected attachments for compatible model requests.')
   add('speech','Offline voice transcription','speech.js, speech-capture.js, speech-model.js, speech-worker.js, speech-runtime.js, speech-onnx.js, speech-runtime.wasm',
@@ -124,7 +125,9 @@ export function inventory(){
       const hash=/^[a-f0-9]{64}$/.test(pkg.hash)?pkg.hash:null
       const valid=hash&&typeof (wasm?pkg.binary:pkg.body)==='string'
       rows.push({id:pkg.id,label:pkg.id,group:'Installed plugins',kind:pkg.kind,removable:true,
-        source:'Local package store',status:valid?'Installed':'Incomplete metadata',hash,api:1,
+        source:typeof pkg.source==='string'?pkg.source:'Local package store',
+        status:!valid?'Needs attention':pkg.disabled?'Disabled':'Enabled',hash,api:1,disabled:!!pkg.disabled,
+        repository:pkg.repository,subfolder:pkg.subfolder,
         permissions:wasm?['env.memory (32 pages)']:[],
         access:wasm?'Isolated text transformation. No other host imports.':'Instruction text. No executable code.'})
     }
@@ -159,7 +162,7 @@ function details(row){
   if(row.permissions)field('Permissions',row.permissions.join(', ')||'None requested')
   if(row.access)field('Access',row.access)
   if(row.integrations)field('Adapters',row.integrations.join(', '))
-  field('Management',row.removable?'Remove in the Plugins section below.':'Included with Mygent · cannot be removed separately.')
+  if(!row.removable)field('Management','Included with Mygent · cannot be removed separately.')
   card.append(summary,fields)
   return card
 }
@@ -176,17 +179,97 @@ export function mountRegistry(root,{webPeers}={}){
   filter.placeholder='Find a module or adapter'
   filter.setAttribute('aria-label','Filter modules')
   const list=element('div',undefined,'registry-list')
-  box.append(heading,description,filter,list)
+  const counts=element('div',undefined,'registry-counts')
+  const report=element('output')
+  report.setAttribute('aria-live','polite')
+  box.append(heading,description,filter,counts,report,list)
   root.append(box)
   const listeners=new AbortController()
   const dispose=()=>{listeners.abort();box.remove()}
   activeRoots.set(root,dispose)
+  const health=new Map()
+  const label=(en,uk)=>document.documentElement.lang.startsWith('uk')?uk:en
+  function control(parent,title,action){
+    const button=element('button',title)
+    button.type='button'
+    button.onclick=async()=>{
+      button.disabled=true
+      try{await action()}catch(error){report.textContent=error.message}
+      finally{button.disabled=false}
+    }
+    parent.append(button)
+  }
+  function notify(){
+    dispatchEvent(new Event('mygent:plugin-installed'))
+    refresh()
+  }
+  function enable(rows,value){
+    const ids=rows.filter(item=>item.disabled===value).map(item=>item.id)
+    if(!ids.length)return
+    if(!value&&!confirm(label('Disable and revoke prompt approvals for ','Вимкнути та скасувати дозволи для ')+ids.join(', ')+'?'))return
+    setEnabled(ids,value)
+    report.textContent=value?label('Enabled for manual use. Prompt approvals remain off.','Увімкнено для ручного запуску. Дозволи для промптів не відновлено.'):
+      label('Disabled and previous prompt approvals revoked.','Вимкнено, попередні дозволи скасовано.')
+    notify()
+  }
+  async function check(items){
+    const current=installed()
+    let issues=0
+    for(const item of items){
+      const pkg=current.find(p=>p.id===item.id&&p.hash===item.hash)
+      if(!pkg){issues++;continue}
+      report.textContent=label('Checking ','Перевірка ')+pkg.id
+      try{
+        const message=await checkPackage(pkg)
+        const attention=pkg.kind==='skill'&&!pkg.payloadHash
+        health.set(pkg.id,{hash:pkg.hash,message,attention})
+        if(attention)issues++
+      }catch(error){
+        health.set(pkg.id,{hash:pkg.hash,message:error.message,error:true})
+        issues++
+      }
+    }
+    report.textContent=label('Checked ','Перевірено ')+items.length+label(' · Needs attention ',' · Потребують уваги ')+issues
+    refresh()
+  }
+  function manage(card,item){
+    const row=element('div',undefined,'registry-actions')
+    const result=health.get(item.id)
+    if(result&&result.hash===item.hash){
+      card.append(element('p',result.message))
+    }
+    control(row,item.disabled?label('Enable','Увімкнути'):label('Disable','Вимкнути'),()=>enable([item],item.disabled))
+    control(row,label('Check health','Перевірити'),()=>check([item]))
+    control(row,item.repository?label('Review update','Переглянути оновлення'):label('Import update','Імпортувати оновлення'),
+      ()=>root.dispatchEvent(new CustomEvent('mygent:review-plugin',{detail:item})))
+    control(row,label('Remove','Видалити'),()=>{
+      if(!confirm(label('Remove ','Видалити ')+item.id+'?'))return
+      uninstall(item.id)
+      health.delete(item.id)
+      report.textContent=label('Removed ','Видалено ')+item.id
+      notify()
+    })
+    card.append(row)
+  }
   function refresh(){
     if(listeners.signal.aborted)return
     const states=new Map([...list.querySelectorAll('details')].map(d=>[d.dataset.module,d.open]))
     const scroll=list.scrollTop
     const needle=filter.value.trim().toLowerCase()
-    const rows=inventory().filter(r=>[r.id,r.label,r.kind,r.source,r.status,...r.integrations||[]]
+    const modules=inventory()
+    const summary=new Map()
+    for(const item of modules.filter(r=>r.removable)){
+      const result=health.get(item.id)
+      if(result&&result.hash===item.hash&&(result.error||result.attention))item.status=result.error?'Error':'Needs attention'
+      summary.set(item.status,(summary.get(item.status)||0)+1)
+    }
+    counts.replaceChildren()
+    for(const [name,total] of summary){
+      const badge=element('span',name+' · '+total)
+      badge.dataset.state=name
+      counts.append(badge)
+    }
+    const rows=modules.filter(r=>[r.id,r.label,r.kind,r.source,r.status,...r.integrations||[]]
       .some(s=>s.toLowerCase().includes(needle)))
     list.replaceChildren()
     for(const group of ['Installed plugins','Kernel modules','Bundled features']){
@@ -196,8 +279,16 @@ export function mountRegistry(root,{webPeers}={}){
       section.dataset.module=group
       section.open=!!needle||(states.get(group)??true)
       section.append(element('summary',group+' · '+items.length))
+      if(group==='Installed plugins'&&items.length>1){
+        const actions=element('div',undefined,'registry-actions')
+        control(actions,label('Check listed','Перевірити перелічені'),()=>check(items))
+        if(items.some(item=>item.disabled))control(actions,label('Enable listed','Увімкнути перелічені'),()=>enable(items,true))
+        if(items.some(item=>!item.disabled))control(actions,label('Disable listed','Вимкнути перелічені'),()=>enable(items,false))
+        section.append(actions)
+      }
       for(const item of items){
         const card=details(item)
+        if(item.removable)manage(card,item)
         card.open=states.get(item.id)??false
         section.append(card)
       }

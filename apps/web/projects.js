@@ -83,7 +83,7 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
     }
     const loose=filtered.filter(c=>!c.projectId||!project(c.projectId))
     if(loose.length)list.append(node('small',t('looseChats'),'loose'),...loose.map(row))
-    if(!list.childElementCount)list.append(node('small',query?'No matches':'Create a project with +'))
+    if(!list.childElementCount)list.append(node('small',document.documentElement.lang==='uk'?(query?'Нічого не знайдено':'Створіть проєкт кнопкою +'):(query?'No matches':'Create a project with +')))
     if(!$('chat').hidden)$('title').textContent=[project()?.name,active()?.title??t('new')].filter(Boolean).join('  /  ')
   }
   function edit(p){

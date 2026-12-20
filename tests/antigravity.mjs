@@ -157,3 +157,49 @@ test('Mobile provider strip verifies enabled profiles on reload and retries quot
   await chip.filter({hasText:'Week 84% left'}).waitFor()
   assert.deepEqual(actions,['login','models','status','status','status'])
 })
+
+test('Private Antigravity operations use one isolated CLI home and carry identity through a failed quota check', async()=>{
+  const home='fixture-home'
+  const calls=[]
+  const execute=async(args,input,cwd,signal,env)=>{
+    calls.push(args)
+    assert.equal(env.HOME,home)
+    assert.equal(env.USERPROFILE,home)
+    assert.equal(env.APPDATA,home)
+    assert.equal(env.XDG_CONFIG_HOME,home)
+    if(args[0]==='usage')throw Error('unavailable')
+    if(args[0]==='models')return 'model-low\tModel Low'
+    if(args[0]==='login')return 'Signed in as fixture@example.org (Google Account).'
+    return JSON.stringify({event:'result',result:{status:'SUCCESS',response:'ok'}})
+  }
+  for(const action of ['login','status','models','chat']){
+    const {result}=await antigravity({action,home,execute,prompt:'fixture'})
+    if(action==='status'||action==='login')assert.equal(result.displayName,'fixture@example.org')
+    if(action==='status')assert.equal(result.quotaUnavailable,true)
+    if(action==='models')assert.deepEqual(result.models,['model-low'])
+    if(action==='chat')assert.equal(result,'ok')
+  }
+  assert.ok(calls.at(-1).includes('--no-server'))
+})
+
+test('Three agents may share one subscription. Profile mutation stays exclusive until the last response', {timeout:12000}, async t=>{
+  const pending=[]
+  const wait=()=>new Promise(resolve=>pending.push(resolve))
+  const server=await serve({port:0,invoke:wait,agy:wait})
+  t.after(()=>{for(const finish of pending)finish('cleanup');server.close()})
+  const origin='http://127.0.0.1:'+server.address().port
+  const post=(path,chat=true)=>fetch(origin+'/bridge/'+path,{method:'POST',
+    headers:{Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
+    body:chat?'[{"role":"user","content":"test"}]':'{}'})
+  for(const provider of ['codex','agy-chat']){
+    const attempts=[post(provider),post(provider),post(provider)]
+    await t.waitFor(()=>assert.equal(pending.length,3))
+    assert.equal((await post(provider)).status,409)
+    pending.shift()('first')
+    await Promise.race(attempts)
+    assert.equal((await post(provider==='codex'?'login':'agy-login',false)).status,409)
+    pending.shift()('second')
+    pending.shift()('third')
+    assert.deepEqual((await Promise.all(attempts)).map(r=>r.status),[200,200,200])
+  }
+})

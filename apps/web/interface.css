@@ -1,0 +1,126 @@
+/* Shared controls for the desktop shell, installed app and browser. */
+:root{--quiet:color-mix(in srgb,var(--muted) 9%,transparent);--edge:color-mix(in srgb,var(--text) 11%,transparent);--motion:cubic-bezier(.2,.8,.2,1)}
+@media not (forced-colors:active){
+ *{scrollbar-width:none!important}
+ *::-webkit-scrollbar{display:none;width:0;height:0}
+}
+dialog{border:1px solid var(--edge);border-radius:22px;padding:22px;color:var(--text);background:var(--bg)}
+dialog :is(h2,h3){letter-spacing:-.025em;font-weight:600}
+dialog hr{border:0;border-top:1px solid var(--edge);margin-block:15px}
+dialog :is(label,summary){font-size:13px;font-weight:500}
+dialog :is(input:not([type=checkbox],[type=radio],[type=range]),select,textarea),#workboard select{
+  min-width:0;border:1px solid var(--edge);background-color:var(--quiet);color:var(--text);border-radius:10px;
+  padding:9px 12px;line-height:1.45;font:inherit;max-width:100%;text-overflow:ellipsis
+}
+dialog :is(input,textarea,select):focus-visible{outline:2px solid color-mix(in srgb,var(--accent) 65%,transparent);outline-offset:1px}
+dialog :is(input,select):hover:not(:disabled){border-color:color-mix(in srgb,var(--text) 28%,transparent)}
+dialog input[type=checkbox]{accent-color:var(--accent);cursor:pointer}
+dialog button:not(.icon,.primary):hover{background:var(--hover)}
+dialog select,#workboard select{cursor:pointer}
+@supports (appearance:base-select){
+ :is(dialog,#workboard) select:not([multiple]),:is(dialog,#workboard) select:not([multiple])::picker(select){appearance:base-select}
+ :is(dialog,#workboard) select::picker(select){
+   border:1px solid var(--edge);background:var(--card);color:var(--text);border-radius:14px;box-shadow:0 12px 32px #0003;
+   padding:5px;margin-block:5px;max-height:min(40dvh,360px);max-width:calc(100dvw - 24px);overscroll-behavior:contain
+ }
+ :is(dialog,#workboard) select option{padding:9px 12px;border-radius:9px;cursor:pointer;font-size:14px;overflow-wrap:anywhere;white-space:normal}
+ :is(dialog,#workboard) select option:is(:hover,:focus-visible){background:var(--hover);outline:none}
+ :is(dialog,#workboard) select option:checked{background:var(--tint);color:var(--accent);font-weight:600}
+ :is(dialog,#workboard) select::picker-icon{color:var(--muted);font-size:11px;align-self:center}
+}
+#settings{width:min(96%,1040px);padding:0}
+#settings>.row{padding:18px 24px;border-bottom:1px solid var(--edge)}
+#settingsTitle{font-size:19px;margin:0}
+#settings .settingsLayout{margin:0;gap:0}
+#settings .settingsNav{padding:16px 12px;background:var(--panel);font-size:14px}
+#settings .settingsNav button{font-size:14px;padding:10px 12px;gap:12px}
+#settings .settingsNav button.active{color:var(--accent);font-weight:600}
+#settings .settingsContent{padding:18px 24px 28px}
+#settings .modelTabs{padding:4px;top:0;z-index:2;box-shadow:0 -14px 0 6px var(--bg)}
+#settings .modelTabs button{min-height:34px;font-size:14px}
+#settings .modelTabs [aria-selected=true]{background:var(--card);color:var(--text);box-shadow:0 1px 5px #0002}
+#voiceSettings{line-height:1.6}
+#voiceSettings>label{display:grid;grid-template-columns:minmax(120px,1fr) minmax(120px,1.6fr);align-items:center;gap:12px;padding-block:12px;border-bottom:1px solid var(--edge);margin:0}
+#voiceSettings>label select{margin:0}
+#voiceSettings>details{margin-top:18px;background:var(--card);border:1px solid var(--edge);border-radius:14px;padding:16px}
+#voiceSettings>p,#voiceSettings>small{color:var(--muted);font-size:13px}
+#voiceSettings>button{margin-block:14px}
+#oauthOptions .oauthCard{padding:18px;margin-block:14px;gap:10px 14px;border-color:var(--edge);border-radius:16px}
+#oauthOptions .linkedProfile{padding:12px 14px;background:var(--bg);border:1px solid var(--edge);border-radius:13px}
+#oauthOptions .linkedProfile>.row strong{font-weight:600;color:var(--text)}
+#oauthOptions .linkedProfile>.row button:hover{color:var(--text)}
+#oauthOptions .subscriptionCatalog{padding:0;max-height:none;overflow:visible}
+#oauthOptions .subscriptionCatalog>summary{background:none;position:static;color:var(--muted);padding:8px 0}
+#oauthOptions .subscriptionModel{gap:6px 14px;padding-block:12px;border-color:var(--edge)}
+#oauthOptions .subscriptionModel>button{padding-inline:0;font-weight:600}
+:is(#accounts,#oauthOptions) .modelEffort{grid-column:1/2;display:flex;flex-wrap:wrap;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+:is(#accounts,#oauthOptions) .modelEffort select{padding:5px 8px;margin:0;width:auto;background:var(--quiet);font-size:13px;color:var(--text)}
+#accounts .apiModel{flex-wrap:wrap;border-bottom:1px solid var(--edge);padding-block:12px}
+#accounts .apiModel>.modelLimits{flex-basis:100%}
+:is(#accounts,#oauthOptions) .modelLimits{grid-column:2/-1;min-width:0;text-align:end}
+:is(#accounts,#oauthOptions) .modelLimits[open]{grid-column:1/-1;padding:10px 12px;background:var(--quiet);border-radius:12px}
+:is(#accounts,#oauthOptions) .modelLimits summary{position:static;font-size:12px;background:none;padding:6px 4px;color:var(--accent);cursor:pointer}
+:is(#accounts,#oauthOptions) .modelLimits>div{display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) auto;gap:10px;align-items:end;text-align:start}
+:is(#accounts,#oauthOptions) .modelLimits label{display:grid;gap:4px;font-size:12px;min-width:0;margin:0}
+:is(#accounts,#oauthOptions) .modelLimits :is(select,input,button){margin:0;width:100%;font-size:13px;min-height:36px;padding:6px 9px;height:auto;border-radius:8px}
+:is(#accounts,#oauthOptions) .modelLimits button{background:var(--text);color:var(--bg);justify-content:center}
+:is(#accounts,#oauthOptions) .modelLimits small{grid-column:1/-1;font-variant-numeric:tabular-nums}
+#feed .parallelTurn{display:block;text-align:start;border:1px solid var(--edge);border-inline-start:3px solid var(--speaker);margin:12px 0;padding:14px 16px;border-radius:4px 14px 14px 4px;background:color-mix(in srgb,var(--speaker) 5%,var(--bg))}
+#feed .parallelTurn strong,#feed .turnByline.modelMessage{display:block;color:color-mix(in srgb,var(--speaker) 66%,var(--text));font-size:13px;margin-bottom:6px}
+#feed .user{margin-inline-start:auto}
+#feed .assistant{margin-inline-end:auto}
+#mcpManager{width:min(94vw,820px)}
+#mcpManager>pre:empty{display:none}
+#mcpManager .serverCard{padding:16px 18px;margin-block:12px;background:var(--card);border-radius:16px;border:1px solid var(--edge);overflow-wrap:anywhere}
+.serverCard>.row{flex-wrap:wrap}
+.serverCard>.row>strong{flex:1;min-width:100px}
+.serverCard .serverHealth{font-size:12px;color:var(--muted);background:var(--quiet);padding:4px 9px;border-radius:16px}
+.serverCard[data-state=connected] .serverHealth{color:light-dark(#007455,#77dcbc);background:#1baa7517}
+.serverCard[data-state=error] .serverHealth{color:light-dark(#af321f,#ff9387);background:#ea544017}
+.serverCard>small{display:block;margin:5px 0}
+.serverCard pre{max-height:160px;overflow:auto}
+.serverCard>button{display:inline-flex}
+#rail #connections .workspaceFlyout{box-shadow:inset 0 1px var(--edge);background:var(--quiet);border:0}
+#rail .panelToggle[aria-expanded=true]+.panelOpen svg{transform:rotate(180deg)}
+#rail #connections .flyoutRows>*+*{border-color:var(--edge)}
+@media(min-width:781px) and (min-height:530px){
+ #settings .settingsLayout{grid-template-columns:202px minmax(0,1fr);height:min(710px,88dvh - 80px)}
+}
+@media(max-width:780px){
+ #settings .settingsNav{padding:8px;gap:4px}
+ #settings .settingsNav button{font-size:13px;padding:7px 9px}
+ #settings .settingsNav hr{display:none}
+ #settings .settingsContent{padding:12px}
+ #oauthOptions .oauthCard{padding:12px;gap:8px}
+ :is(#accounts,#oauthOptions) .modelLimits>div{grid-template-columns:1fr 1fr}
+ :is(#accounts,#oauthOptions) .modelLimits,.subscriptionModel .modelEffort{grid-column:1/-1}
+ :is(#accounts,#oauthOptions) .modelLimits{text-align:start}
+ #voiceSettings>label{grid-template-columns:minmax(0,1fr)}
+}
+@keyframes enterSurface{from{opacity:0;translate:0 6px}to{opacity:1;translate:0 0}}
+@media(prefers-reduced-motion:no-preference){
+ :is(dialog[open],#workboard,.settingsContent>[data-screen],.serverCard,#composerChoices,.providerPanel,#composerMenu,[role=menu],.parallelTurn){animation:enterSurface .32s var(--motion)}
+ dialog[open]::backdrop{animation:mygentFade .32s var(--motion)}
+ select::picker(select){animation:enterSurface .22s var(--motion)}
+ #rail .panelOpen svg{transition:transform .3s var(--motion)}
+ #rail .workspaceFlyout{animation:none}
+ details::details-content{interpolate-size:allow-keywords;block-size:0;opacity:0;overflow:clip;transition:block-size .28s var(--motion),opacity .24s,content-visibility .28s allow-discrete}
+ details[open]::details-content{block-size:auto;opacity:1}
+}
+
+#oauthOptions .subscriptionModel>button{text-align:start;min-width:0;overflow-wrap:anywhere}
+#oauthOptions .subscriptionModel>.modelLimits button{width:auto;justify-self:end}
+#oauthOptions .modelLimits select{max-width:100%;min-width:0}
+#oauthOptions .modelLimits input[type=number]{width:100%;min-width:0}
+#oauthOptions .modelLimits>div>label{display:grid}
+#oauthOptions .linkedProfile>.row{display:flex;align-items:center}
+#oauthOptions .linkedProfile>.row>strong{overflow-wrap:anywhere;white-space:normal}
+#oauthOptions .subscriptionModel>.modelEffort{grid-column:1/2}
+@media(max-width:640px){
+ #oauthOptions .linkedProfile{padding:10px}
+ #oauthOptions .subscriptionModel>.modelEffort{grid-column:1/-1}
+ #oauthOptions .subscriptionModel>.modelLimits{grid-column:1/-1}
+ #oauthOptions .subscriptionModel>.modelLimits>div{display:flex;flex-direction:column;align-items:stretch}
+ #oauthOptions .subscriptionModel>.modelLimits button{width:100%}
+ #oauthOptions .linkedProfile>.row>strong{flex-basis:100%}
+}

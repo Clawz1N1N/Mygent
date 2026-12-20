@@ -133,12 +133,17 @@ export function initWorkboard(route,usage,idle){
       if(planning)throw Error('Wait for planning or stop it.')
       if(!editing)return null
       const all=profiles()
-      const routes=jobs.map(j=>j.chain.filter(s=>s.enabled).map((s,i)=>{
+      const defaults=route()
+      if(jobs.length===1&&!jobs[0].goal.trim()&&!jobs[0].chain.length)return null
+      const routes=jobs.map(j=>(j.chain.length?j.chain:defaults).filter(s=>s.enabled).map((s,i)=>{
         const a=all.find(a=>a.id===s.id)
         if(!a)throw Error('A selected profile is unavailable. Review Tasks.')
         return {...a,fallback:i>0}
       }))
-      if(routes.some(r=>!r.length))throw Error('Select at least one active model for every task.')
+      if(routes.some(r=>!r.length)){
+        if(!defaults.length)return null
+        throw Error('All models for this task are disabled. Enable a model or reset Tasks.')
+      }
       return {routes,parallel:mode.value==='parallel'&&routes.length>1,goals:jobs.map(j=>j.goal),accounts:routes.map(r=>r[0]),source:'Reviewed task board'}
     },
     start(routes,goals,text){
@@ -152,6 +157,12 @@ export function initWorkboard(route,usage,idle){
       }
       draw();status()
       return records.splice(0)
+    },
+    assign(index,account,goal){
+      if(!running)return
+      jobs[index]={goal,phase:'Running',active:account.id,chain:[{id:account.id,enabled:true}]}
+      selected=index
+      draw();status()
     },
     update(i,detail,phase){if(jobs[i]&&running){jobs[i].detail=detail;jobs[i].phase=phase;status()}},
     finish(success){if(!running)return;running=false;for(const j of jobs)if(!['Completed','Failed'].includes(j.phase))j.phase=success?'Completed':'Stopped';status();draw()}

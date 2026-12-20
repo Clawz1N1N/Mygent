@@ -2,7 +2,7 @@ import {actionLabels} from './action-labels.js'
 import {$} from './ui.js'
 
 const msg=(en,uk)=>document.documentElement.lang==='uk'?uk:en
-const releases='https://github.com/Clawz1N1N/Mygent/releases/latest'
+const releases='https://github.com/Clawz1N1N/Mygent/releases'
 
 async function desktop(body){
   if(window.mygentDesktop){

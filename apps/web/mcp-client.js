@@ -1,6 +1,9 @@
 import {node,button} from './ui.js'
 
 const sessions=new Map()
+// A disconnected server remains manageable in this tab. Tokens are held only
+// by the live transport. Reconnecting never restores prior agent grants.
+const inactive=new Map()
 const storageKey='mygent.mcp.servers.v1'
 const saved=()=>{try{return JSON.parse(localStorage.getItem(storageKey)||'[]')}catch{return []}}
 const changed=()=>dispatchEvent(new Event('mygent:status'))
@@ -133,10 +136,15 @@ export function agentMcp(){
   }
 }
 
-export async function connectMcp(address,token,request=fetch){
+function serverAddress(address){
   const url=new URL(address)
   if(url.username||url.password||url.hash||url.search||
     !(url.protocol==='https:'||url.protocol==='http:'&&['127.0.0.1','localhost','[::1]'].includes(url.hostname)))throw Error('Use HTTPS or a local HTTP endpoint without credentials or query parameters.')
+  return url
+}
+
+export async function connectMcp(address,token,request=fetch){
+  const url=serverAddress(address)
   let id=0,session,client,version='2025-06-18'
   const closed=new AbortController()
   async function send(method,params={},notify=false,cancellation){
@@ -186,7 +194,7 @@ export async function connectMcp(address,token,request=fetch){
   if(!['2025-03-26','2025-06-18','2025-11-25'].includes(init.protocolVersion))throw Error('Unsupported MCP version')
   version=init.protocolVersion
   await send('notifications/initialized',{},true)
-  client={url,tools:[],refreshing:false,
+  client={url,tools:[],refreshing:false,version,serverName:String(init.serverInfo?.name||'').slice(0,100),
     privateData:text=>[token,session,url.href].some(secret=>secret&&
       (text.includes(secret)||text.includes(JSON.stringify(secret).slice(1,-1)))),
     close(){
@@ -210,7 +218,7 @@ export async function connectMcp(address,token,request=fetch){
             names.add(tool.name)
             tools.push(tool)
           }
-          if(!result.nextCursor){client.tools=tools;return}
+          if(!result.nextCursor){client.tools=tools;client.checked=Date.now();return}
           cursor=result.nextCursor
         }
         throw Error('Too many tool pages')
@@ -231,6 +239,7 @@ export async function connectMcp(address,token,request=fetch){
 
 export function manageMcp(){
   const dialog=node('dialog'),header=node('div',null,'row')
+  dialog.id='mcpManager'
   header.append(node('h2','MCP'),button('x','Close',()=>dialog.close()))
   header.lastChild.classList.add('push')
   const field=(name,type)=>{
@@ -244,6 +253,15 @@ export function manageMcp(){
   dialog.append(header,node('p','Streamable HTTP · Connect only to trusted servers. Credentials stay in this tab. Agent mode receives only the tools you explicitly offer.'))
   const url=field('Server URL','url'),token=field('Bearer token (optional)','password')
   const list=node('div'),output=node('pre'),catalog=node('select')
+  output.setAttribute('role','status')
+  list.className='serverList'
+  const filter=node('input')
+  filter.type='search'
+  filter.placeholder='Find a server or tool'
+  filter.setAttribute('aria-label',filter.placeholder)
+  filter.oninput=()=>{
+    for(const card of list.children)card.hidden=!card.dataset.search.includes(filter.value.toLowerCase())
+  }
   const save=node('label','Remember address for workspace sync (token excluded)')
   const remember=node('input')
   remember.type='checkbox'
@@ -262,6 +280,7 @@ export function manageMcp(){
     localStorage.setItem(storageKey,JSON.stringify(saved().filter(x=>x!==url.value)))
     options()
     url.value=token.value=''
+    draw()
   }
   dialog.append(catalog,save,remove)
   async function run(b,fn){
@@ -272,10 +291,48 @@ export function manageMcp(){
   let updateLabels=[]
   const update=()=>{for(const show of updateLabels)show()}
   addEventListener('mygent:mcp-grants',update)
+  function forget(key){
+    if(!confirm('Remove '+key+' from Mygent and revoke access to its tools?'))return
+    sessions.get(key)?.close()
+    sessions.delete(key)
+    inactive.delete(key)
+    localStorage.setItem(storageKey,JSON.stringify(saved().filter(x=>x!==key)))
+    if(url.value===key)url.value=token.value=''
+    options();draw()
+  }
+  function serverCard(key,client){
+    const card=node('section',null,'serverCard'),head=node('div',null,'row')
+    const remove=node('button','Remove'),error=inactive.get(key)
+    remove.onclick=()=>forget(key)
+    card.dataset.state=client?'connected':error?'error':'disabled'
+    card.dataset.search=[key,client?.serverName,...(client?.tools||[]).map(t=>t.name)].join(' ').toLowerCase()
+    const state=node('b',client?'Connected':error?'Needs attention':'Disabled','serverHealth')
+    head.append(node('strong',client?.serverName||key),state,remove)
+    card.append(head)
+    if(client){
+      if(client.serverName)card.append(node('small',key))
+      card.append(node('small',[client.version,client.tools.length+' tools','Checked '+new Date(client.checked).toLocaleTimeString()].join(' · ')))
+    }else{
+      if(error)card.append(node('p',error))
+      const enable=node('button',error?'Retry':'Enable')
+      enable.onclick=()=>{
+        if(url.value!==key)token.value=''
+        url.value=key
+        remember.checked=saved().includes(key)
+        connect.click()
+      }
+      const edit=node('button','Edit connection')
+      edit.onclick=()=>{url.value=key;token.value='';remember.checked=saved().includes(key);token.focus()}
+      card.append(enable,edit)
+    }
+    list.append(card)
+    return card
+  }
   function draw(){
     updateLabels=[]
     list.replaceChildren()
     for(const [key,client] of sessions){
+      const card=serverCard(key,client)
       const select=node('select'),args=node('textarea'),schema=node('pre')
       select.setAttribute('aria-label','Tool')
       args.setAttribute('aria-label','JSON arguments')
@@ -310,37 +367,63 @@ export function manageMcp(){
         if(!params||Array.isArray(params)||typeof params!=='object')throw Error('Enter a JSON object')
         if(confirm('Run '+select.value+' on '+key+' with these arguments?\n'+args.value))return JSON.stringify(await client.call(select.value,params),null,2)
       })
-      check.onclick=()=>run(check,async()=>{try{await client.refresh()}catch(e){
-        if(sessions.get(key)===client)sessions.delete(key)
-        client.close()
-        throw e
-      }finally{draw()}})
+      check.onclick=()=>run(check,async()=>{
+        card.dataset.state='checking'
+        card.querySelector('.serverHealth').textContent='Checking…'
+        try{await client.refresh()}catch(e){
+          if(sessions.get(key)===client){
+            sessions.delete(key)
+            inactive.set(key,/^MCP HTTP \d+$/.test(e.message)?e.message:'Refresh failed. Check the server and credentials.')
+          }
+          client.close()
+          throw Error('Could not refresh the server. Review its status.')
+        }finally{draw()}
+      })
       disconnect.onclick=()=>{
-        if(sessions.get(key)===client)sessions.delete(key)
+        if(sessions.get(key)===client){sessions.delete(key);inactive.set(key,"")}
         client.close()
         draw()
       }
       const row=node('div',null,'row')
       row.append(call,check,disconnect)
-      list.append(node('h3',key),select,schema,offer,status,args,row)
+      check.title='Update available tools and revoke previous grants'
+      disconnect.title='Disable and revoke all grants'
+      card.append(select,schema,offer,status,args,row)
     }
+    for(const key of new Set([...inactive.keys(),...saved()]))if(!sessions.has(key))serverCard(key)
+    filter.hidden=!list.childElementCount
+    filter.oninput()
     changed()
   }
   const connect=node('button','Connect','primary')
   connect.onclick=()=>run(connect,async()=>{
     const key=token.value
     token.value=''
-    const client=await connectMcp(url.value,key)
-    if(!dialog.open){client.close();return}
-    if(remember.checked){
-      localStorage.setItem(storageKey,JSON.stringify([...new Set([...saved(),client.url.href])]))
-      options()
+    const raw=url.value
+    const address=serverAddress(raw)
+    const persist=remember.checked
+    let client
+    try{client=await connectMcp(address.href,key)}
+    catch(e){
+      const reason=/^MCP HTTP \d+$/.test(e.message)?e.message:'Connection failed. Check the endpoint and authorization.'
+      if(!dialog.open)return
+      if(!sessions.has(address.href))inactive.set(address.href,reason)
+      draw()
+      throw Error(reason)
+    }
+    if(!dialog.open||url.value!==raw){client.close();return}
+    inactive.delete(client.url.href)
+    if(persist){
+      try{
+        localStorage.setItem(storageKey,JSON.stringify([...new Set([...saved(),client.url.href])]))
+        options()
+      }catch(e){client.close();throw e}
     }
     sessions.get(client.url.href)?.close()
     sessions.set(client.url.href,client)
     draw()
   })
-  dialog.append(connect,list,output)
+  dialog.append(connect,output,filter,list)
   document.body.append(dialog)
   dialog.onclose=()=>{
     removeEventListener('mygent:mcp-grants',update)

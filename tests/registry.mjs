@@ -60,6 +60,7 @@ test('Plugins panel renders the inventory before the installer and updates after
     assert.equal(await page.locator('[data-hub="plugins"]').first().evaluate(el=>el.classList.contains('module-registry')),true)
     const files=registry.locator('[data-module="mygent.files"]')
     await files.locator('summary').click()
+    await files.getByText('attachment.read',{exact:true}).waitFor()
     assert.match(await files.innerText(),/attachment\.read/)
     assert.equal(await registry.locator('button,input[type=checkbox]').count(),0)
     await page.evaluate(async()=>{
@@ -69,6 +70,7 @@ test('Plugins panel renders the inventory before the installer and updates after
     })
     const item=registry.locator('[data-module="demo.notes"]')
     await item.locator('summary').click()
+    await item.getByText('Recorded SHA-256',{exact:true}).waitFor()
     assert.match(await item.innerText(),/Recorded SHA-256/)
     assert.doesNotMatch(await registry.innerText(),/DO-NOT-RENDER/)
     await page.evaluate(()=>dispatchEvent(new Event('mygent:accounts-changed')))

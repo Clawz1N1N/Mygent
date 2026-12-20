@@ -24,9 +24,12 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,native,profiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
+export async function serve({port=17349,native,profiles=new Map([['',undefined]]),agyProfiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
   const files=new Set(await readdir(root))
-  const busy=new Set()
+  // The task board supports three independent conversations per profile.
+  // Keep login, quota reads and catalog changes exclusive. Each chat request
+  // already has its own child process and AbortController.
+  const busy=new Map()
   const app=http.createServer(async(req,res)=>{
     const host='127.0.0.1:'+app.address().port
     const send=(code,body={},type='application/json')=>{
@@ -56,12 +59,14 @@ export async function serve({port=17349,native,profiles=new Map([['',undefined]]
         try{return send(200,await native.methods[op](arg))}
         catch{return send(400)}
       }
-      const match=/^\/bridge\/(profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-models|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
+      const match=/^\/bridge\/(profiles|agy-profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-models|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
       const id=match?.[2]||''
       const google=match?.[1].startsWith('agy-')
       const github=match?.[1].startsWith('copilot-')
       const anthropic=match?.[1].startsWith('claude-')
-      if(!match||(google||github||anthropic||match[1]==='profiles'?!!id:!profiles.has(id)))return send(404)
+      const listing=['profiles','agy-profiles'].includes(match?.[1])
+      const store=google?agyProfiles:profiles
+      if(!match||(github||anthropic||listing?!!id:!store.has(id)))return send(404)
       const size=Number(req.headers['content-length'])
       if(!Number.isInteger(size)||size>524288||size<2)return send(413)
       const chunks=[]
@@ -71,36 +76,44 @@ export async function serve({port=17349,native,profiles=new Map([['',undefined]]
       if(match[1]==='copilot-finish'){
         if(typeof data?.ticket!=='string'||!/^[a-f0-9-]{36}$/.test(data.ticket))return send(400)
       }else if(!chat&&((match[1]==='login'&&id)||JSON.stringify(data)!=='{}'))return send(400)
-      if(match[1]==='profiles')return send(200,{profiles:[...profiles.keys()].filter(Boolean)})
+      if(listing)return send(200,{profiles:[...store.keys()].filter(Boolean)})
       if(match[1]==='profile-login'&&!id)return send(400)
       let prompt
       const model=req.headers['x-mygent-model']
       if(model!==undefined&&(!chat||typeof model!=='string'||!/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(model)))return send(400)
+      const effort=req.headers['x-mygent-effort']
+      if(effort!==undefined&&(match[1]!=='codex'||!model||!['none','minimal','low','medium','high','xhigh','max'].includes(effort)))return send(400)
       if(chat){
         if(!Array.isArray(data)||!data.length||data.some(m=>!['user','assistant','system'].includes(m?.role)||typeof m.content!=='string'))return send(400)
         prompt='Reply only to the final user request in this JSON transcript. Never use tools.\n'+JSON.stringify(data.map(({role,content})=>({role,content})))
       }
-      const lock=anthropic?'claude:':github?'copilot:':google?'agy:':id
-      if(busy.has(lock))return send(409)
-      busy.add(lock)
+      const lock=anthropic?'claude:':github?'copilot:':google?'agy:'+id:id
+      const shared=chat&&!github
+      const count=busy.get(lock)??0
+      if(count&&(!shared||count<0||count>=3))return send(409)
+      busy.set(lock,shared?count+1:-1)
       const cancel=new AbortController()
       const {signal}=cancel
       res.once('close',()=>{if(!res.writableFinished)cancel.abort()})
       try{
         if(anthropic)return send(200,await claude({action:match[1].slice(7)}))
         if(github)return send(200,await copilot({action:match[1].slice(8),prompt,ticket:data.ticket,model,signal}))
-        if(google)return send(200,await agy({action:match[1].slice(4),prompt,signal,...(model?{model}:{})}))
+        if(google)return send(200,await agy({action:match[1].slice(4),prompt,signal,...(id?{home:agyProfiles.get(id)}:{}),...(model?{model}:{})}))
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)
         const launch=(bin,args,opts)=>spawn(!id&&systemCodex?systemCodex:bin,args,{...opts,env,signal})
         if(match[1]==='login'||match[1]==='profile-login')return send(200,{result:await login({launch})})
         const details={}
-        const result=await invoke({prompt,...(match[1]==='codex-models'?{listModels:true}:{}),...(match[1]==='status'?{includeIdentity:true}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:28000,launch,
+        const result=await invoke({prompt,...(match[1]==='codex-models'?{listModels:true}:{}),...(prompt?{}:{includeIdentity:true}),...(effort?{effort}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:28000,launch,
           onDetails:d=>Object.assign(details,d)})
         send(200,{result,...details})
       }catch(e){
         send(200,bridgeFailure(e))
-      }finally{busy.delete(lock)}
+      }finally{
+        const remaining=busy.get(lock)-1
+        if(remaining>0)busy.set(lock,remaining)
+        else busy.delete(lock)
+      }
     }catch{send(400)}
   })
   app.headersTimeout=10000

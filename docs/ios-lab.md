@@ -1,6 +1,21 @@
 # iOS test lab
 
-Mygent includes two Swift plugins. [WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated local XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects an installed guest. The plugins compile into Mygent. The signed WebDriverAgent (WDA) runner and LiveContainer itself are independent, optional programs. WDA can test an ordinary development build with **no LiveContainer installed**.
+## Built into Mygent
+
+Open **iOS test lab → Open IPA library & UI inspector** in the iPhone or iPad app. Everything in this sheet runs in the Mygent process. No WDA runner, separate guest host, network or Mac is needed to use the sheet.
+
+* **Import IPA as a new profile** copies one app package (up to 2 GiB) from Files. GuestKit reads the top-level app's binary or XML Info.plist, checks its CRC and requires its executable entry. The library displays the app ID, version, minimum OS and whether signing resources exist. This does not authenticate the publisher or verify a signature. Only the bounded plist is decompressed in memory.
+* Importing the same IPA twice creates two profiles. Each holds the original archive and its own test files (up to 128 MiB per file) in private Application Support storage excluded from backup. Select a profile to add or export files, export its original IPA, or delete that copy and its test files after confirmation. These files belong to Mygent. Imported apps cannot read or run them.
+* **Native UI inspector → List controls** discovers UIKit buttons in the library by accessibility ID. Edit up to 16 lines and choose **Run checks**. Each line contains one of `find`, `enabled`, `disabled`, `selected`, `absent` or `tap` followed by an exact ID. The driver re-resolves each target after updates, stops on failure and permits taps only on marked navigation, refresh and detail controls. File pickers, deletion and confirmation prompts stay under manual control.
+* **Allow reviewed library checks from verified coordinators** temporarily selects the native sheet for peer requests. This choice expires after 15 minutes and is exclusive with checks of external apps. The coordinator can supply only a goal. Choose up to four read-only assertions on this device, review them in Mygent's native sheet and choose **Run & share** or **Cancel**. Only the assertion type and pass/fail result are shared. No file names, profile IDs, screenshots or taps are available to the coordinator.
+
+The built-in tools implement a subset of package management and UI testing. They do not include upstream runtimes. [WDA](https://github.com/appium/appium-ios/tree/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent) starts its automation server in an XCTest runner. An ordinary iOS application lacks that runner's control over other apps. [LiveContainer](https://github.com/LiveContainer/LiveContainer/tree/3.8.0) separates guest packages from data containers and has its own specialized guest loader. Public APIs for a standard signed iOS app do not provide a general-purpose native IPA loader. Mygent keeps imported executables as data.
+
+GuestKit links [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/tree/0.9.21) via Swift Package Manager at build time. Run `swift test --package-path apps/ios/GuestKit` on macOS for the ZIP, plist, storage and action tests. To check the native controls on an iPhone or simulator, run the prefilled plan, import a test IPA, then run `tap library.details` followed on the next line by `selected library.details` with the details initially collapsed. Check that `tap library.delete` fails without displaying a deletion dialog.
+
+## Optional external tools
+
+[WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects a guest already installed in LiveContainer. A signed WDA runner can test an ordinary development build with **no LiveContainer installed**.
 
 ## Start Mygent and WebDriverAgent together
 

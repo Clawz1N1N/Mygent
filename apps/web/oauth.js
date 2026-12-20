@@ -1,4 +1,4 @@
-import {officialPage,pairDesktop,disconnectDesktop} from './subscription-link.js';
+import {officialPage,pairDesktop,disconnectDesktop,pairedWith} from './subscription-link.js';
 // OpenRouter is a public client. Only the short-lived PKCE verifier lives in
 // sessionStorage. The resulting key follows the same memory-only path as BYOK.
 const pending = 'mygent.openrouter.pkce';
@@ -187,23 +187,25 @@ export function initOAuth({show, connect, configure,profileLabel}) {
   function cli(provider,name,description,id,path,expected) {
     let selector;
     const paired=officialPage();
+    const uk=document.documentElement.lang==='uk';
     const disconnectId=provider==='codex'?'disconnectCodex':'disconnectAgy';
     if(paired)description='Connect the installed Mygent desktop app on this computer. Start the app first, then approve access in the pairing window.';
-    const card=action(provider,name,description,id,'Sign in',async()=>{
-      const profile=selector?.value||'';
-      if(paired){
+    async function webConnect(profile){
+        card.parentElement.insertBefore(status,card.parentElement.querySelector('.linkedAccounts'))
         status.textContent='Approve the connection in the desktop popup. If the popup cannot connect, start Mygent desktop first.';
-        try{await pairDesktop(provider)}catch(error){status.textContent=error.message;return}
+        try{await pairDesktop(provider,profile)}catch(error){status.textContent=error.message;return}
         document.getElementById(disconnectId).hidden=false;
-        try{await connect(provider)}catch(error){status.textContent='Connected. '+error.message;return}
-        status.textContent='Connected to '+name+' through this computer.';
-        window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
-        return;
-      }
+        try{await connect(provider,undefined,profile)}catch(error){status.textContent='Connected. '+error.message;return}
+        status.textContent='Connected to '+(profileLabel?.(profile,provider)||name)+' through this computer.';
+        window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:{provider,profile}}));
+    }
+    const card=action(provider,name,description,id,uk?'Увійти':'Sign in',async()=>{
+      const profile=selector?.value||'';
+      if(paired)return webConnect(profile)
       const help=window.mygentDesktop?'Check the plugin and complete provider sign-in.':desktop?'Check Node.js and the official '+(provider==='codex'?'Codex':'Antigravity')+' CLI installation. Restart Mygent after installation.':desktopHelp;
       if(!desktop){status.textContent=help;return}
       status.textContent='Complete the '+name+' sign-in in your browser.';
-      const response=await fetch(profile?'/bridge/profile-login/'+profile:path,{
+      const response=await fetch(profile?(google?path+'/':'/bridge/profile-login/')+profile:path,{
         method:'POST', credentials:'omit', redirect:'error', cache:'no-store',
         headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
         body:'{}', signal:AbortSignal.timeout(185000),
@@ -215,20 +217,20 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       }
       status.textContent='Loading available models…';
       try{await connect(provider,undefined,profile,signed)}catch(error){status.textContent='Signed in. '+error.message;return}
-      status.textContent='Connected to '+name+'.';
-      window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}));
+      status.textContent='Connected to '+(profileLabel?.(profile,provider)||name)+'.';
+      window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:{provider,profile}}));
     });
     const google=provider==='antigravity'
-    if(desktop)command(card,'Use signed-in account',google?'useAgyAccount':'useCodexAccount',async()=>{
+    if(desktop)command(card,uk?'Використати активний акаунт':'Use signed-in account',google?'useAgyAccount':'useCodexAccount',async()=>{
       const plugin=google?'agy':'codex'
       const profile=selector?.value||''
       const local=window.mygentDesktop&&(await window.mygentDesktop.plugins())[plugin]
-      if(local&&!local.installed&&!(local.system&&!profile)){
+      if(local&&!local.installed&&!(local.system&&(google||!profile))){
         if(!confirm('Install the official '+name+' plugin in Mygent?')){status.textContent='';return}
         status.textContent='Installing '+name+'…'
         await install(plugin)
       }
-      const response=await bridge(google?'agy-status':'status'+(profile?'/'+profile:''))
+      const response=await bridge((google?'agy-status':'status')+(profile?'/'+profile:''))
       if(response.code==='profile-access'&&!google){
         status.textContent='Windows or your file permissions blocked this Codex profile. Choose Add account to sign in privately in Mygent. Your current login will stay intact.'
         document.getElementById('addCodexAccount')?.focus()
@@ -237,16 +239,20 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       if(response.error){status.textContent='The provider process did not respond. Check the plugin and retry.';return}
       if(response.result?.login!==expected){status.textContent='No active '+name+' account. Choose Sign in.';return}
       await connect(provider,undefined,profile,response.result)
-      status.textContent='Connected to '+name+'.'
-      window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:provider}))
+      status.textContent='Connected to '+(profileLabel?.(profile,provider)||name)+'.'
+      window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:{provider,profile}}))
     })
     if(paired){
-      command(card,'Disconnect',disconnectId,()=>disconnectDesktop(provider));
+      command(card,uk?'＋ Додати акаунт':'＋ Add account',provider+'AddWeb',()=>webConnect('web-'+crypto.randomUUID().replaceAll('-','')))
+      window.addEventListener('mygent:reconnect',e=>{
+        if(e.detail?.provider===provider)webConnect(e.detail.profile)
+      })
+      command(card,uk?'Від’єднати всі':'Disconnect all',disconnectId,()=>disconnectDesktop(provider));
       const disconnect=document.getElementById(disconnectId);
       disconnect.hidden=true;
       window.addEventListener('mygent:desktop-disconnected',e=>{
         if(e.detail!==provider)return;
-        disconnect.hidden=true;
+        disconnect.hidden=!pairedWith(provider);
         status.textContent='Disconnected from Mygent desktop.';
       });
     }
@@ -254,7 +260,7 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       const count=await configure(provider,selector?.value||'');
       status.textContent=count+(count===1?' model available':' models available');
     });
-    if(provider==='codex'&&desktop){
+    if(desktop){
       const load=document.createElement('button');
       load.textContent='Choose another CLI profile';
       load.id='discoverProfiles';
@@ -274,31 +280,40 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       };
       if(window.mygentDesktop){
         selector=document.createElement('select')
-        selector.setAttribute('aria-label','ChatGPT CLI profile')
-        selector.add(new Option(profileLabel('Mygent')||'Private account','Mygent'))
-        selector.add(new Option(profileLabel('')||'Use this computer’s Codex sign-in',''))
+        selector.setAttribute('aria-label',name+' CLI profile')
+        const valid=google?/^a-[a-f0-9]{32}$/:/^p-[a-f0-9]{32}$/
+        const addProfile=key=>{
+          if([...selector.options].some(o=>o.value===key))return
+          const label=key==='Mygent'?(uk?'Особистий акаунт':'Private account')
+            :key?(uk?'Акаунт · ':'Account · ')+key.slice(2,10)
+            :google?(uk?'Акаунт Google на пристрої':'Use this computer’s Google sign-in')
+            :(uk?'Акаунт Codex на пристрої':'Use this computer’s Codex sign-in')
+          const option=new Option(profileLabel?.(key,provider)||label,key)
+          option.dataset.fallback=label
+          selector.add(option)
+        }
+        if(!google)addProfile('Mygent')
+        addProfile('')
         card.append(selector)
         if(window.mygentDesktop.createProfile){
-          command(card,'＋ Add account','addCodexAccount',async()=>{
-            if(document.getElementById('codexLogin').disabled){status.textContent='Finish the current sign-in first.';return}
-            const id=await window.mygentDesktop.createProfile()
-            if(!/^p-[a-f0-9]{32}$/.test(id))throw Error()
-            selector.add(new Option('Account '+selector.length,id))
-            selector.value=id
-            document.getElementById('codexLogin').click()
+          command(card,uk?'＋ Додати акаунт':'＋ Add account',google?'addAgyAccount':'addCodexAccount',async()=>{
+            const login=document.getElementById(id)
+            if(login.disabled){status.textContent='Finish the current sign-in first.';return}
+            const key=await window.mygentDesktop.createProfile(provider)
+            if(!valid.test(key))throw Error()
+            addProfile(key)
+            selector.value=key
+            login.click()
           })
-          bridge('profiles').then(({profiles})=>{
-            for(const id of profiles||[])if(/^p-[a-f0-9]{32}$/.test(id)&&![...selector.options].some(o=>o.value===id))
-              selector.add(new Option(profileLabel(id)||'Account '+selector.length,id))
+          bridge(google?'agy-profiles':'profiles').then(({profiles})=>{
+            for(const key of profiles||[])if(valid.test(key))addProfile(key)
           }).catch(()=>{})
           window.addEventListener('mygent:accounts-changed',()=>{
-            for(const option of selector.options){
-              const label=profileLabel(option.value)
-              if(label)option.textContent=label
-            }
+            for(const option of selector.options)
+              option.textContent=profileLabel?.(option.value,provider)||option.dataset.fallback
           })
         }
-      }else if(!document.documentElement.hasAttribute('data-desktop-host'))card.append(load);
+      }else if(!google&&!document.documentElement.hasAttribute('data-desktop-host'))card.append(load);
     }
   }
   cli('codex','ChatGPT','Sign in with ChatGPT. Each account has its own models and quota.',

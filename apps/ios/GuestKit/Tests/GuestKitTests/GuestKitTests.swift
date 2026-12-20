@@ -1,0 +1,105 @@
+import Foundation
+import XCTest
+import ZIPFoundation
+@testable import GuestKit
+
+final class GuestKitTests: XCTestCase {
+    private func scratch() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func fixture(_ folder: URL, extra: String? = nil, large: Bool = false,
+                         executable: Bool = true, format: PropertyListSerialization.PropertyListFormat = .binary) throws -> URL {
+        let file = folder.appendingPathComponent(UUID().uuidString + ".ipa")
+        let archive = try Archive(url: file, accessMode: .create)
+        func add(_ path: String, _ bytes: Data) throws {
+            try archive.addEntry(with: path, type: .file, uncompressedSize: Int64(bytes.count),
+                                 compressionMethod: .deflate) { position, size in
+                let start = Int(position)
+                return bytes.subdata(in: start..<min(start + size, bytes.count))
+            }
+        }
+        let info = try PropertyListSerialization.data(fromPropertyList: [
+            "CFBundleDisplayName": "Test fixture", "CFBundleIdentifier": "org.example.tests",
+            "CFBundleExecutable": "Fixture", "CFBundlePackageType": "APPL",
+            "MinimumOSVersion": "18.0", "CFBundleVersion": "1",
+            "Padding": large ? String(repeating: "a", count: 1_048_577) : ""
+        ], format: format, options: 0)
+        try add("Payload/Test.app/Info.plist", info)
+        try add("Payload/Test.app/PlugIns/Extension.appex/Info.plist", Data([0]))
+        try add("Payload/Test.app/_CodeSignature/CodeResources", Data([0]))
+        if executable { try add("Payload/Test.app/Fixture", Data([0])) }
+        if let extra { try add(extra, info) }
+        return file
+    }
+
+    func testDataStaysWithItsOwnProfile() async throws {
+        let dir = try scratch()
+        let root = dir.appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let ipa = try fixture(dir, extra: "../outside")
+        let first = try await library.importPackage(ipa)
+        let second = try await library.importPackage(ipa)
+        XCTAssertNotEqual(first.id, second.id)
+        XCTAssertEqual(first.title, "Test fixture")
+        XCTAssertTrue(first.hasCodeResources)
+        XCTAssertFalse(first.hasProvisioningFile)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("outside").path))
+        let file = dir.appendingPathComponent("session.txt")
+        try Data("fixture".utf8).write(to: file)
+        try await library.addFile(file, to: first.id)
+        let files = try await library.files(first.id)
+        XCTAssertEqual(files.map(\.lastPathComponent), ["session.txt"])
+        let empty = try await library.files(second.id)
+        XCTAssertTrue(empty.isEmpty)
+        let restored = GuestLibrary(root: root)
+        try await restored.remove(first.id)
+        let listing = try await restored.profiles()
+        XCTAssertEqual(listing.map(\.id), [second.id])
+        let copy = await restored.package(second.id)
+        XCTAssertEqual(try Data(contentsOf: copy), try Data(contentsOf: ipa))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: files[0].path))
+    }
+
+    func testRefusesAmbiguousOversizedAndIncompleteAppsWithoutRetainingPartialImports() async throws {
+        let dir = try scratch()
+        let root = dir.appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let rejected = try [fixture(dir, extra: "Payload/Second.app/Info.plist"),
+                            fixture(dir, large: true), fixture(dir, executable: false)]
+        for file in rejected {
+            do { _ = try await library.importPackage(file); XCTFail("Unexpected import") }
+            catch is GuestError {}
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+        let item = try await library.importPackage(fixture(dir, format: .xml))
+        XCTAssertEqual(item.bundle, "org.example.tests")
+    }
+
+    func testPeerReviewsPermitOnlyFixedNonSensitiveAssertions() {
+        XCTAssertNotNil(LibraryAssertion(["element":"library.details", "expect":"absent"]))
+        XCTAssertNil(LibraryAssertion(["element":"library.delete", "expect":"tap"]))
+        XCTAssertNil(LibraryAssertion(["element":"file.0", "expect":"enabled"]))
+        XCTAssertNil(LibraryAssertion(["element":"profile.000", "expect":"unique"]))
+        XCTAssertNil(LibraryAssertion(["element":"library.import", "expect":"unique", "text":"extra"]))
+    }
+
+    func testDriverRejectsAmbiguousOrUnapprovedTaps() throws {
+        let plan = try NativeStep.parse("find library.import\ntap library.details\nselected library.details")
+        XCTAssertEqual(plan.count, 3)
+        let tap = plan[1]
+        for count in [0, 2] {
+            XCTAssertFalse(tap.passes(matches: count, enabled: true, selected: true, approved: true))
+        }
+        XCTAssertFalse(tap.passes(matches: 1, enabled: true, selected: false, approved: false))
+        XCTAssertFalse(tap.passes(matches: 1, enabled: false, selected: true, approved: true))
+        XCTAssertTrue(tap.passes(matches: 1, enabled: true, selected: false, approved: true))
+        XCTAssertTrue(plan[2].passes(matches: 1, enabled: true, selected: true, approved: false))
+        for bad in ["", "run test", "tap *", "tap one two", String(repeating: "find ok\n", count: 17)] {
+            XCTAssertThrowsError(try NativeStep.parse(bad))
+        }
+    }
+}

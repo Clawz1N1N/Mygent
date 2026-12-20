@@ -2,4 +2,6 @@
 /Info.generated.plist
 /Activity.generated.plist
 /build/
+/GuestKit/.build/
+/GuestKit/.swiftpm/
 __pycache__/

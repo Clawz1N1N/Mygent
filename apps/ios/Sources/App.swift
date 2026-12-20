@@ -49,6 +49,16 @@ private final class DeviceHandler: NSObject, WKScriptMessageHandlerWithReply {
             controller.browser.handle(command, from: controller, reply: replyHandler)
         case "activity":
             ActivityPlugin.shared.handle(fields, reply: replyHandler)
+        case "guestLibraryCheck":
+            GuestLibraryController.check(fields, from: controller, reply: replyHandler)
+        case "guestLibrary":
+            guard fields.count == 1, UIApplication.shared.applicationState == .active,
+                  controller.presentedViewController == nil else {
+                replyHandler(nil, "Open Mygent and close other dialogs.")
+                return
+            }
+            let lab = UINavigationController(rootViewController: GuestLibraryController())
+            controller.present(lab, animated: true) { replyHandler(["opened": true], nil) }
         case "liveContainer", "liveContainerStatus", "liveContainerHelp", "liveContainerInstall":
             LiveContainerPlugin.handle(fields, from: controller, reply: replyHandler)
         case "wda":

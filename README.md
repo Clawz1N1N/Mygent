@@ -3,12 +3,12 @@
 <p align="center"><strong>A personal AI agent that runs on your devices</strong><br>Rust · WebAssembly · Offline models · Direct device links</p>
 <p align="center">
 <a href="https://clawz1n1n.github.io/Mygent/"><img alt="Open Mygent" src="https://img.shields.io/badge/Open_Mygent-e65329?style=for-the-badge"></a>
-<a href="https://github.com/Clawz1N1N/Mygent/releases/latest"><img alt="Latest public release" src="https://img.shields.io/badge/Downloads-Latest-252524?style=for-the-badge"></a>
+<a href="https://github.com/Clawz1N1N/Mygent/actions"><img alt="Build checks" src="https://img.shields.io/badge/Builds-Checks-252524?style=for-the-badge"></a>
 </p>
 <p align="center">
 <a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml"><img alt="Cross-platform tests" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/check.yml/badge.svg"></a>
 <a href="https://github.com/Clawz1N1N/Mygent/actions/workflows/pages.yml"><img alt="Pages deployment" src="https://github.com/Clawz1N1N/Mygent/actions/workflows/pages.yml/badge.svg"></a>
-<img alt="Downloads across releases" src="https://img.shields.io/github/downloads/Clawz1N1N/Mygent/total">
+
 <img alt="Last commit" src="https://img.shields.io/github/last-commit/Clawz1N1N/Mygent">
 </p>
 <p align="center">English · <a href="README.uk.md">Українська</a> · <a href="#get-started">Get started</a> · <a href="#devices">Devices</a> · <a href="#build-and-verify">Development</a></p>
@@ -17,7 +17,15 @@
 
 Mygent keeps the chat interface, project data and orchestration on your device. Run a downloaded model offline, connect your own API, or ask multiple models to work together. A second device can follow a task, send a follow-up to its coordinator or perform an approved step.
 
-> **Release status** · The [latest public release](https://github.com/Clawz1N1N/Mygent/releases/latest) is **v0.5.0**. The v0.6.0 release was withdrawn. The features and build instructions below describe this development branch. Published packages and the live website may differ.
+> **Distribution** · Older binary releases have been withdrawn. Use the web app or build the current source. No desktop or mobile release is currently published.
+
+### Daily workflow
+
+- Select one lead model in **Auto** and send your request. The task board is optional. The lead can finish part of a task, send a reviewed assignment to a helper, wait for its reply and continue. Separate agents can use the same model. Use **Tasks** for simultaneous, explicitly routed work. Each handoff shows its author and recipient.
+- In **Models → OAuth**, expand the account by email or display name. Choose a reasoning level and open **Limits** in the model row. Each account has separate request and token windows. Antigravity variants share one model row and one budget. Use **Add account** to sign in with another private profile.
+- Open **Plugins** to check installed packages, disable selected plugins, review an update or remove a package. **Plugin Market** discovers public GitHub repositories tagged [mygent](https://github.com/topics/mygent) while the view is open. Review pinned imports before installation. Third-party templates are imported as instructions. Host executables are excluded.
+- Open **MCP** to check connected servers, update the list of tools, revoke access, disconnect or forget a saved address. Credentials remain in the live connection. Refreshing a server revokes previous tool approvals.
+
 
 29 languages for the main controls · 8 composer modes · 6 cloud backup targets
 
@@ -60,7 +68,7 @@ Select part of a reply to **Add to chat** or **Ask in side chat**. A side conver
 1. For ChatGPT, choose **Private account** and **Sign in**, or choose **Use this computer’s Codex sign-in** and **Use signed-in account**. For each additional ChatGPT login, select **+ Add account** and complete the official sign-in. Each profile has its own credentials and quota report.
 2. ChatGPT, Antigravity and Copilot load their model lists on connection. Expand the account to choose a model, enable it or mark it as a backup. **Fetch models** refreshes that account's list. Account labels use the name, email or username when the provider exposes it.
 
-**ChatGPT and Antigravity on the website** · Start the desktop client with the matching provider plugins on this computer. In the web app open **Settings → Models → OAuth** and select **Sign in** for each provider. The local popup asks which Codex account you want to use. Each provider has its own 30-minute permission and connection window. Close one window to disconnect only that provider. A static web page alone cannot launch a local CLI. [Provider setup and restrictions](docs/runtime-providers.md)
+**ChatGPT and Antigravity on the website** · Start the desktop client with the matching provider plugins on this computer. In the web app open **Settings → Models → OAuth** and select **Sign in** for each provider. Choose **Add account** to pair another login. Each popup lets you choose an existing desktop profile and grants access to that one profile for 30 minutes. Close one window to disconnect that profile. A static web page alone cannot launch a local CLI. [Provider setup and restrictions](docs/runtime-providers.md)
 
 ![Connected subscriptions with fictional account labels and quota data](media/providers.png)
 
@@ -104,7 +112,7 @@ Pair trusted devices in **Devices**, compare verification codes and enable live 
 
 ## Downloads
 
-[Public release and available downloads](https://github.com/Clawz1N1N/Mygent/releases/latest) · [Desktop installation for development builds](docs/desktop-distribution.md)
+[Desktop installation for development builds](docs/desktop-distribution.md)
 
 The following table describes packages built from this branch. Desktop, web and mobile clients have separate local profiles. Back up your existing chats before moving between them.
 

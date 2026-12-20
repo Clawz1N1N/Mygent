@@ -13,12 +13,29 @@ export function initPanels(profile,idle){
     skills:()=>profile().skills.map(s=>(profile().skill===s.id?'✓ ':'')+s.name)
   }
   let active,pinned=false,timer
+  // Keep the heading under the pointer while the list unfolds. Otherwise the
+  // history flex item shrinks, moving the next heading under a stationary mouse.
+  const history=$('history')
+  const animate=(el,opening)=>{
+    const from=el.hidden?0:el.getBoundingClientRect().height
+    el.getAnimations().forEach(a=>a.cancel())
+    el.hidden=false
+    if(matchMedia('(prefers-reduced-motion:reduce)').matches){el.hidden=!opening;return}
+    const end=opening?el.scrollHeight:0
+    const anim=el.animate([{height:from+'px',opacity:opening?0:1},{height:end+'px',opacity:opening?1:0}],
+      {duration:opening?290:210,easing:'cubic-bezier(.22,.8,.24,1)'})
+    anim.onfinish=()=>{
+      if(!opening){el.hidden=true;if(!active)history.style.removeProperty('flex')}
+      else if(active?.popup===el&&pinned)el.scrollIntoView({block:'nearest',behavior:'smooth'})
+    }
+  }
   function close(restore=false){
     clearTimeout(timer)
     if(!active)return
     const {popup,toggle}=active
     active=null;pinned=false
-    popup.hidden=true
+    animate(popup,false)
+    if(popup.hidden)history.style.removeProperty('flex')
     toggle.setAttribute('aria-expanded','false')
     toggle.setAttribute('aria-pressed','false')
     if(restore)toggle.focus({preventScroll:true})
@@ -83,13 +100,18 @@ export function initPanels(profile,idle){
     function show(pin=false){
       clearTimeout(timer)
       if(pinned&&!pin)return
-      if(active!==panel){close();active=panel;list.scrollTop=0}
+      const opening=active!==panel
+      if(opening){
+        close()
+        history.style.flex='0 0 '+history.getBoundingClientRect().height+'px'
+        active=panel;list.scrollTop=0
+      }
       pinned=pin
       toggle.setAttribute('aria-expanded','true')
       toggle.setAttribute('aria-pressed',String(pin))
-      popup.hidden=false
-      if(pin)requestAnimationFrame(()=>{if(!popup.hidden)popup.scrollIntoView({block:"nearest"})})
       refresh()
+      if(opening)animate(popup,true)
+      if(pin&&!popup.getAnimations().length)popup.scrollIntoView({block:'nearest'})
     }
     function leave(){if(!pinned&&active===panel)timer=setTimeout(()=>close(),220)}
     section.onpointerenter=e=>{if(e.pointerType==='mouse'&&matchMedia('(hover:hover)').matches)show()}

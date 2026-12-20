@@ -34,10 +34,11 @@ const checks=new Map([
   ['unique','Exactly one match'],['visible','Visible'],['enabled','Enabled'],['disabled','Disabled'],
   ['selected','Selected'],['absent','No matches']
 ])
+const libraryIds=['library.import','library.refresh','library.details','library.addFile','library.export','library.delete']
 
 // A coordinator may describe a goal, never provide a selector or choose an
 // operation or target. Even the selector drafts live only in this modal.
-function reviewCheck(bundle,goal,signal){
+function reviewCheck(bundle,goal,signal,library=false){
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')
     dialog.className='stepReview'
@@ -67,7 +68,8 @@ function reviewCheck(bundle,goal,signal){
     function addRow(){
       if(inputs.length===4)return
       const row=add(rows,'div')
-      const input=add(add(row,'label','Accessibility ID'),'input')
+      const input=add(add(row,'label','Accessibility ID'),library?'select':'input')
+      if(library)for(const id of libraryIds)input.add(new Option(id,id))
       input.maxLength=128
       input.autocomplete='off'
       input.autocapitalize='none'
@@ -157,10 +159,20 @@ export function mountIosLab(root){
   }
   if(window.top!==window)return box.remove()
   const native=window.webkit?.messageHandlers?.mygentDevice
+  let libraryOptIn
   const onDevice=location.protocol==='mygent:'&&location.host==='localhost'&&location.pathname==='/index.html'&&!!native
   const onMac=location.protocol==='http:'&&['127.0.0.1','localhost'].includes(location.hostname)&&location.port
   if(onDevice){
-    add(box,'h4','LiveContainer')
+    add(box,'h4','Mygent · On this iPhone or iPad')
+    add(box,'p','Import IPA packages, inspect app metadata, keep separate test files per profile and run native UI checks on the library. No other app is required. Imported code cannot run here.')
+    action('Open IPA library & UI inspector',async()=>{
+      const result=await native.postMessage({op:'guestLibrary'})
+      if(!result?.opened)throw Error(result?.error||'Update Mygent to open the native library.')
+      output.textContent=''
+    })
+    libraryOptIn=field('Allow reviewed library checks from verified coordinators','','checkbox')
+    add(box,'small','For 15 minutes. Choose the controls yourself. Only pass or fail is shared. No imported code runs.')
+    add(box,'h4','External launch · LiveContainer')
     add(box,'p','Check for an existing host or start installation from the official LiveContainer release. Finish signing in your installer and complete setup inside LiveContainer.')
     const checkHost=async()=>{
       const result=await native.postMessage({op:'liveContainerStatus'})
@@ -237,7 +249,7 @@ export function mountIosLab(root){
   }else{
     add(box,'p','To open a LiveContainer guest, use the Mygent iOS app with LiveContainer installed. WebDriverAgent works independently.')
   }
-  add(box,'h4','WebDriverAgent')
+  add(box,'h4','External app tests · WebDriverAgent')
   add(box,'p','Use a Mac with Xcode and a trusted test device. The lab command downloads, signs and launches WebDriverAgent. Use only your own test app.')
   const setup=add(box,'details')
   add(setup,'summary','Set up the runner on a Mac')
@@ -267,6 +279,7 @@ export function mountIosLab(root){
       clearTimeout(expiry)
       deadline=0
       optIn.checked=false
+      if(libraryOptIn)libraryOptIn.checked=false
       checking?.abort()
       notify()
     }
@@ -345,39 +358,50 @@ export function mountIosLab(root){
     const configured=()=>status?.active===true&&typeof status.bundleId==='string'&&
       /^(?!com\.apple\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(status.bundleId)&&
       status.bundleId.length<=200&&(!bundle||bundle.value.trim()===status.bundleId)
-    optIn.onchange=e=>{
-      if(!e.isTrusted||!optIn.checked||!configured()){
-        if(optIn.checked)output.textContent='Check your test app and the signed runner first.'
+    let useLibrary=false
+    const allow=(e,library)=>{
+      const selected=library?libraryOptIn:optIn
+      if(!e.isTrusted||!selected.checked||(!library&&!configured())){
+        if(selected.checked&&!library)output.textContent='Check your test app and the signed runner first.'
         disable()
         return
       }
+      useLibrary=library
+      optIn.checked=!library
+      if(libraryOptIn)libraryOptIn.checked=library
       deadline=Date.now()+900000
       clearTimeout(expiry)
       expiry=setTimeout(disable,900000)
       notify()
     }
+    optIn.onchange=e=>allow(e,false)
+    if(libraryOptIn)libraryOptIn.onchange=e=>allow(e,true)
+    const eligible=()=>box.isConnected&&deadline>Date.now()&&
+      (useLibrary?libraryOptIn?.checked:optIn.checked&&configured())
     localLab={
-      available:()=>box.isConnected&&!busy&&optIn.checked&&deadline>Date.now()&&configured(),
+      available:()=>!busy&&eligible(),
       async run(goal,signal){
         if(document.hidden||document.querySelector('dialog[open]'))throw Error('Open Mygent and close other dialogs first.')
-        const bundleId=status.bundleId
+        const library=useLibrary
+        const bundleId=library?'Mygent IPA library':status.bundleId
         const local=checking=new AbortController()
         const stop=signal?AbortSignal.any([local.signal,signal]):local.signal
         busy=true
         update()
         clear()
         try{
-          const plan=await reviewCheck(bundleId,goal,stop)
+          const plan=await reviewCheck(bundleId,goal,stop,library)
           stop.throwIfAborted()
           if(!plan)throw new DOMException('Check cancelled.','AbortError')
-          if(!configured()||document.hidden||deadline<=Date.now())throw Error('Confirm the runner again.')
+          if(!eligible()||library!==useLibrary||document.hidden)throw Error('Confirm the check target again.')
           output.textContent='Checking the local test app…'
           let result
           if(onDevice){
             const checkId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
-            const halt=()=>native.postMessage({op:'wda',action:'cancelCheck',checkId}).catch(()=>{})
+            const op=library?'guestLibraryCheck':'wda'
+            const halt=()=>native.postMessage({op,action:'cancelCheck',checkId}).catch(()=>{})
             stop.addEventListener('abort',halt,{once:true})
-            try{result=await native.postMessage({op:'wda',action:'check',bundleId,checks:plan,checkId})}
+            try{result=await native.postMessage({op,action:'check',...(library?{}:{bundleId}),checks:plan,checkId})}
             finally{stop.removeEventListener('abort',halt)}
           }else{
             const token=code.value.trim()
@@ -397,7 +421,7 @@ export function mountIosLab(root){
             throw Error('Runner did not complete the requested checks.')
           const lines=plan.map((step,i)=>(i+1)+'. '+checks.get(step.expect)+' · '+(result.passed[i]?'PASS':'FAIL'))
           output.textContent=lines.map((line,i)=>line+' · '+plan[i].element).join('\n')
-          return 'iOS · local WebDriverAgent assertions\n'+lines.join('\n')
+          return (library?'iOS · local library assertions\n':'iOS · local WebDriverAgent assertions\n')+lines.join('\n')
         }catch(error){
           output.textContent=stop.aborted?'Check stopped. Inspect the runner before retrying.':error.message
           checking=null

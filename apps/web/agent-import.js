@@ -1,6 +1,7 @@
-import {inspect,installBatch,installed} from './plugins.js'
+import {active,inspect,installBatch,installed} from './plugins.js'
 import {localSource,repositorySource,scanPackage,renderDraft,packageFolders,packageFolder,examples} from './agent-packages.js'
 import {archiveSource} from './agent-archive.js'
+import {mountMarket} from './market.js'
 
 function element(parent,tag,text){
   const node=document.createElement(tag)
@@ -45,7 +46,8 @@ function saveAddresses(addresses){
 }
 
 function review(root,scan,draw){
-  const {packages,items,servers,warnings,source}=scan
+  const {packages,items,servers,modules,warnings,source}=scan
+  const origin={source,repository:scan.repository,subfolder:scan.subfolder}
   root.replaceChildren()
   element(root,'p',source)
   for(const info of packages){
@@ -58,9 +60,28 @@ function review(root,scan,draw){
     element(note,'summary','Skipped or unsupported content · '+warnings.length)
     for(const text of warnings)element(note,'p',text)
   }
-  if(!items.length&&!servers.length){
+  if(!items.length&&!servers.length&&!modules.length){
     element(root,'p','No portable instructions or MCP addresses were found. This importer cannot run foreign plugin code.')
     return
+  }
+  if(modules.length){
+    element(root,'h4','Mygent Wasm · '+modules.length)
+    element(root,'p','Only isolated ABI 1 text transforms are supported. Validation checks the binary without running it.')
+    for(const entry of modules){
+      const row=element(root,'div')
+      const status=element(row,'output')
+      action(row,'Inspect '+entry.path,async()=>{
+        const file=await entry.read()
+        if(file.size!==entry.size)throw Error('Source changed. Review again.')
+        const pkg=await inspect(new File([file],entry.path.split('/').at(-1)))
+        if(!root.contains(row))return
+        status.textContent=pkg.id+' · '+entry.size+' bytes · SHA-256 '+pkg.hash
+        if(!confirm('Install or replace '+pkg.id+' from '+source+'?\n'+entry.path+'\nSHA-256 '+pkg.hash))return
+        installBatch([{...pkg,...origin,path:entry.path}])
+        draw()
+        status.textContent='Installed. Use /run '+pkg.id+' text'
+      },status)
+    }
   }
   if(items.length){
     element(root,'h4','Instruction templates · '+items.length)
@@ -96,7 +117,7 @@ function review(root,scan,draw){
       for(const {item} of chosen){
         const parsed=await inspect(new File([item.normalized],'SKILL.md'))
         if(parsed.id!==item.id||parsed.body!==item.body)throw Error('Template changed during conversion. Review the source.')
-        modules.push({...parsed,format:item.kind,source,path:item.path,sourceHash:item.sourceHash})
+        modules.push({...parsed,format:item.kind,...origin,path:item.path,sourceHash:item.sourceHash})
       }
       const current=installed()
       const replacing=modules.filter(m=>current.some(p=>p.id===m.id)).map(m=>m.id)
@@ -127,13 +148,13 @@ function review(root,scan,draw){
 export function mountAgentImport(box,draw){
   const panel=element(box,'details')
   element(panel,'summary','Import from other agents')
-  element(panel,'p','Read skills, commands, agent instructions, rules and MCP addresses from Claude Code, Codex, OpenCode, Hermes and other packages. No scripts or install hooks run.')
+  element(panel,'p','Read skills, commands, agent instructions, rules and MCP addresses from Claude Code, Codex, OpenCode, Kilo Code, Continue, Cline, Hermes and other packages. No scripts or install hooks run.')
   const picker=(title,directory)=>{
     const input=element(element(panel,'label',title),'input')
     input.type='file'
     input.multiple=true
     if(directory)input.setAttribute('webkitdirectory','')
-    else input.accept='.md,.mdc,.toml,.yaml,.yml,.json,.jsonc,.cursorrules,.windsurfrules,.clinerules,.roorules'
+    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
     return input
   }
   const folder=picker('Plugin folder',true)
@@ -202,14 +223,36 @@ export function mountAgentImport(box,draw){
     folder.value=files.value=archive.value=url.value=presets.value=''
   },status)
   panel.append(result)
+  function openReview(link,update){
+    resetReview()
+    panel.open=true
+    presets.value=link||''
+    folder.value=files.value=archive.value=''
+    url.value=link||''
+    if(!link){
+      status.textContent='Select a replacement package for '+update.id+'. Review before installing.'
+      folder.scrollIntoView({block:'center'})
+      return
+    }
+    load(async()=>{
+      const input=await repositorySource(link,{latest:!!update})
+      return update?.subfolder?packageFolder(input,update.subfolder):input
+    })
+    url.focus({preventScroll:true})
+    url.scrollIntoView({block:'center'})
+  }
+  box.parentElement.addEventListener('mygent:review-plugin',({detail})=>openReview(detail.repository,detail))
+  mountMarket(box,link=>openReview(link))
 }
 
 export function templateControls(list,pkg){
   const detail=preview(list,(pkg.format||'skill')+' · '+pkg.id,pkg.body)
   if(pkg.path)element(detail,'p',pkg.source+' · '+pkg.path+' · Source SHA-256 '+pkg.sourceHash)
+  if(pkg.disabled){element(detail,'p','Disabled. Enable in Modules and plugins first.');return detail}
   const args=element(element(detail,'label','Task or arguments'),'textarea')
   const status=element(detail,'output')
   action(detail,'Use once',()=>{
+    if(!active(pkg))throw Error('Plugin disabled, changed or removed.')
     const composer=document.getElementById('prompt')
     if(composer.value.trim())throw Error('Save or clear your current draft first.')
     const draft=renderDraft(pkg,args.value)

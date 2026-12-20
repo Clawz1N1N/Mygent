@@ -37,8 +37,8 @@ async function start(){
   }
   await plugins.list()
   const {profileStore}=await import('./profiles.mjs')
-  const {profiles,create}=await profileStore(home)
-  host=await serve({port:17347,profiles,systemCodex})
+  const {profiles,agyProfiles,create}=await profileStore(home)
+  host=await serve({port:17347,profiles,agyProfiles,systemCodex})
   app.on('before-quit',()=>host.close())
   const {controller}=require('./tabs.cjs')
   const browser=controller(()=>{

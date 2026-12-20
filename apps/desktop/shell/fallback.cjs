@@ -13,7 +13,7 @@ async function start(){
   const tmp=join(home,'tmp')
   await mkdir(tmp,{recursive:true})
   process.env.TMPDIR=process.env.TEMP=process.env.TMP=tmp
-  const {profiles,create}=await profileStore(home)
+  const {profiles,agyProfiles,create}=await profileStore(home)
   const plugins=manager(home)
   const systemCodex=await existingCodex()
   const systemAgy=await existingAntigravity()
@@ -43,7 +43,7 @@ async function start(){
       child.stdin.end(JSON.stringify(arg))
     })
   }
-  await serve({port:17347,profiles,systemCodex,native:{token,methods}})
+  await serve({port:17347,profiles,agyProfiles,systemCodex,native:{token,methods}})
   console.log('READY')
 }
 start().catch(()=>{console.error('Local service unavailable');process.exitCode=1})

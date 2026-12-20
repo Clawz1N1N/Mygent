@@ -4,7 +4,7 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { codex } from '../tools/codex.mjs';
 
-function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask, idle } = {}) {
+function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask, idle, supportedReasoningEfforts } = {}) {
   const calls = [];
   const child = new EventEmitter();
   const launch = (_file, args, options) => {
@@ -25,7 +25,7 @@ function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask
         'account/read': { account: login ? { type: login, email } : null },
         'model/list': msg.params.cursor
           ? {data:[{id:'other'},{id:'model-test'},{id:'unsafe name'}]}
-          : {data:[{model:'model-test',id:'old',internal:'secret'},{id:'hidden',hidden:true}],nextCursor:'cursor'},
+          : {data:[{model:'model-test',id:'old',internal:'secret',supportedReasoningEfforts},{id:'hidden',hidden:true}],nextCursor:'cursor'},
         'account/rateLimits/read': {
           ordinaryUsageAllowed: allowed,
           rateLimits: { primary: { usedPercent: 14 } }, accountId: 'secret',
@@ -73,6 +73,10 @@ test('Only explicit Codex status requests can include a valid account label', as
   const email='person+work@example.org'
   const status=await codex({...fixture({email}),includeIdentity:true})
   assert.equal(status.displayName,email)
+  const partial=await codex({...fixture({email,error:'account/rateLimits/read'}),includeIdentity:true})
+  assert.equal(partial.displayName,email)
+  assert.equal(partial.ordinaryUsageAllowed,null)
+  assert.equal(partial.quotaUnavailable,true)
   assert.equal((await codex(fixture({email}))).displayName,undefined)
   for(const invalid of ['person@example.org\nprivate','credential','person@exam\u202eple.org']){
     assert.equal((await codex({...fixture({email:invalid}),includeIdentity:true})).displayName,undefined)
@@ -130,4 +134,16 @@ test('A locked Codex profile reports a safe recovery code without logging paths'
     assert.doesNotMatch(JSON.stringify(report),/unpublished|private path/)
     return true
   })
+})
+
+test('Codex catalog exposes only explicit identity and supported efforts, turn/start honors the chosen effort', async () => {
+  const email='demo@example.org'
+  const mock=fixture({email,supportedReasoningEfforts:[{reasoningEffort:'low'},{reasoningEffort:'xhigh'},{reasoningEffort:'bogus'}]})
+  assert.deepEqual(await codex({...mock,listModels:true,includeIdentity:true}),{
+    displayName:email,models:['model-test','other'],efforts:{'model-test':['low','xhigh']}
+  })
+  const chat=fixture({email})
+  await codex({...chat,prompt:'ok',selection:'model-test',effort:'xhigh'})
+  assert.equal(chat.calls.at(-1).params.effort,'xhigh')
+  assert.equal(chat.calls.at(-2).params.model,'model-test')
 })

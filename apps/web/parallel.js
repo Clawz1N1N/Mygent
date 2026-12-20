@@ -19,7 +19,7 @@ export async function parallel({accounts,messages,routes,goals,onWorker,signal,o
     if(typeof content!=='string'||!content.trim())throw Error('Empty participant reply')
     const item={from:author(actual[from]),to:to===null?'You':author(accounts[to]),content}
     ledger.push({from,to,content})
-    onExchange?.(item)
+    onExchange?.({...item,stage:'Agent '+(from+1)+(to===null?'':' → Agent '+(to+1))})
     onStage?.('Participant '+(from+1)+' → '+(to===null?'You':'Participant '+(to+1))+'\n'+content+'\n\n')
   }
   async function call(i,extra){

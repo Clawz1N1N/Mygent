@@ -28,7 +28,7 @@ function quota(session) {
   }
   const signed=['antigravity','chatgpt','copilot'].includes(status.login);
   const blocked=status.ordinaryUsageAllowed===false;
-  const ready=status.ordinaryUsageAllowed===true||status.login==='antigravity'||(status.login==='copilot'&&status.additional?.some(g=>g.primary?.usedPercent<100));
+  const ready=status.ordinaryUsageAllowed===true||(status.login==='antigravity'&&!status.quotaUnavailable)||(status.login==='copilot'&&status.additional?.some(g=>g.primary?.usedPercent<100));
   const state=!signed||blocked?'error':ready?'ok':'unknown';
   const message=status.login==='copilot'?('GitHub · '+(status.username||'Signed in')+(ready?'':' · availability unknown')):!signed?'Sign in required':blocked?'Requests blocked':!ready?'Signed in · access unconfirmed':
     status.login==='antigravity'?'Quota received':'Requests permitted';
@@ -176,7 +176,8 @@ export function initProviderStrip(route) {
   host.addEventListener('focusout',e=>{if(e.relatedTarget&&!host.contains(e.relatedTarget))close()});
   window.addEventListener('mygent:accounts-changed',sync);
   window.addEventListener('mygent:signed-in',e=>{
-    for(const a of profiles)if(a.provider===e.detail&&!a.cliProfile)check(a);
+    const {provider,profile=''}=typeof e.detail==='string'?{provider:e.detail}:e.detail;
+    for(const a of profiles)if(a.provider===provider&&(a.cliProfile||'')===profile)check(a);
   });
   window.addEventListener('online',()=>{profiles.forEach(check);draw()});
   setInterval(()=>{

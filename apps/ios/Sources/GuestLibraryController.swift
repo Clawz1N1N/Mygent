@@ -1,0 +1,256 @@
+import UIKit
+import UniformTypeIdentifiers
+import GuestKit
+
+/// All paths and picker grants stay native. The page can only request presentation.
+@MainActor
+final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
+    private static let library = GuestLibrary(root: URL.applicationSupportDirectory
+        .appendingPathComponent("GuestLibrary", isDirectory: true))
+    private let stack = UIStackView()
+    private let content = UIStackView()
+    private let status = UILabel()
+    private let scroll = UIScrollView()
+    private let inspector = NativeInspector()
+    private var selected: UUID?
+    private var fileTarget: UUID?
+    private var expanded = false
+    private var busy = false
+    private var job: (id: String, checks: [LibraryAssertion], reply: PluginReply)?
+
+    static func check(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
+        guard let id = fields["checkId"] as? String,
+              id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil else {
+            reply(nil, "Invalid check ID.")
+            return
+        }
+        if fields["action"] as? String == "cancelCheck" {
+            let navigation = host.presentedViewController as? UINavigationController
+            if let active = navigation?.topViewController as? GuestLibraryController, active.job?.id == id {
+                active.finish(nil)
+            }
+            reply(["ok": true], nil)
+            return
+        }
+        guard fields["action"] as? String == "check", fields.count == 4,
+              let values = fields["checks"] as? [[String: String]], (1...4).contains(values.count),
+              UIApplication.shared.applicationState == .active, host.presentedViewController == nil else {
+            reply(nil, "Close other dialogs and choose up to four library checks.")
+            return
+        }
+        let plan = values.compactMap { LibraryAssertion($0) }
+        guard plan.count == values.count else {
+            reply(nil, "Unsupported library assertion.")
+            return
+        }
+        let lab = GuestLibraryController()
+        lab.job = (id, plan, reply)
+        let navigation = UINavigationController(rootViewController: lab)
+        navigation.isModalInPresentation = true
+        host.present(navigation, animated: true)
+    }
+
+    private func finish(_ outcome: [Bool]?) {
+        guard let pending = job else { return }
+        job = nil
+        navigationController?.dismiss(animated: true)
+        if let outcome { pending.reply(["passed": outcome], nil) }
+        else { pending.reply(["cancelled": true], nil) }
+    }
+
+    private func prepareReview() {
+        guard let pending = job else { return }
+        stack.isUserInteractionEnabled = false
+        status.text = "Read-only checks · Share only PASS or FAIL?\n" +
+            pending.checks.map { "\($0.expect) · \($0.id)" }.joined(separator: "\n")
+        navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction {
+            [weak self] _ in self?.finish(nil)
+        })
+        navigationItem.rightBarButtonItem = UIBarButtonItem(title: "Run & share", primaryAction: UIAction {
+            [weak self] _ in
+            guard let self, let task = self.job else { return }
+            guard UIApplication.shared.applicationState == .active, self.view.window?.isKeyWindow == true,
+                  self.presentedViewController == nil else { self.finish(nil); return }
+            self.view.layoutIfNeeded()
+            self.finish(task.checks.map { self.inspector.check($0, in: self.scroll) })
+        })
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        title = "IPA library"
+        navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction {
+            [weak self] _ in self?.dismiss(animated: true)
+        })
+        view.backgroundColor = .systemGroupedBackground
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.keyboardDismissMode = .interactive
+        view.addSubview(scroll)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.axis = .vertical
+        stack.spacing = 16
+        scroll.addSubview(stack)
+        let guide = scroll.contentLayoutGuide
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+            stack.topAnchor.constraint(equalTo: guide.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -20),
+            stack.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -24),
+            stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor, constant: -40)
+        ])
+        status.numberOfLines = 0
+        status.font = .preferredFont(forTextStyle: .footnote)
+        status.textColor = .secondaryLabel
+        content.axis = .vertical
+        content.spacing = 12
+        stack.addArrangedSubview(status)
+        stack.addArrangedSubview(content)
+        stack.addArrangedSubview(inspector.panel(in: content))
+        reload()
+    }
+
+    private func label(_ text: String, heading: Bool = false) {
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.font = .preferredFont(forTextStyle: heading ? .headline : .subheadline)
+        label.text = text
+        label.adjustsFontForContentSizeCategory = true
+        content.addArrangedSubview(label)
+    }
+
+    private func button(_ title: String, _ id: String, testable: Bool = false,
+                        action: @escaping (GuestLibraryController) -> Void) -> UIButton {
+        var config = UIButton.Configuration.tinted()
+        config.title = title
+        config.titleLineBreakMode = .byTruncatingMiddle
+        config.cornerStyle = .medium
+        let control = UIButton(configuration: config)
+        control.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        control.accessibilityIdentifier = id
+        control.addAction(UIAction { [weak self] _ in
+            guard let self, !self.busy else { return }
+            action(self)
+        }, for: .touchUpInside)
+        if testable { inspector.register(control) }
+        content.addArrangedSubview(control)
+        return control
+    }
+
+    private func reload(_ mutation: @escaping (GuestLibrary) async throws -> UUID? = { _ in nil }) {
+        guard !busy else { return }
+        busy = true
+        stack.isUserInteractionEnabled = false
+        isModalInPresentation = true
+        navigationController?.isModalInPresentation = true
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        status.text = "Loading profiles…"
+        Task {
+            defer {
+                busy = false
+                stack.isUserInteractionEnabled = job == nil
+                isModalInPresentation = false
+                navigationController?.isModalInPresentation = job != nil
+                navigationItem.rightBarButtonItem?.isEnabled = true
+            }
+            do {
+                if let id = try await mutation(Self.library) { selected = id }
+                let profiles = try await Self.library.profiles()
+                let item = profiles.first(where: { $0.id == selected }) ?? profiles.first
+                selected = item?.id
+                var files = [URL]()
+                var ipa: URL?
+                if let item {
+                    files = try await Self.library.files(item.id)
+                    ipa = await Self.library.package(item.id)
+                }
+                status.text = "On this device · \(profiles.count) profiles. Packages are stored as data. Mygent cannot execute imported apps."
+                draw(profiles, current: item, ipa: ipa, files: files)
+                prepareReview()
+            } catch {
+                status.text = error.localizedDescription
+                finish(nil)
+            }
+        }
+    }
+
+    private func draw(_ profiles: [GuestProfile], current: GuestProfile?, ipa: URL?, files: [URL]) {
+        content.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        _ = button("Import IPA as a new profile", "library.import") { $0.pick(nil) }
+        _ = button("Refresh", "library.refresh", testable: true) { $0.reload() }
+        guard let item = current, let ipa else {
+            label("Select an IPA in Files. Each import gets its own test files, including multiple copies of the same package.")
+            return
+        }
+        for profile in profiles {
+            let id = profile.id
+            let title = "\(profile.title) · \(profile.version) · \(id.uuidString.prefix(8))"
+            let select = button(title, "profile." + id.uuidString, testable: true) {
+                $0.selected = id
+                $0.reload()
+            }
+            select.isSelected = item.id == id
+            select.configuration?.image = UIImage(systemName: select.isSelected ? "checkmark.circle.fill" : "circle")
+            select.configuration?.imagePadding = 8
+        }
+        label(item.title, heading: true)
+        label("\(item.bundle)\nVersion \(item.version) (\(item.build)) · iOS \(item.minimumOS)\nImported \(item.created.formatted())")
+        let toggle = button(expanded ? "Hide package details" : "Show package details", "library.details", testable: true) {
+            $0.expanded.toggle()
+            $0.draw(profiles, current: item, ipa: ipa, files: files)
+        }
+        toggle.isSelected = expanded
+        if expanded {
+            label("Executable entry · \(item.executable)\nCodeResources · \(item.hasCodeResources ? "present" : "absent")\nProvisioning profile · \(item.hasProvisioningFile ? "present" : "absent")\nMetadata only. Signature validity has not been checked.")
+        }
+        label("Test files · \(files.count)", heading: true)
+        _ = button("Add a file to this profile", "library.addFile") { $0.pick(item.id) }
+        for (index, file) in files.enumerated() {
+            _ = button("Export · " + file.lastPathComponent, "file.\(index)") { $0.export(file) }
+        }
+        _ = button("Export original IPA", "library.export") { $0.export(ipa) }
+        let remove = button("Delete this profile", "library.delete") { $0.confirmRemoval(item) }
+        remove.tintColor = .systemRed
+    }
+
+    private func export(_ file: URL) {
+        present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
+    }
+
+    private func pick(_ target: UUID?) {
+        fileTarget = target
+        let type = target == nil ? (UTType(filenameExtension: "ipa") ?? .data) : .data
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        if let id = fileTarget {
+            reload { library in
+                try await library.addFile(url, to: id)
+                return id
+            }
+        } else {
+            reload { library in try await library.importPackage(url).id }
+        }
+    }
+
+    private func confirmRemoval(_ profile: GuestProfile) {
+        let alert = UIAlertController(title: "Delete this local profile?",
+            message: "\(profile.bundle) · \(profile.id.uuidString.prefix(8))\nThe imported package and all test files in this profile will be removed.",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
+            self?.reload { library in
+                try await library.remove(profile.id)
+                return nil
+            }
+        })
+        present(alert, animated: true)
+    }
+}

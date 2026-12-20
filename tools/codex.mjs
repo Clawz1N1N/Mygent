@@ -88,13 +88,13 @@ export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
       else reject(failure);
     });
   });
-  const status = await codex({launch, timeout:14000});
+  const status = await codex({launch, timeout:14000, includeIdentity:true});
   if (status.login !== 'chatgpt') throw new BridgeError('ChatGPT login was not confirmed.');
-  return {login:'chatgpt'};
+  return {login:'chatgpt', ...(status.displayName?{displayName:status.displayName}:{})};
 }
 
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
-export async function codex({ prompt, selection, listModels=false, includeIdentity=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
+export async function codex({ prompt, selection, effort, listModels=false, includeIdentity=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
   const child = launch(codexBinary(), [
     'app-server', '--stdio',
@@ -154,9 +154,14 @@ export async function codex({ prompt, selection, listModels=false, includeIdenti
     });
     send({ method: 'initialized' });
     const { account } = await request('account/read', { refreshToken: false });
+    // Never attach an identity to chat replies, errors or usage notifications.
+    const identity = includeIdentity && prompt === undefined && account?.type==='chatgpt' &&
+      typeof account.email==='string' && account.email.length<=254 &&
+      /^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(account.email)
+      ? {displayName:account.email} : {};
     if(listModels){
       if(account?.type!=='chatgpt')throw new BridgeError('Sign in to ChatGPT first.');
-      const ids=new Set(),seen=new Set();
+      const ids=new Set(),seen=new Set(),efforts={};
       let cursor;
       do{
         if(seen.has(cursor)||seen.size>=20)throw new BridgeError('Incomplete model list.');
@@ -165,25 +170,32 @@ export async function codex({ prompt, selection, listModels=false, includeIdenti
         if(!Array.isArray(page.data))throw new BridgeError('Invalid model list.');
         for(const m of page.data){
           const id=m?.model||m?.id;
-          if(!m?.hidden&&typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id))ids.add(id);
+          if(!m?.hidden&&typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id)){
+            ids.add(id);
+            if(Array.isArray(m.supportedReasoningEfforts)){
+              const supported=m.supportedReasoningEfforts.map(v=>v?.reasoningEffort??v);
+              const options=['none','minimal','low','medium','high','xhigh','max'].filter(v=>supported.includes(v));
+              if(options.length)efforts[id]=options;
+            }
+          }
         }
         cursor=page.nextCursor;
         if(ids.size>500||(cursor&&(typeof cursor!=='string'||cursor.length>2048)))throw new BridgeError('Invalid model list.');
       }while(cursor);
-      return {models:[...ids]};
+      return {models:[...ids], ...identity, ...(Object.keys(efforts).length?{efforts}:{})};
     }
-    const limits = account?.type === 'chatgpt' ? await request('account/rateLimits/read', {}) : null;
-    const status = summarize(account, limits);
-    if (prompt === undefined) {
-      // Only the local account picker opts in. Quota events, CLI output,
-      // errors and persisted turn details never contain the account label.
-      const email = account?.email;
-      if (includeIdentity && status.login === 'chatgpt' && typeof email === 'string' &&
-          email.length <= 254 && /^[a-z0-9._%+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(email)) {
-        return {...status, displayName:email};
+    let limits;
+    if(account?.type==='chatgpt'){
+      try { limits=await request('account/rateLimits/read', {}); }
+      catch (error) {
+        // Only a status check may report a verified login without quotas.
+        // Every generation still fails closed unless quota was confirmed.
+        if(prompt!==undefined||!identity.displayName)throw error;
+        return {...summarize(account,null),...identity,quotaUnavailable:true};
       }
-      return status;
     }
+    const status = summarize(account, limits);
+    if (prompt === undefined) return {...status,...identity};
     if (status.login !== 'chatgpt') throw new BridgeError('Виконайте codex login через ChatGPT.');
     if (status.ordinaryUsageAllowed !== true) {
       const bucket = limits?.rateLimitsByLimitId?.codex ?? limits?.rateLimits;
@@ -198,7 +210,7 @@ export async function codex({ prompt, selection, listModels=false, includeIdenti
       developerInstructions: 'Reply to the supplied text only. Do not use tools or inspect files.',
     });
     const { turn } = await request('turn/start', {
-      threadId: thread.id, input: [{ type: 'text', text: prompt, text_elements: [] }],
+      threadId: thread.id, ...(effort?{effort}:{}), input: [{ type: 'text', text: prompt, text_elements: [] }],
     });
     let final = '';
     const details = {};

@@ -28,11 +28,12 @@ export async function runLocal({text,files=[],signal}){
       '/recall [keyword] · search notes in this chat, project and profile',
       '/forget [@project | @all] exact note · remove a note, keep chat history'
     ].join('\n')
-    case '/plugins':return [...builtins(),...installed()].map(p=>p.id+' · '+p.kind).join('\n')
+    case '/plugins':return [...builtins(),...installed()].map(p=>p.id+' · '+p.kind+(p.disabled?' · Disabled':'')).join('\n')
     case '/run':{
       requireRight('mygent.transform','text.transform')
       const pack=installed().find(p=>p.id===rest[0])
       if(!pack)throw Error('Install a package or see /plugins')
+      if(pack.disabled)throw Error('Enable this plugin in Plugins first.')
       return pack.kind==='wasm'?await isolated(pack,rest.slice(1).join(' '),false,signal):pack.body
     }
     case '/files':case '/find':case '/stats':case '/sha256':{

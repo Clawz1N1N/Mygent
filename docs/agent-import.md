@@ -1,5 +1,19 @@
 # Import from other agents
 
+## Discover and manage plugins
+
+Open **Plugins → Plugin Market**. When the market is visible, Mygent searches public GitHub repositories tagged `mygent`, including forks, and caches their public metadata for 30 minutes. Refresh on demand or filter the results locally. GitHub limits one search to 1,000 repositories. Incomplete responses are marked. Network errors preserve the previous catalog. GitHub receives the topic search, without chat content, account credentials or the local filter. No package files are fetched by discovery.
+
+The topic is a discovery label. Anyone can add it. Choose **Review** to resolve a repository to a specific commit and inspect supported files. Review the owner, revision, license and content before approving installation. For an isolated Wasm transform, choose **Inspect** to validate the ABI and review the SHA-256 digest without starting the module. Put a single-file transform in the repository root or directly under `plugins/`, `mygent/` or `.mygent/`. The usual 256 KiB per-file limit applies.
+
+**Starter templates from other agents** lists separate pinned examples from OpenCode, Kilo Code, Continue, Cline, Claude Code, Codex, Hermes and Superpowers. Each entry downloads one text template from its upstream project on request. Local files and archives remain available offline.
+
+Under **Modules and plugins → Installed plugins**, expand an entry to check it, disable it, review an update or remove it. Bulk actions apply to the filtered list. Disabling revokes prompt approvals and prevents new runs or draft insertion on this device. Re-enabling restores manual use. A replacement keeps a disabled plugin disabled. Reapprove trusted instructions in Settings after an update. **Check health** validates the checksum and ABI for Wasm, and the stored content digest for recently installed text skills. Older skills may require reinstallation for content verification. These checks cannot certify a publisher.
+
+**Review update** looks up the default branch's current commit for a repository import and opens a new review. The original pinned example path or chosen package folder is retained. A replacement requires selection and confirmation. Use **Import update** to select a new file for local packages or older installations with no recorded repository URL.
+
+## Formats and installation
+
 To build a skill from your own work, enable **Learn from helpful replies** and choose **Create skill from reply** on a completed response. The first draft is local. **Optional model refinement** lets you check additional summaries from this conversation, edit the draft, and confirm the receiving profile. Only the edited name, draft and checked summaries go to that model. Review for private details before confirming. No fallback profile is selected for this request. The result can be restored, edited or discarded before **Save and activate**.
 
 **Or plugin archive** accepts a ZIP or ZIP-based `.plugin` up to 64 MiB with up to 20,000 entries. The scanner reads Store and Deflate entries in memory and verifies their CRCs. Encrypted, multipart and ZIP64 archives are unsupported. Extract the folder yourself if the browser lacks Deflate support.
@@ -19,7 +33,9 @@ To reuse a trusted instruction across chats, explicitly approve that version in 
 | Source | Imported as portable data |
 |---|---|
 | Claude Code, Codex, Hermes | Plugin JSON metadata, simple Hermes YAML name and version, conventional skill and command trees, Markdown agents, Codex TOML agents with `developer_instructions` |
-| OpenCode | Agent and command Markdown, inline JSON or JSONC `agent.prompt` and `command.template`, remote MCP URLs |
+| OpenCode and Kilo Code | Agent and command Markdown, inline JSON or JSONC `agent.prompt` and `command.template`, remote MCP URLs, static in-package references and rules |
+| Kilo Code and Roo Code | Mode-specific rules and JSON `customModes` from `.kilocodemodes` and `.roomodes`, using role definitions and custom instructions only |
+| Continue and Cline | Continue `.prompt` text, checks, agents, rules, Cline workflows and skills |
 | Other agents | Cursor, Antigravity, Kimi, Muse, Devin and Gemini manifest metadata, Gemini TOML prompts, project instructions, rules, Copilot prompts and agents |
 | MCP | Save selected HTTPS and local HTTP endpoints separately. Connect from MCP. No secret headers, process commands or session tokens are imported. Check each URL for embedded secrets before saving it. |
 
