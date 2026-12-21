@@ -4,7 +4,7 @@
 <title>Mygent Browser</title>
 <link rel="stylesheet" href="view.css"><script defer src="view.js"></script></head>
 <body>
-<header><nav aria-label="Tabs"></nav><button id="add" title="New personal tab" aria-label="New tab">＋</button></header>
+<header><nav aria-label="Tabs"></nav><button id="add" title="New personal tab" aria-label="New tab">＋</button><span id="account" hidden></span></header>
 <form id="location">
 <button type="button" id="back" aria-label="Back">←</button>
 <button type="button" id="forward" aria-label="Forward">→</button>
@@ -38,6 +38,18 @@
 <input aria-label="Search the web" placeholder="Search the web or enter an address" autocomplete="off">
 <button aria-label="Search">→</button>
 </form>
+<section id="profiles" hidden>
+<h2>Test profiles</h2>
+<div id="profileList">
+<select id="profile" aria-label="Active test profile"></select>
+<button id="forgetProfile">Remove</button>
+</div>
+<form id="createProfile">
+<input id="profileName" aria-label="New test profile name" placeholder="Name this test account" maxlength="32" autocomplete="off" required>
+<button>Create profile</button>
+</form>
+<div class="hint">Each profile remembers its own sign-ins on this device. Sign in manually and choose Ask Mygent to allow the current site. Return home to switch profiles.</div>
+</section>
 <h2>Bookmarks</h2><div id="grid"></div>
 </div>
 </section>

@@ -263,19 +263,48 @@ final class LinkedGuestController: UIViewController {
                 }
             }
             var outcomes: [Bool] = []
+            var gate = GuestPreviewGate()
+            let clock = ProcessInfo.processInfo
+            let original = self.session.id
+            let began = clock.systemUptime
             for step in plan.steps {
-                guard self.ready else { self.stop(); return }
-                self.view.layoutIfNeeded()
-                let found = self.matches(step.id, in: scene)
-                let target = found.first
-                let ok = step.passes(matches: found.count, enabled: target?.isEnabled == true,
+                let start = clock.systemUptime
+                var interval: UInt64 = 16
+                var ok = false
+                while true {
+                    guard self.ready, self.session.id == original, self.scene === scene,
+                          scene.window === self.view.window, clock.systemUptime - began < 15 else {
+                        self.stop()
+                        return
+                    }
+                    self.view.layoutIfNeeded()
+                    let found = self.matches(step.id, in: scene)
+                    let target = found.first
+                    ok = step.passes(matches: found.count, enabled: target?.isEnabled == true,
                                      selected: target?.isSelected == true, approved: self.guest.tappable.contains(step.id))
+                    if step.action == .tap {
+                        if ok {
+                            target?.sendActions(for: .touchUpInside)
+                            // Let UIKit process the mutation before resolving the next ID.
+                            try? await Task.sleep(nanoseconds: 16_000_000)
+                        }
+                        break
+                    }
+                    if ok || found.count > 1 || clock.systemUptime - start >= 2 { break }
+                    if gate.shouldCapture(revision: self.session.revision, now: clock.systemUptime) { self.snapshot() }
+                    try? await Task.sleep(nanoseconds: interval * 1_000_000)
+                    interval = min(interval * 2, 128)
+                }
+                guard self.ready, self.session.id == original, self.scene === scene else { self.stop(); return }
                 outcomes.append(ok)
-                if ok && step.action == .tap { target?.sendActions(for: .touchUpInside) }
-                self.report.text = (self.report.text ?? "") + "\(ok ? "PASS" : "FAIL") · \(step.action.rawValue) \(step.id)\n"
-                try? await Task.sleep(nanoseconds: 320_000_000)
-                guard self.ready else { self.stop(); return }
-                self.snapshot()
+                let elapsed = Int((clock.systemUptime - start) * 1000)
+                self.report.text = (self.report.text ?? "") + "\(ok ? "PASS" : "FAIL") · \(step.action.rawValue) \(step.id) · \(elapsed) ms\n"
+                let force = !ok || step.action == .tap || outcomes.count == plan.steps.count
+                if gate.shouldCapture(revision: self.session.revision, now: clock.systemUptime, force: force) {
+                    self.view.layoutIfNeeded()
+                    self.snapshot()
+                }
+                await Task.yield()
                 // A failed precondition must never trigger a follow-up mutation.
                 if !ok {
                     if self.peer == nil { break }

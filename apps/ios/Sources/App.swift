@@ -175,8 +175,12 @@ final class MygentController: UIViewController, WKNavigationDelegate, WKUIDelega
             return ["message": "Downloading to Files → On My Device → Mygent. Keep the app open."]
         case "cancel":
             models.cancel()
+        case "updateInfo":
+            return ["current": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""]
         case "update":
-            guard let url = URL(string: "https://github.com/Clawz1N1N/Mygent/releases/latest")
+            guard let version = fields["version"] as? String,
+                  version.range(of: #"^[0-9]{1,8}\.[0-9]{1,8}\.[0-9]{1,8}$"#, options: .regularExpression) != nil,
+                  let url = URL(string: "https://github.com/Clawz1N1N/Mygent/releases/tag/v\(version)")
             else { return ["error": "Release address unavailable"] }
             UIApplication.shared.open(url)
         case "settings":

@@ -10,9 +10,14 @@ import java.util.function.BooleanSupplier;
 
 final class UpdatePolicy {
     static final String ASSET = "Mygent-android-debug.apk";
-    static final String METADATA = "https://api.github.com/repos/Clawz1N1N/Mygent/releases/latest";
+    private static final String METADATA = "https://api.github.com/repos/Clawz1N1N/Mygent/releases/tags/";
     private static final String REPO = "https://github.com/Clawz1N1N/Mygent/releases/download/";
     private static final String VERSION = "(?:0|[1-9][0-9]{0,7})(?:\\.(?:0|[1-9][0-9]{0,7})){2}";
+
+    static URI metadata(String tag, String digest) {
+        if (!tag.matches("v" + VERSION) || !digest.matches("sha256:[0-9a-f]{64}")) throw new IllegalArgumentException();
+        return URI.create(METADATA + tag);
+    }
 
     static boolean newer(String tag, String installed) {
         if (!tag.matches("v" + VERSION) || !installed.matches(VERSION)) throw new IllegalArgumentException();

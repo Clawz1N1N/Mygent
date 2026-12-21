@@ -8,7 +8,11 @@ import {tmpdir} from 'node:os'
 import assert from 'node:assert/strict'
 const server=createServer((req,res)=>{
   res.setHeader('Content-Type','text/html')
-  res.end('<title>Fixture</title><button onclick="this.textContent=\'Done\'">Run</button><input type="search" placeholder="Search">')
+  res.end(`<title>Fixture</title><button onclick="this.textContent='Done'">Run</button><input type="search" placeholder="Search">
+    <script>
+      if(location.search==='?remember')localStorage.setItem('test-marker','Account A')
+      if(location.search)document.title=localStorage.getItem('test-marker')||'Clean profile'
+    </script>`)
 })
 server.listen(0,'127.0.0.1')
 await once(server,'listening')
@@ -100,6 +104,44 @@ try{
   await click('Show tab')
   await view.getByText('×',{exact:true}).click()
   await view.locator('nav button').nth(1).waitFor({state:'detached'})
+  if(!process.env.MYGENT_TEST_DATA){
+    await call('pause')
+    await view.click('#home')
+    const createProfile=async name=>{
+      await view.fill('#profileName',name)
+      await view.press('#profileName','Enter')
+      await view.locator('#account').filter({hasText:name}).waitFor()
+    }
+    const testPage=async(query,title)=>{
+      await address.fill(fixture+query)
+      await address.press('Enter')
+      await view.locator('nav button.active').filter({hasText:title}).waitFor()
+    }
+    await createProfile('Account A')
+    const account=await view.inputValue('#profile')
+    await testPage('?remember','Account A')
+    await assert.rejects(call('resume'),/Ask Mygent/)
+    await view.click('#handoff')
+    await page.waitForFunction(async()=>{try{return (await mygentDesktop.browser({action:'status'})).granted}catch{return false}})
+    const old=(await call('snapshot')).controls.find(c=>c.label==='Run').id
+    await assert.rejects(call('navigate',{url:'https://example.org'}),/test profile/)
+    await call('pause')
+    await view.click('#home')
+    await createProfile('Account B')
+    await testPage('?check','Clean profile')
+    await view.click('#handoff')
+    await page.waitForFunction(async()=>{try{return (await mygentDesktop.browser({action:'status'})).granted}catch{return false}})
+    await assert.rejects(call('click',{target:old}),/Refresh/)
+    await call('pause')
+    await view.click('#home')
+    await view.selectOption('#profile',account)
+    await view.locator('#account').filter({hasText:'Account A'}).waitFor()
+    await testPage('?check','Account A')
+    await view.click('#add')
+    await testPage('?check','Clean profile')
+    await view.getByText('×',{exact:true}).click()
+    console.log('Isolated agent profiles, manual origin approval and personal tabs passed')
+  }
   await call('stop')
   console.log('Background action, read-only viewer, personal tab, manual mode and stop passed')
 }finally{

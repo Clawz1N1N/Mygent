@@ -33,7 +33,7 @@ The suggested action is an editable draft. Only one of the exact IDs you supplie
 
 ## Updating this Android installation
 
-Use **Settings → General** to check for updates on demand. The Android client reads the latest stable release from the official Clawz1N1N/Mygent repository. Pre-releases and drafts are excluded. The app shows the installed and available versions and the download size before downloading.
+The Android client checks metadata on startup. Use **Settings → General** to retry. The bottom-left reminder opens release notes from the newest compatible stable version among the 50 most recent releases in the official Clawz1N1N/Mygent repository. The installer rechecks the selected tag and digest before asking to download. Pre-releases and drafts are excluded.
 
 The updater requires the exact Android release asset, its announced byte count and SHA-256 digest. It also checks the archived package ID, version name, increasing version code and the signing certificate against this installation. A local APK built with another key, including a one-off CI signing key, cannot replace an existing installation. Keep the original signing key private and back up user data before changing distribution channels.
 

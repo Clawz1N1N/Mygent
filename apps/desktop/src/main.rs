@@ -102,7 +102,13 @@ fn respond(server: &Server, addr: &str, bridge: bool) {
                     .get_or_init(|| {
                         file.contents_utf8().expect("UTF-8 index").replacen(
                             "<html ",
-                            "<html data-desktop-host ",
+                            if cfg!(target_os = "linux")
+                                && std::path::Path::new("/.flatpak-info").exists()
+                            {
+                                "<html data-desktop-host data-flatpak "
+                            } else {
+                                "<html data-desktop-host "
+                            },
                             1,
                         )
                     })

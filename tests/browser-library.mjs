@@ -7,6 +7,32 @@ import {tmpdir} from 'node:os'
 import {chromium} from 'playwright-core'
 import {library,normalize,bookmark,valid,destination} from '../apps/desktop/shell/library.cjs'
 import {blocked,parseHosts,mediaURL,collect,saveSource} from '../apps/desktop/shell/site-tools.cjs'
+import {profiles} from '../apps/desktop/shell/site-profiles.cjs'
+
+test('Test-profile IDs isolate persistent sessions, never join bookmarks and cannot alias personal tabs',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'mygent-profiles-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const db=profiles(dir)
+  for(const name of ['','A\nB','../test','Default','PErsonal','A'.repeat(33),'a\u202eone'])
+    assert.throws(()=>db.add(name))
+  const first=db.add('QA 1'),second=db.add('Перевірка')
+  const distinct=[db.partition(first),db.partition(second),db.partition('default'),'persist:mygent-sites']
+  assert.equal(new Set(distinct).size,4)
+  assert.throws(()=>db.add('qa 1'))
+  assert.throws(()=>db.partition('../personal'))
+  assert.throws(()=>db.remove('default'))
+  assert.deepEqual(profiles(dir).list(),db.list())
+  assert.equal(profiles(dir).partition(first),distinct[0])
+  assert.ok(!JSON.stringify(library(dir)()).includes(first))
+  db.remove(first)
+  assert.throws(()=>db.partition(first))
+  assert.notEqual(db.add('QA 1'),first)
+  const file=join(dir,'browser-profiles.json')
+  await writeFile(file,'[{"id":"../unsafe","name":"Bad"}]')
+  const corrupt=profiles(dir)
+  assert.deepEqual(corrupt.list(),[{id:'default',name:'Default'}])
+  assert.throws(()=>corrupt.add('New'))
+})
 
 test('Desktop browser library survives restart, excludes callback credentials and rejects duplicate imports',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'mygent-bookmarks-'))
@@ -64,9 +90,16 @@ test('Desktop browser toolbar, search engine, bookmarks, compact widths, locked 
   })
   await page.goto(pathToFileURL(resolve('apps/desktop/shell/view.html')).href)
   const data={list:[{title:'Home',url:''}],paused:true,index:0,library:{engine:'bing',bar:'home',bookmarks:[
-    {title:'Guide',url:'https://example.org/guide'}]},panel:'',shield:true,home:true,bar:true,blockedCount:0}
+    {title:'Guide',url:'https://example.org/guide'}]},panel:'',shield:true,home:true,bar:true,blockedCount:0,
+    profile:'default',profiles:[{id:'default',name:'Default'},{id:'test',name:'Test account'}]}
   await page.evaluate(data=>window.update(data),data)
   assert.equal(await page.inputValue('#engine'),'bing')
+  assert.ok(await page.isVisible('#profiles'))
+  assert.ok(await page.isDisabled('#forgetProfile'))
+  await page.fill('#profileName','Reviewer')
+  await page.press('#profileName','Enter')
+  await page.selectOption('#profile','test')
+  assert.deepEqual(await page.evaluate(()=>commands.slice(-2)),[['addProfile','Reviewer'],['profile','test']])
   for(const width of [450,520,940]){
     await page.setViewportSize({width,height:620})
     assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
@@ -76,6 +109,7 @@ test('Desktop browser toolbar, search engine, bookmarks, compact widths, locked 
   await page.press('#search input','Enter')
   assert.deepEqual(await page.evaluate(()=>commands.slice(-2)),[['go','https://example.org/guide'],['go','one question']])
   await page.evaluate(data=>window.update({...data,home:false,paused:false}),data)
+  assert.ok(!await page.isVisible('#profiles'))
   assert.equal(await page.isDisabled('#more'),true)
   assert.equal(await page.isDisabled('#star'),true)
   await page.click('#bar button')

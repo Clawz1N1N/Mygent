@@ -49,7 +49,16 @@ export function runner(bundleId,send=fetch){
     check(info.sessionId===id&&info.value?.bundleId===bundleId,'Bring '+bundleId+' to the foreground first.')
   }
   return async({op,element,text,direction,checks,expected=''},signal)=>{
-    check(['status','start','end','capture','find','tap','type','swipe','check'].includes(op),'Unknown test operation')
+    check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
+    const batch=op==='batch'
+    if(batch){
+      check(Array.isArray(checks)&&checks.length>=2&&checks.length<=6&&checks.every((item,i)=>
+        typeof item?.element==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(item.element)&&Object.keys(item).length===2&&
+        (['unique','visible','enabled','disabled','selected','absent'].includes(item.expect)||
+         item.expect==='tap'&&i+1<checks.length&&checks[i+1]?.expect!=='tap')),'Invalid batch. Follow every tap with a check.')
+      const timeout=AbortSignal.timeout(16000)
+      signal=signal?AbortSignal.any([signal,timeout]):timeout
+    }
     check(expected===''||(['tap','type','swipe'].includes(op)&&typeof expected==='string'&&expected.trim()&&
       Buffer.byteLength(expected)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(expected)),'Invalid expected control')
     if(op==='swipe')check(['up','down','left','right'].includes(direction),'Choose a swipe direction.')
@@ -68,29 +77,59 @@ export function runner(bundleId,send=fetch){
     }
     check(id,'Start a test first.')
     const base='/session/'+id
-    if(op==='check'){
-      check(Array.isArray(checks)&&checks.length>=1&&checks.length<=4&&checks.every(item=>
+    if(op==='check'||batch){
+      if(!batch)check(Array.isArray(checks)&&checks.length>=1&&checks.length<=4&&checks.every(item=>
         ['unique','visible','enabled','disabled','selected','absent'].includes(item?.expect)&&typeof item.element==='string'&&
         item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
-      const passed=[]
-      for(const item of checks){
+      const passed=[],times=[]
+      async function inspect(item){
         await foreground(signal)
         const list=await call(base+'/elements',{using:'accessibility id',value:item.element},'POST',signal)
         check(list.sessionId===id&&Array.isArray(list.value),'Runner changed or element lookup failed.')
-        if(item.expect==='absent')passed.push(list.value.length===0)
-        else if(list.value.length!==1)passed.push(false)
-        else if(item.expect==='unique')passed.push(true)
+        if(batch)check(list.value.length<=1,'Ambiguous accessibility ID. Batch stopped.')
+        let ok=false
+        if(item.expect==='absent')ok=list.value.length===0
+        else if(list.value.length!==1)ok=false
+        else if(item.expect==='unique')ok=true
         else{
           const ref=list.value[0]?.['element-6066-11e4-a52e-4f735466cecf']??list.value[0]?.ELEMENT
           check(validId(ref),'Invalid element reference')
-          const path=item.expect==='visible'?'displayed':item.expect==='selected'?'selected':'enabled'
-          const result=await call(base+'/element/'+ref+'/'+path,undefined,'GET',signal)
-          check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
-          passed.push(item.expect==='disabled'?!result.value:result.value)
+          const path=base+'/element/'+ref+'/'
+          async function read(attribute){
+            const result=await call(path+attribute,undefined,'GET',signal)
+            check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
+            return result.value
+          }
+          if(item.expect==='tap'){
+            ok=await read('displayed')&&await read('enabled')
+            if(ok){
+              await foreground(signal)
+              const response=await call(path+'click',{},'POST',signal)
+              check(response.sessionId===id,'Session changed after tap. Inspect the app.')
+            }
+          }else{
+            const flag=await read(item.expect==='visible'?'displayed':item.expect==='selected'?'selected':'enabled')
+            ok=item.expect==='disabled'?!flag:flag
+          }
         }
         await foreground(signal)
+        return ok
       }
-      return {...status,passed}
+      for(const item of checks){
+        const start=performance.now()
+        let ok=await inspect(item)
+        // Retry observations only. Never replay a mutation after an uncertain result.
+        for(let ms=40;batch&&!ok&&item.expect!=='tap'&&performance.now()-start<2500;ms=Math.min(ms*2,320)){
+          await delay(ms,undefined,{signal})
+          ok=await inspect(item)
+        }
+        passed.push(ok)
+        if(batch){
+          times.push(Math.round(performance.now()-start))
+          if(!ok)break
+        }
+      }
+      return {...status,passed,...(batch?{times}:{})}
     }
     if(op==='end'){
       await call(base,null,'DELETE')
@@ -179,7 +218,7 @@ export async function serve({bundleId,origin,port=17351,send}){
     res.once('close',()=>controller.abort())
     try{
       const input=await parse(req,2048)
-      reply(200,await run(input,input.op==='check'||input.expected?controller.signal:undefined))
+      reply(200,await run(input,['check','batch'].includes(input.op)||input.expected?controller.signal:undefined))
     }
     catch(e){reply(400,{error:e.message})}
     finally{busy=false}

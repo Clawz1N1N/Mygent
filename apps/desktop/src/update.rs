@@ -13,12 +13,27 @@ use std::{
 use tiny_http::{Header, Method, Request, Response};
 
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
-const API: &str = "https://api.github.com/repos/Clawz1N1N/Mygent/releases/latest";
-const MAX: u64 = 256 * 1024 * 1024;
+#[path = "release.rs"]
+mod release;
+#[cfg(any(test, target_os = "macos"))]
+use release::version;
+use release::{API, MAX_METADATA};
 static INSTALLED: Mutex<bool> = Mutex::new(false);
 type Result<T> = std::result::Result<T, &'static str>;
 
 fn asset() -> Result<&'static str> {
+    #[cfg(windows)]
+    {
+        let path = std::env::current_exe().map_err(|_| "Cannot locate Mygent.")?;
+        if cfg!(target_arch = "x86_64")
+            && !crate::shell::has_payload(&path).map_err(|_| "Cannot identify desktop package.")?
+            && path
+                .parent()
+                .is_some_and(|p| p.join("runtime/electron.exe").is_file())
+        {
+            return Ok("Mygent-windows-x64.msi");
+        }
+    }
     match (std::env::consts::OS, std::env::consts::ARCH) {
         ("windows", "x86_64") => Ok("Mygent-windows-x64.exe"),
         ("linux", "x86_64") => Ok("Mygent-linux-x64.tar.gz"),
@@ -27,22 +42,6 @@ fn asset() -> Result<&'static str> {
         ("macos", "aarch64") => Ok("Mygent-macos-apple-silicon.dmg"),
         _ => Err("No update package for this platform."),
     }
-}
-fn version(s: &str) -> Result<[u32; 3]> {
-    let mut parts = s.split('.');
-    let mut numbers = [0; 3];
-    let error = "Unsupported release version.";
-    for n in &mut numbers {
-        let p = parts.next().ok_or(error)?;
-        *n = p.parse().map_err(|_| error)?;
-        if n.to_string() != p {
-            return Err(error);
-        }
-    }
-    if parts.next().is_some() {
-        return Err(error);
-    }
-    Ok(numbers)
 }
 fn output(cmd: &mut Command, max: u64, error: &'static str) -> Result<Vec<u8>> {
     let mut child = cmd
@@ -105,39 +104,6 @@ fn fetch(url: &str, max: u64) -> Result<Vec<u8>> {
         &mut cmd,
         max,
         "Could not retrieve the stable GitHub release. Check availability, connection and system curl.",
-    )
-}
-fn manifest(data: &Value) -> Result<Value> {
-    if data["draft"] != false || data["prerelease"] != false {
-        return Err("Not a stable release.");
-    }
-    let tag = data["tag_name"]
-        .as_str()
-        .and_then(|s| s.strip_prefix('v'))
-        .ok_or("Invalid release tag.")?;
-    let name = asset()?;
-    if version(tag)? <= version(CURRENT)? {
-        return Ok(json!({"current":CURRENT,"version":tag,"asset":name,"available":false}));
-    }
-    let entry = data["assets"]
-        .as_array()
-        .and_then(|items| {
-            items
-                .iter()
-                .find(|a| a["name"] == name && a["state"] == "uploaded")
-        })
-        .ok_or("Package missing for this platform.")?;
-    let size = entry["size"]
-        .as_u64()
-        .filter(|s| (1..=MAX).contains(s))
-        .ok_or("Invalid package size.")?;
-    let hash = entry["digest"]
-        .as_str()
-        .and_then(|s| s.strip_prefix("sha256:"))
-        .filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("Missing release SHA-256.")?;
-    Ok(
-        json!({"current":CURRENT,"version":tag,"asset":name,"size":size,"digest":hash,"available":true}),
     )
 }
 #[cfg(not(target_os = "macos"))]
@@ -294,9 +260,10 @@ pub(crate) fn update(request: Value) -> Result<Value> {
             return Ok(json!({"manual":format,"current":CURRENT,"arch":std::env::consts::ARCH}));
         }
     }
-    let release = serde_json::from_slice(&fetch(API, 2 * 1024 * 1024)?)
+    let release = serde_json::from_slice(&fetch(API, MAX_METADATA)?)
         .map_err(|_| "Invalid release metadata.")?;
-    let info = manifest(&release)?;
+    let name = asset()?;
+    let info = release::latest(&release, CURRENT, name)?;
     if check {
         return Ok(info);
     }
@@ -308,13 +275,34 @@ pub(crate) fn update(request: Value) -> Result<Value> {
     }
     let version = info["version"].as_str().unwrap();
     let size = info["size"].as_u64().unwrap();
-    let url = format!(
-        "https://github.com/Clawz1N1N/Mygent/releases/download/v{version}/{}",
-        asset()?
-    );
+    let url = format!("https://github.com/Clawz1N1N/Mygent/releases/download/v{version}/{name}");
     let package = fetch(&url, size)?;
     if package.len() as u64 != size || info["digest"] != format!("{:x}", Sha256::digest(&package)) {
         return Err("Release checksum mismatch. Nothing was installed.");
+    }
+    #[cfg(windows)]
+    if name.ends_with(".msi") {
+        if !package.starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]) {
+            return Err("Expected a Windows Installer package.");
+        }
+        let downloads = std::env::home_dir()
+            .ok_or("Missing home folder.")?
+            .join("Downloads");
+        let file = format!("Mygent-windows-x64-{version}.msi");
+        let path = downloads.join(&file);
+        let temp = downloads.join(format!(".{file}.{}.part", std::process::id()));
+        write(&temp, &package).map_err(|_| "Cannot save installer in Downloads.")?;
+        let saved = fs::hard_link(&temp, &path);
+        let _ = fs::remove_file(temp);
+        saved.map_err(|_| "Cannot save installer. Check for a previous download.")?;
+        let revealed = std::env::var_os("SystemRoot").is_some_and(|root| {
+            Command::new(Path::new(&root).join("explorer.exe"))
+                .arg("/select,")
+                .arg(path)
+                .spawn()
+                .is_ok()
+        });
+        return Ok(json!({"downloaded":true,"file":file,"revealed":revealed,"installed":false}));
     }
     #[cfg(target_os = "macos")]
     {
@@ -367,27 +355,6 @@ pub fn handle(mut req: Request, addr: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn release_requires_fixed_platform_asset_and_digest() {
-        let hash = "a".repeat(64);
-        let mut release = json!({"draft":false,"prerelease":false,"tag_name":"v99.0.0","assets":[
-            {"name":asset().unwrap(),"state":"uploaded","size":20,"digest":format!("sha256:{hash}")}
-        ]});
-        let info = manifest(&release).unwrap();
-        assert_eq!(info["available"], true);
-        assert_eq!(info["digest"], hash);
-        release["prerelease"] = json!(true);
-        assert!(manifest(&release).is_err());
-        release["prerelease"] = json!(false);
-        release["assets"][0]["name"] = json!("other");
-        assert!(manifest(&release).is_err());
-        release["assets"][0]["name"] = json!(asset().unwrap());
-        release["assets"][0]["digest"] = Value::Null;
-        assert!(manifest(&release).is_err());
-        release["tag_name"] = json!(format!("v{CURRENT}"));
-        assert_eq!(manifest(&release).unwrap()["available"], false);
-    }
 
     #[test]
     fn invalid_inputs_fail_without_network() {

@@ -41,8 +41,9 @@ const libraryIds=['library.import','library.refresh','library.details','library.
 
 // A coordinator may describe a goal, never provide a selector or choose an
 // operation or target. Even the selector drafts live only in this modal.
-function reviewCheck(bundle,goal,signal,library=false,guest=false){
-  const choices=guest?guestChecks:checks
+function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false){
+  const choices=batch?new Map([...checks,['tap','Tap once']]):guest?guestChecks:checks
+  const limit=batch?6:4
   const ids=guest?guestIds:library?libraryIds:null
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')
@@ -56,13 +57,14 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false){
     dialog.setAttribute('aria-label','Review iOS check')
     add(dialog,'h2','Check a test app')
     add(dialog,'p','Local test app · '+bundle)
-    add(dialog,'p','Agent request. Choose checks yourself. Never enter secrets.')
+    add(dialog,'p',batch?'Local batch · up to six steps in one runner session. Never enter secrets.':'Agent request. Choose checks yourself. Never enter secrets.')
     const description=add(dialog,'pre',String(goal||'').slice(0,500).replace(/[\p{Cc}\p{Cf}]/gu,' '))
     description.dir='auto'
-    if(guest)add(dialog,'p','Select actions on a fresh, linked Task board. Taps change this temporary instance only. Approve the plan on the native screen. Frames stay local.')
+    if(batch)add(dialog,'p','Follow each tap with a check. Mygent retries observations only and stops at the first failed check. Taps can change app data.')
+    else if(guest)add(dialog,'p','Select actions on a fresh, linked Task board. Taps change this temporary instance only. Approve the plan on the native screen. Frames stay local.')
     else add(dialog,'p','Read-only assertions. No taps, typing, screenshots or UI text. Only the outcome of each assertion can be shared after review.')
     const rows=add(dialog,'div')
-    const extra=add(dialog,'button','Add assertion')
+    const extra=add(dialog,'button',batch?'Add step':'Add assertion')
     const info=add(dialog,'output')
     info.setAttribute('role','alert')
     const actions=add(dialog,'div')
@@ -72,7 +74,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false){
     add(dialog,'div').dataset.liveControls=''
     const inputs=[]
     function addRow(){
-      if(inputs.length===4)return
+      if(inputs.length===limit)return
       const row=add(rows,'div')
       const input=add(add(row,'label','Accessibility ID'),ids?'select':'input')
       if(ids)for(const id of ids)input.add(new Option(id,id))
@@ -80,7 +82,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false){
       input.autocomplete='off'
       input.autocapitalize='none'
       input.spellcheck=false
-      const choice=add(add(row,'label',guest?'Action or state':'Expected state'),'select')
+      const choice=add(add(row,'label',guest||batch?'Action or state':'Expected state'),'select')
       for(const [key,label] of choices)choice.add(new Option(label,key))
       const entry={input,choice}
       if(inputs.length){
@@ -91,10 +93,11 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false){
         }
       }
       inputs.push(entry)
-      extra.disabled=inputs.length>=4
+      extra.disabled=inputs.length>=limit
       if(dialog.open)input.focus()
     }
     addRow()
+    if(batch)addRow()
     extra.onclick=addRow
     let plan=null
     start.onclick=e=>{
@@ -103,6 +106,11 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false){
       if(values.some(({element,expect})=>!choices.has(expect)||!element||(ids&&!ids.includes(element))||
         new TextEncoder().encode(element).length>128||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(element))){
         info.textContent='Enter a single-line accessibility ID of up to 128 bytes per assertion.'
+        return
+      }
+      if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||
+        expect==='tap'&&(i+1===values.length||values[i+1].expect==='tap')))){
+        info.textContent='Use at least two steps and follow every tap with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
         return
       }
       plan=values
@@ -273,7 +281,7 @@ export function mountIosLab(root){
   add(add(setup,'p'),'code','python3 apps/ios/start_lab.py --device DEVICE_UDID --team TEAM_ID --bundle-id com.example.Mygent --runner-only'+helper)
   add(setup,'p','Remove --runner-only to build and install Mygent too. For a booted simulator use --simulator SIMULATOR_UDID instead of --device and --team. For Mac checks set --mac-target to your test app ID. See docs/ios-lab.md.')
   if(onDevice||onMac){
-    if(onDevice)add(box,'p','Experimental on-device tests use 127.0.0.1:8100. Each confirmed step creates and ends its own test session. iOS may suspend Mygent during a step. Inspect the target before retrying.')
+    if(onDevice)add(box,'p','Experimental on-device tests use 127.0.0.1:8100. Each confirmed step or batch uses one test session. iOS may suspend Mygent during a step. Inspect the target before retrying.')
     else{
       add(box,'p','If the runner is already active and you did not use --mac-target, start the local helper separately.')
       add(add(box,'p'),'code','node apps/ios/lab.mjs local.mygent.app '+location.origin)
@@ -457,6 +465,55 @@ export function mountIosLab(root){
     }
     notify()
     action('Check runner',()=>{reset();return run('status','Connected to the local runner.')})
+    const stopBatch=add(box,'button','Stop batch')
+    stopBatch.type='button'
+    stopBatch.hidden=true
+    stopBatch.onclick=e=>{if(e.isTrusted&&!stopBatch.hidden)checking?.abort()}
+    action('Run fast batch',async()=>{
+      const bundleId=onDevice?bundle.value.trim():status.bundleId
+      const local=checking=new AbortController()
+      const {signal}=local
+      try{
+        const plan=await reviewCheck(bundleId,'',signal,false,false,true)
+        if(!plan||signal.aborted||document.hidden||!box.isConnected)return
+        if(!onDevice&&!confirm('Run on '+bundleId+'?\n'+plan.map(x=>x.expect+' · '+x.element).join('\n')))return
+        clear()
+        stopBatch.hidden=false
+        output.textContent='Running a local batch…'
+        let result
+        if(onDevice){
+          const checkId=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+          const halt=()=>native.postMessage({op:'wda',action:'cancelCheck',checkId}).catch(()=>{})
+          signal.addEventListener('abort',halt,{once:true})
+          try{result=await native.postMessage({op:'wda',action:'batch',bundleId,checks:plan,checkId})}
+          finally{signal.removeEventListener('abort',halt)}
+        }else{
+          const token=code.value.trim()
+          if(!/^[a-f0-9]{48}$/.test(token))throw Error('Check your pairing code.')
+          const response=await fetch('http://127.0.0.1:17351/test',{
+            method:'POST',cache:'no-store',credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
+            headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},
+            body:JSON.stringify({op:'batch',checks:plan}),signal:AbortSignal.any([signal,AbortSignal.timeout(21000)])
+          })
+          result=await response.json()
+          if(!response.ok||result.bundleId!==bundleId)throw Error(result.error||'Test target changed.')
+        }
+        if(signal.aborted||result.cancelled)throw Error('Batch stopped.')
+        if(result.error)throw Error(result.error)
+        const {passed,times}=result
+        if(!Array.isArray(passed)||!Array.isArray(times)||passed.length<1||passed.length>plan.length||
+           times.length!==passed.length||times.some(t=>!Number.isSafeInteger(t)||t<0)||
+           passed.some((p,i)=>typeof p!=='boolean'||(!p&&i!==passed.length-1))||
+           (passed.at(-1)&&passed.length!==plan.length))throw Error('Incomplete batch result.')
+        output.textContent=plan.map(({element,expect},i)=>
+          (i>=passed.length?'Skipped':(passed[i]?'PASS':'FAIL')+' · '+times[i]+' ms')+' · '+expect+' '+element).join('\n')
+      }catch(error){
+        output.textContent=(signal.aborted?'Batch stopped.':error.message)+' Inspect the app before retrying.'
+      }finally{
+        stopBatch.hidden=true
+        checking=undefined
+      }
+    },active)
     if(!onDevice)action('Start test',()=>run('start','Test started.','Launch or activate'),()=>status&&!status.active)
     action('Find element',()=>run('find','One element matched.'),active)
     action('Tap once',()=>run('tap','Tap sent.','Tap “'+element.value.trim()+'” once'),active)

@@ -1,0 +1,284 @@
+use super::{Chat, Message, Provider, State, TextEdit};
+use rune::prefs::Prefs;
+use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+
+#[derive(Serialize, Deserialize)]
+pub struct Session {
+    pub chats: Vec<Chat>,
+    pub active: usize,
+    pub dark: bool,
+    pub provider: Provider,
+    pub model: String,
+    #[serde(default)]
+    pub effort: String,
+}
+impl Default for Session {
+    fn default() -> Self {
+        Self {
+            chats: vec![Chat::default()],
+            active: 0,
+            dark: true,
+            provider: Provider::Api,
+            model: super::default_model(),
+            effort: String::new(),
+        }
+    }
+}
+
+pub struct Store {
+    sessions: Prefs,
+    draft: RefCell<Prefs>,
+    last: RefCell<(usize, String)>,
+    pub failed: std::cell::Cell<bool>,
+    locked: bool,
+}
+impl Store {
+    pub fn open() -> (Self, Session) {
+        #[cfg(test)]
+        let open = |_: &str| Prefs::memory();
+        #[cfg(not(test))]
+        let open = Prefs::open;
+        let mut store = Self {
+            sessions: open("app.mygent.rune"),
+            draft: RefCell::new(open("app.mygent.rune.editor")),
+            last: RefCell::default(),
+            failed: Default::default(),
+            locked: false,
+        };
+        let state = store.restore();
+        (store, state)
+    }
+    pub fn restore(&mut self) -> Session {
+        let mut state = match self.sessions.get::<String>("session-v1") {
+            None => Session::default(),
+            Some(s) => match serde_json::from_str::<Session>(&s) {
+                Ok(data)
+                    if data.active < data.chats.len()
+                        && data.chats.iter().all(|c| {
+                            c.messages
+                                .iter()
+                                .all(|m| matches!(m.role.as_str(), "user" | "assistant"))
+                        }) =>
+                {
+                    data
+                }
+                _ => {
+                    self.locked = true;
+                    self.failed.set(true);
+                    return Session::default();
+                }
+            },
+        };
+        if let Some(d) = self.draft.borrow().get::<String>("draft")
+            && let Ok((index, text)) = serde_json::from_str::<(usize, String)>(&d)
+            && index == state.active
+        {
+            state.chats[index].draft = text;
+        }
+        for c in &mut state.chats {
+            if c.pending {
+                c.pending = false;
+                c.authors.pop();
+                c.exchanges
+                    .retain(|e| e.turn < c.messages.len().saturating_sub(1));
+                c.calls.retain(|u| u.turn < c.messages.len() / 2);
+                c.error = "Interrupted. Review your draft before resending.".into();
+                if c.messages.last().is_some_and(|m| m.role == "user") {
+                    let user = c.messages.pop().unwrap();
+                    c.draft = if c.draft.is_empty() {
+                        user.content
+                    } else {
+                        format!("{}\n{}", user.content, c.draft)
+                    };
+                }
+            }
+        }
+        // Reconcile the draft store now. Even clearing a recovered draft before the
+        // first frame must replace the previous value.
+        self.last.replace((usize::MAX, String::new()));
+        if state.chats.iter().any(|c| !c.error.is_empty()) && !self.locked {
+            if self
+                .sessions
+                .set("session-v1", &serde_json::to_string(&state).unwrap())
+                .is_err()
+            {
+                self.failed.set(true)
+            }
+            self.draft(state.active, &state.chats[state.active].draft)
+        }
+        state
+    }
+    // Only the editor buffer changes on typing. Never serialize full conversations per keystroke.
+    pub fn draft(&self, index: usize, text: &str) {
+        let mut last = self.last.borrow_mut();
+        if self.locked || (last.0 == index && last.1 == text) {
+            return;
+        }
+        let data = serde_json::to_string(&(index, text)).unwrap();
+        if self.draft.borrow_mut().set("draft", &data).is_err() {
+            self.failed.set(true)
+        }
+        *last = (index, text.to_owned());
+    }
+}
+impl State {
+    pub fn save(&mut self) {
+        if self.store.locked {
+            return;
+        }
+        self.chats[self.active].draft = self.edit.text.clone();
+        let data = serde_json::json!({"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
+        if self
+            .store
+            .sessions
+            .set("session-v1", &data.to_string())
+            .is_err()
+        {
+            self.store.failed.set(true);
+            return;
+        }
+        self.store.draft(self.active, &self.edit.text)
+    }
+    pub fn delete_chat(&mut self, index: usize) {
+        if self.chats.iter().any(|c| c.pending) || index >= self.chats.len() {
+            return;
+        }
+        self.chats[self.active].draft = self.edit.text.clone();
+        self.chats.remove(index);
+        if self.chats.is_empty() {
+            self.chats.push(Chat::default())
+        }
+        self.active = if index < self.active {
+            self.active - 1
+        } else {
+            self.active.min(self.chats.len() - 1)
+        };
+        self.edit = TextEdit::new(self.chats[self.active].draft.clone());
+        self.confirm_delete = None;
+        self.save()
+    }
+}
+
+// The same versioned prompt modules are bundled with Rune and the web kernel.
+fn base() -> &'static str {
+    static SYSTEM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SYSTEM.get_or_init(|| {
+        let modules: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../web/standard.json")).unwrap();
+        modules
+            .iter()
+            .filter(|m| m["kind"] == "prompt")
+            .map(|m| m["text"].as_str().unwrap())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    })
+}
+pub fn context(chat: &Chat, limit: usize) -> Result<Vec<Message>, String> {
+    let mut system = base().to_owned();
+    system.push_str("\nThis conversation has text input and output. No file, browser or device actions are exposed here.");
+    if !chat.instructions.trim().is_empty() {
+        system.push_str("\nUser preferences for this conversation (no permission changes)\n");
+        system.push_str(&chat.instructions)
+    }
+    let Some(current) = chat.messages.last() else {
+        return Err("Empty request".into());
+    };
+    let mut used = system.len() + current.content.len() + 100;
+    if used > limit {
+        return Err(
+            "The request exceeds this input window. Shorten it or select a larger window.".into(),
+        );
+    }
+    let mut first = chat.messages.len() - 1;
+    while first >= 2 {
+        let pair = &chat.messages[first - 2..first];
+        let cost = pair[0].content.len() + pair[1].content.len() + 80;
+        if used + cost > limit {
+            break;
+        }
+        used += cost;
+        first -= 2
+    }
+    if first > 0 {
+        system.push_str("\nEarlier turns are omitted. Ask for missing details if needed.")
+    }
+    let mut out = vec![Message {
+        role: "system".into(),
+        content: system,
+    }];
+    let mut seen = std::collections::HashMap::new();
+    for (i, msg) in chat.messages[first..].iter().enumerate() {
+        if chat.savings && msg.role == "assistant" && msg.content.len() >= 256 {
+            if let Some(n) = seen.get(&msg.content) {
+                out.push(Message {
+                    role: "assistant".into(),
+                    content: format!(
+                        "[Same assistant response as message {n} after system prompt.]"
+                    ),
+                });
+                continue;
+            }
+            seen.insert(&msg.content, i + 1);
+        }
+        out.push(msg.clone())
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pending_turn_restores_without_resending() {
+        let mut rt = super::super::app().headless_runtime((400., 700.), rune::Env::default());
+        let s = &mut rt.state;
+        s.edit = TextEdit::new("one");
+        s.switch(1);
+        s.chats[1].messages.push(Message {
+            role: "user".into(),
+            content: "pending".into(),
+        });
+        s.chats[1].pending = true;
+        s.save();
+        s.store.draft(1, "follow up");
+        let snapshot = s.store.restore();
+        assert_eq!(snapshot.chats[0].draft, "one");
+        assert_eq!(snapshot.chats[1].draft, "pending\nfollow up");
+        assert!(!snapshot.chats[1].pending);
+        let again = s.store.restore();
+        assert_eq!(again.chats[1].draft, "pending\nfollow up");
+        s.delete_chat(0);
+        assert_eq!(s.chats.len(), 2);
+        s.chats[1].pending = false;
+        s.delete_chat(0);
+        assert_eq!(s.active, 0);
+    }
+    #[test]
+    fn long_context_keeps_whole_turns_and_user_text() {
+        let mut c = Chat {
+            savings: true,
+            ..Default::default()
+        };
+        for _ in 0..500 {
+            for role in ["user", "assistant"] {
+                c.messages.push(Message {
+                    role: role.into(),
+                    content: "д".repeat(500),
+                })
+            }
+        }
+        c.messages.push(Message {
+            role: "user".into(),
+            content: "latest".into(),
+        });
+        let data = context(&c, 400000).unwrap();
+        assert!(data.len() > 100 && data.len() < 1002 && data.len() % 2 == 0);
+        assert!(data[0].content.starts_with("You are Mygent"));
+        assert_eq!(data[1].content, "д".repeat(500));
+        assert!(data[4].content.starts_with("[Same assistant"));
+        assert_eq!(data.last().unwrap().content, "latest");
+        assert_eq!(c.messages.len(), 1001);
+        assert!(context(&c, 30).is_err())
+    }
+}

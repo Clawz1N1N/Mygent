@@ -167,7 +167,6 @@ fn runtime(root: &Path, staging: &Path) -> Result<PathBuf> {
     Ok(exe)
 }
 fn launch(root: &Path, work: &Path) -> Result<()> {
-    let runtime = runtime(root, work)?;
     let shell = work.join("apps/desktop/shell");
     let web = work.join("apps/web");
     let tools = work.join("tools");
@@ -193,10 +192,22 @@ fn launch(root: &Path, work: &Path) -> Result<()> {
     file!("copilot/index.mjs");
     file!("copilot/package-lock.json");
     file!("browser-extension/page.js");
+    // A WebView2 session uses only the private Node host. In particular, never
+    // extract Chromium before the host can start on a recovery-only machine.
     #[cfg(all(windows, webview_fallback))]
-    if std::env::var_os("MYGENT_USE_WEBVIEW2").is_some() {
-        return fallback(root, work, &runtime);
+    let recovery = root.join(format!("webview2-{REV}"));
+    #[cfg(all(windows, webview_fallback))]
+    if std::env::var_os("MYGENT_USE_WEBVIEW2")
+        .map_or_else(|| recovery.is_file(), |value| value != "0")
+    {
+        if let Err(error) = fallback(root, work) {
+            // Give the regular runtime another chance on the next launch.
+            let _ = fs::remove_file(recovery);
+            return Err(error);
+        }
+        return Ok(());
     }
+    let runtime = runtime(root, work)?;
     let mut child = Command::new(&runtime);
     #[cfg(windows)]
     child.creation_flags(0x0800_0000);
@@ -212,7 +223,10 @@ fn launch(root: &Path, work: &Path) -> Result<()> {
         .status()?;
     #[cfg(all(windows, webview_fallback))]
     if status.code().map(|code| code as u32) == Some(0x8000_0003) {
-        return fallback(root, work, &runtime);
+        fallback(root, work)?;
+        // Cache only a verified recovery after this specific Chromium failure.
+        let _ = fs::File::create_new(recovery);
+        return Ok(());
     }
     if !status.success() {
         return Err(format!("Mygent desktop exited ({status}). Please restart the app or repair the desktop installation.").into());
@@ -220,7 +234,7 @@ fn launch(root: &Path, work: &Path) -> Result<()> {
     Ok(())
 }
 #[cfg(all(windows, webview_fallback))]
-fn fallback(root: &Path, work: &Path, _runtime: &Path) -> Result<()> {
+fn fallback(root: &Path, work: &Path) -> Result<()> {
     static VIEW: Dir<'_> = include_dir!("$MYGENT_WINDOWS_FALLBACK");
     let dir = work.join("native");
     fs::create_dir(&dir)?;
@@ -349,7 +363,7 @@ fn payload(file: &mut fs::File) -> Result<Option<u64>> {
     Ok(Some(len))
 }
 #[cfg(windows)]
-fn has_payload(exe: &Path) -> Result<bool> {
+pub(crate) fn has_payload(exe: &Path) -> Result<bool> {
     Ok(payload(&mut fs::File::open(exe)?)?.is_some())
 }
 #[cfg(any(windows, target_os = "linux"))]

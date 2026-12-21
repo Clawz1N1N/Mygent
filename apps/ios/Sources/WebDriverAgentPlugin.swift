@@ -138,15 +138,20 @@ private struct WDAStep {
         }
         let forbidden = CharacterSet.controlCharacters.union(.newlines)
             .union(CharacterSet(charactersIn: "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
-        if action == "check" {
+        if action == "check" || action == "batch" {
+            let batch = action == "batch"
             guard let id = fields["checkId"] as? String,
                   id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
-                  let list = fields["checks"] as? [[String: String]], (1...4).contains(list.count)
-            else { throw LabError("Choose one to four assertions.") }
+                  let list = fields["checks"] as? [[String: String]],
+                  (batch ? 2...6 : 1...4).contains(list.count)
+            else { throw LabError("Invalid number of test steps.") }
             var labels = [String]()
-            for item in list {
+            for (index, item) in list.enumerated() {
                 guard let name = item["element"], let expectation = item["expect"],
-                      ["unique", "visible", "enabled", "disabled", "selected", "absent"].contains(expectation),
+                      item.count == 2,
+                      !batch || name.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil,
+                      ["unique", "visible", "enabled", "disabled", "selected", "absent"].contains(expectation) ||
+                        (batch && expectation == "tap" && index + 1 < list.count && list[index+1]["expect"] != "tap"),
                       name.utf8.count <= 128, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       name.rangeOfCharacter(from: forbidden) == nil
                 else { throw LabError("Invalid assertion.") }
@@ -154,7 +159,7 @@ private struct WDAStep {
                 labels.append("• \(expectation) · \(name)")
             }
             checkID = id
-            review = heading + "Run these read-only checks?\n" + labels.joined(separator: "\n")
+            review = heading + (batch ? "Run once? Taps may change app data.\n" : "Run these read-only checks?\n") + labels.joined(separator: "\n")
             return
         }
         guard !element.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -238,27 +243,64 @@ private struct WDAStep {
             else { throw LabError("The test app is no longer in the foreground.") }
         }
         func perform() async throws -> JSON {
-            if action == "check" {
-                var passed = [Bool]()
-                for item in checks {
+            if action == "check" || action == "batch" {
+                let batch = action == "batch"
+                func inspect(_ item: (element: String, expect: String)) async throws -> Bool {
                     try await foreground()
                     let result = try await call(base + "/elements", ["using": "accessibility id", "value": item.element])
                     guard result["sessionId"] as? String == id, let list = result["value"] as? [JSON]
                     else { throw LabError("The runner session changed or the lookup failed.") }
-                    if item.expect == "absent" { passed.append(list.isEmpty) }
-                    else if list.count != 1 { passed.append(false) }
-                    else if item.expect == "unique" { passed.append(true) }
+                    if batch && list.count > 1 { throw LabError("Ambiguous accessibility ID. Batch stopped.") }
+                    let ok: Bool
+                    if item.expect == "absent" { ok = list.isEmpty }
+                    else if list.count != 1 { ok = false }
+                    else if item.expect == "unique" { ok = true }
                     else {
                         guard let ref = (list[0]["element-6066-11e4-a52e-4f735466cecf"] ?? list[0]["ELEMENT"]) as? String,
                               Self.isID(ref) else { throw LabError("Invalid element reference.") }
-                        let attribute = item.expect == "visible" ? "displayed" : (item.expect == "selected" ? "selected" : "enabled")
-                        let state = try await call(base + "/element/" + ref + "/" + attribute)
-                        guard state["sessionId"] as? String == id, let value = state["value"] as? Bool
-                        else { throw LabError("Unexpected element state.") }
-                        passed.append(item.expect == "disabled" ? !value : value)
+                        let path = base + "/element/" + ref + "/"
+                        func read(_ attribute: String) async throws -> Bool {
+                            let state = try await call(path + attribute)
+                            guard state["sessionId"] as? String == id, let value = state["value"] as? Bool
+                            else { throw LabError("Unexpected element state.") }
+                            return value
+                        }
+                        if item.expect == "tap" {
+                            if try await read("displayed"), try await read("enabled") {
+                                try await foreground()
+                                let response = try await call(path + "click", [:])
+                                guard response["sessionId"] as? String == id
+                                else { throw LabError("Session changed after tap. Inspect the app.") }
+                                ok = true
+                            } else { ok = false }
+                        } else {
+                            let attribute = item.expect == "visible" ? "displayed" : (item.expect == "selected" ? "selected" : "enabled")
+                            let value = try await read(attribute)
+                            ok = item.expect == "disabled" ? !value : value
+                        }
                     }
                     try await foreground()
+                    return ok
                 }
+                var passed = [Bool]()
+                var times = [Int]()
+                for item in checks {
+                    let start = ContinuousClock.now
+                    var ok = try await inspect(item)
+                    var interval = 40
+                    while batch && !ok && item.expect != "tap" && start.duration(to: .now) < .milliseconds(2500) {
+                        try await Task.sleep(for: .milliseconds(interval))
+                        interval = min(320, interval * 2)
+                        ok = try await inspect(item)
+                    }
+                    passed.append(ok)
+                    if batch {
+                        let span = start.duration(to: .now).components
+                        times.append(Int(span.seconds * 1000 + span.attoseconds / 1_000_000_000_000_000))
+                        if !ok { break }
+                    }
+                }
+                if batch { return ["passed": passed, "times": times] }
                 return ["passed": passed]
             }
             if action == "capture" {

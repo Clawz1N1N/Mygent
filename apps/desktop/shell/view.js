@@ -11,6 +11,14 @@ el('#back').onclick=()=>act('back')
 el('#forward').onclick=()=>act('forward')
 el('#reload').onclick=()=>act(loading?'stopLoading':'reload')
 el('#handoff').onclick=()=>act(manual?'assist':'takeover')
+el('#profile').onchange=e=>act('profile',e.target.value)
+el('#forgetProfile').onclick=()=>act('forgetProfile',el('#profile').value)
+el('#createProfile').onsubmit=async event=>{
+  event.preventDefault()
+  const input=el('#profileName')
+  await act('addProfile',input.value)
+  if(field.validity.valid)input.value=''
+}
 for(const op of ['home','devtools','source','site','shield'])el('#'+op).onclick=()=>act(op)
 el('#engine').onchange=e=>act('engine',e.target.value)
 el('#barMode').onchange=e=>act('bar',e.target.value)
@@ -120,6 +128,18 @@ window.tabs.changed(state=>{
     }
   })
   const item=list[index]
+  const accounts=state.profiles||[]
+  const active=accounts.find(row=>row.id===state.profile)
+  el('#account').hidden=!!index||!active
+  el('#account').textContent=active?'Test · '+active.name:''
+  el('#profiles').hidden=!home||!!index||!manual||!active
+  if(!el('#profiles').hidden){
+    el('#profile').replaceChildren(...accounts.map(row=>new Option(row.name,row.id)))
+    el('#profile').value=state.profile
+    el('#profile').disabled=!!state.switching
+    el('#forgetProfile').disabled=state.switching||state.profile==='default'
+    el('#createProfile button').disabled=state.switching||accounts.length>=9
+  }
   editable=!!index||manual
   pageURL=item.url||''
   if(changed||document.activeElement!==field)field.value=pageURL

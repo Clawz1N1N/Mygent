@@ -4,6 +4,7 @@ import Foundation
 /// system credentials. Linked, trusted Swift code still shares the host process.
 public final class GuestSession {
     public let id = UUID()
+    public private(set) var revision: UInt64 = 0
     private var values: [String: Data] = [:]
 
     public init() {}
@@ -13,11 +14,30 @@ public final class GuestSession {
     @discardableResult public func write(_ value: Data, for key: String) -> Bool {
         guard !key.isEmpty, key.utf8.count <= 64,
               value.count <= 65536, values[key] != nil || values.count < 64 else { return false }
-        values[key] = value
+        if values[key] != value {
+            values[key] = value
+            revision &+= 1
+        }
         return true
     }
 
-    public func clear() { values.removeAll() }
+    public func clear() {
+        if !values.isEmpty { revision &+= 1 }
+        values.removeAll()
+    }
+}
+
+/// Preview cadence is independent of assertions. Never cache targets for taps.
+public struct GuestPreviewGate {
+    private var previous: UInt64?
+    private var capturedAt: TimeInterval = 0
+    public init() {}
+    public mutating func shouldCapture(revision: UInt64, now: TimeInterval, force: Bool = false) -> Bool {
+        guard force || previous != revision || now - capturedAt >= 0.5 else { return false }
+        previous = revision
+        capturedAt = now
+        return true
+    }
 }
 
 /// Plans must target registered controls. The only allowed mutation is a tap

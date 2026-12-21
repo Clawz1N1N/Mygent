@@ -6,6 +6,58 @@ import {tmpdir} from 'node:os'
 import {chromium} from 'playwright-core'
 import {profileStore} from '../apps/desktop/shell/profiles.mjs'
 import {serve} from '../tools/subscriptions.mjs'
+import {BridgeError} from '../tools/codex.mjs'
+import {once} from 'node:events'
+
+test('Blocked system profile offers isolated desktop sign-in without a download or changing profiles silently',async t=>{
+  const root=await mkdtemp(join(tmpdir(),'mygent-recover-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const store=await profileStore(root)
+  const env=process.env.MYGENT_CODEX_BIN
+  delete process.env.MYGENT_CODEX_BIN
+  t.after(()=>{if(env!==undefined)process.env.MYGENT_CODEX_BIN=env})
+  const attempts=[]
+  const host=await serve({port:0,profiles:store.profiles,systemCodex:process.execPath,
+    invoke:async({listModels})=>{
+      if(listModels)return {models:['test-chat']}
+      if(attempts.length)return {login:'chatgpt',displayName:'user@example.test',ordinaryUsageAllowed:true}
+      throw Object.assign(new BridgeError('Access denied'),{code:'profile-access'})
+    },
+    login:async({launch})=>{
+      const child=launch('missing-private-bin',['-p','process.env.CODEX_HOME'],{stdio:['ignore','pipe','ignore']})
+      attempts.push((await once(child.stdout,'data'))[0].toString().trim())
+      return {login:'chatgpt',displayName:'user@example.test',ordinaryUsageAllowed:true}
+    }})
+  t.after(()=>host.close())
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({serviceWorkers:'block'})
+  page.setDefaultTimeout(10000)
+  await page.exposeFunction('addProfile',store.create)
+  await page.addInitScript(()=>{
+    window.mygentDesktop={
+      createProfile:()=>window.addProfile(),
+      plugins:async()=>({codex:{installed:false,system:true}}),
+      install:async()=>{throw Error('Unnecessary install')},
+      progress:async()=>[]
+    }
+  })
+  await page.goto('http://127.0.0.1:'+host.address().port+'/')
+  await page.click('#models')
+  await page.click('[data-tab=oauth]')
+  const profile=page.getByLabel('ChatGPT CLI profile')
+  await profile.selectOption('')
+  await page.click('#useCodexAccount')
+  await page.locator('#recoverCodex').waitFor()
+  assert.equal(await profile.inputValue(),'')
+  assert.deepEqual(attempts,[])
+  await page.click('#recoverCodex')
+  await page.locator('[data-oauth-provider=codex] .linkedProfile').filter({hasText:'user@example.test'}).waitFor()
+  const id=await profile.inputValue()
+  assert.match(id,/^p-[0-9a-f]{32}$/)
+  assert.deepEqual(attempts,[store.profiles.get(id)])
+  assert.equal(store.profiles.get(''),undefined)
+})
 
 test('Private profile handles persist, stay distinct and never expose arbitrary home directories',async t=>{
   const root=await mkdtemp(join(tmpdir(),'mygent-profiles-'))

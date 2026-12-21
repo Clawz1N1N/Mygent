@@ -107,7 +107,9 @@ export async function serve({port=17349,native,providerAllowed=()=>true,profiles
         if(google)return send(200,await agy({action:match[1].slice(4),prompt,signal,...(id?{home:agyProfiles.get(id)}:{}),...(model?{model}:{})}))
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)
-        const launch=(bin,args,opts)=>spawn(!id&&systemCodex?systemCodex:bin,args,{...opts,env,signal})
+        // Profiles select an isolated home, independently of the executable.
+        // Reuse the desktop's verified CLI if a private copy is not installed.
+        const launch=(bin,args,opts)=>spawn(systemCodex&&(!id||!env.MYGENT_CODEX_BIN)?systemCodex:bin,args,{...opts,env,signal})
         if(match[1]==='login'||match[1]==='profile-login')return send(200,{result:await login({launch})})
         const details={}
         const result=await invoke({prompt,...(match[1]==='codex-models'?{listModels:true}:{}),...(prompt?{}:{includeIdentity:true}),...(effort?{effort}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:28000,launch,

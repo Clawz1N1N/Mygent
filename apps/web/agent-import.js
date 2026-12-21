@@ -72,7 +72,7 @@ function review(root,scan,draw){
     for(const text of warnings)element(note,'p',text)
   }
   if(!items.length&&!servers.length&&!modules.length){
-    if(!tokenadeSource)element(root,'p','No portable instructions or MCP addresses were found. This importer cannot run foreign plugin code.')
+    if(!tokenadeSource)element(root,'p','No portable instructions, compatible Wasm tools or MCP addresses were found.')
     return
   }
   if(modules.length){
@@ -80,15 +80,24 @@ function review(root,scan,draw){
     element(root,'p','Only isolated ABI 1 text transforms are supported. Validation checks the binary without running it.')
     for(const entry of modules){
       const row=element(root,'div')
+      if(entry.manifest){
+        element(row,'strong',entry.id)
+        if(entry.description)element(row,'p',entry.description)
+        element(row,'small',entry.manifest+' · Expected SHA-256 '+entry.sha256)
+      }
       const status=element(row,'output')
       action(row,'Inspect '+entry.path,async()=>{
         const file=await entry.read()
         if(file.size!==entry.size)throw Error('Source changed. Review again.')
-        const pkg=await inspect(new File([file],entry.path.split('/').at(-1)))
+        const pkg=await inspect(new File([file],entry.manifest?entry.id+'.wasm':entry.path.split('/').at(-1)))
+        if(entry.manifest){
+          if(pkg.hash!==entry.sha256)throw Error('Wasm SHA-256 differs from the reviewed manifest. Installation blocked.')
+          Object.assign(pkg,{manifest:entry.manifest,manifestHash:entry.manifestHash,description:entry.description})
+        }
         if(!root.contains(row))return
         status.textContent=pkg.id+' · '+entry.size+' bytes · SHA-256 '+pkg.hash
         if(!confirm('Install or replace '+pkg.id+' from '+source+'?\n'+entry.path+'\nSHA-256 '+pkg.hash))return
-        installBatch([{...pkg,...origin,path:entry.path}])
+        installBatch([{...pkg,...origin,path:entry.path,sourceHash:pkg.hash}])
         draw()
         status.textContent='Installed. Use /run '+pkg.id+' text'
       },status)
@@ -160,12 +169,16 @@ export function mountAgentImport(box,draw){
   const panel=element(box,'details')
   element(panel,'summary','Import from other agents')
   element(panel,'p','Read skills, commands, agent instructions, rules and MCP addresses from Claude Code, Codex, OpenCode, Kilo Code, Continue, Cline, Hermes and other packages. No scripts or install hooks run.')
+  const schema=preview(panel,'Declare a text tool in a JSON plugin manifest',JSON.stringify({
+    mygent:{abi:1,tools:[{id:'upper',path:'tools/upper.wasm',sha256:'abfc739d6c330f5daa14376e825d489e0baa6e52f779e114319786764741d9b9',description:'Convert ASCII letters to uppercase.'}]}
+  },null,2))
+  element(schema,'p','Example for Mygent’s examples/upper.wasm. Paths are relative to the plugin root. Include the SHA-256 of your own ABI 1 file. Approve individual tools separately under General → Prompt extensions.')
   const picker=(title,directory)=>{
     const input=element(element(panel,'label',title),'input')
     input.type='file'
     input.multiple=true
     if(directory)input.setAttribute('webkitdirectory','')
-    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
+    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.wasm,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
     return input
   }
   const folder=picker('Plugin folder',true)

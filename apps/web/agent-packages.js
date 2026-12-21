@@ -212,6 +212,9 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
     if(encoder.encode(normalized).length>262144){warn('Normalized text exceeds 256 KiB · '+path);return}
     items.push({id,kind,title:title.slice(0,128),description,body,path,source,sourceHash:raw.hash,normalized})
   }
+  // Foreign manifests may opt in to Mygent's text ABI. Never interpret a
+  // provider's native commands. Fetch code only after the user inspects it.
+  const tools=new Map(),declaredRoots=new Set()
   for(const path of available.keys()){
     const info=manifest(path)
     if(!info)continue
@@ -225,6 +228,34 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
     const version=typeof config.version==='string'?config.version:''
     packages.push({family:info.family,name:packageName.slice(0,128),version:version.slice(0,48),path,hash:raw.hash})
     if(!roots.has(info.root))roots.set(info.root,packageName)
+    if(config.mygent!==undefined){
+      declaredRoots.add(info.root)
+      const ext=config.mygent
+      if(ext?.abi!==1||!Array.isArray(ext.tools)||ext.tools.length>32)warn('Unsupported Mygent tool manifest · '+path)
+      else for(const tool of ext.tools){
+        const rel=typeof tool?.path==='string'?tool.path.replace(/^\.\//,''):''
+        const target=info.root+rel
+        const entry=available.get(target)
+        if(!safe(rel)||!rel.endsWith('.wasm')||!entry||!Number.isInteger(entry.size)||entry.size<=0||entry.size>262144||
+          typeof tool.id!=='string'||!/^[a-z][a-z0-9_-]{0,31}$/.test(tool.id)||
+          typeof tool.sha256!=='string'||!/^[a-f0-9]{64}$/.test(tool.sha256)){
+          warn('Invalid or missing Wasm tool · '+path)
+          continue
+        }
+        const id='ext.'+slug(packageName).slice(0,24)+'.wasm.'+tool.id
+        const prior=tools.get(id)
+        if(tools.has(id)){
+          if(prior?.path!==target||prior?.sha256!==tool.sha256){
+            tools.set(id,null)
+            warn('Conflicting Wasm tool declarations · '+id)
+          }
+          continue
+        }
+        if(tools.size>=32)throw Error('Select a smaller package (32 tools maximum).')
+        tools.set(id,{...entry,id,sha256:tool.sha256,manifest:path,manifestHash:raw.hash,
+          description:typeof tool.description==='string'?tool.description.slice(0,256):''})
+      }
+    }
     if(config.hooks||config.plugin||config.tools||/^provides_hooks:/m.test(raw.text))warn('Executable hooks and external dependencies skipped · '+path)
     for(const [key,kind] of Object.entries({skills:'skill',commands:'command',agents:'agent',instructions:'instructions',mcpServers:'config'})){
       const paths=Array.isArray(config[key])?config[key]:[config[key]]
@@ -288,10 +319,11 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
     }
   }
   let ignored=0
-  const modules=[]
+  const modules=[...tools.values()].filter(Boolean)
   for(const path of available.keys()){
     if(manifest(path))continue
     if(/^(?:(?:\.?mygent|plugins)\/)?[a-z][a-z0-9._-]{0,95}\.wasm$/.test(path)){
+      if([...declaredRoots].some(root=>path.startsWith(root)))continue
       const entry=available.get(path)
       if(modules.length<32&&Number.isInteger(entry.size)&&entry.size>0&&entry.size<=262144)modules.push(entry)
       else warn('Skipped oversized or excess Wasm file · '+path)

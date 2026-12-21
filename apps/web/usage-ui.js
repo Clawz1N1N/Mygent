@@ -71,6 +71,10 @@ export function metadata(m, accounts) {
       const origin = account ? alias(account) : r.provider ? service(r) + ' · former profile' : 'Archive';
       details.append(node('strong', join([origin, r.model, seconds(r.elapsed), !r.complete && 'Incomplete response'])));
       details.append(node('div', breakdown(totals([r]))));
+      if(Number.isSafeInteger(r.systemChars)&&Number.isSafeInteger(r.systemEstimate)){
+        const label=document.documentElement.lang==='uk'?'Системні інструкції · символів ':'System prompt · characters '
+        details.append(node('small',label+number.format(r.systemChars)+' · ≈'+number.format(r.systemEstimate)+(document.documentElement.lang==='uk'?' токенів':' tokens')))
+      }
       details.append(node('small', join([
         r.estimated.length === 2 ? 'Estimated from text length' : r.estimated.length ? 'Provider counts and estimates ≈' : 'Provider counts',
         r.written != null && 'Cache writes ' + number.format(r.written),

@@ -52,6 +52,7 @@
     <div data-panel="backups"><button id="backups" data-icon="cloud"><span data-t="backup">Backups</span></button></div>
     <div data-panel="skills"><button id="profile" data-icon="spark"><span data-t="skills">Skills</span></button></div>
   </section>
+  <button type="button" id="updateReminder" data-icon="download" hidden><span></span></button>
   <div class="row foot">
     <button id="models" data-icon="settings"><span data-t="settings">Settings</span></button>
     <button id="theme" class="icon push" data-icon="moon" title="Theme"></button>
@@ -146,6 +147,14 @@
   <button id="menuMcp" data-icon="mcp">MCP tools</button>
   <button id="menuUsage" data-icon="graph">Usage and limits</button>
 </div>
+<dialog id="releaseDialog" aria-labelledby="releaseTitle">
+  <form method="dialog" class="row"><h2 id="releaseTitle"></h2><button class="icon push" data-icon="x" aria-label="Close"></button></form>
+  <p id="releaseFile"></p>
+  <strong id="releaseChanges"></strong>
+  <div id="releaseNotes" dir="auto" tabindex="0"></div>
+  <output id="releaseProgress" aria-live="polite"></output>
+  <div class="row"><button type="button" id="releaseInstall" class="primary push"></button></div>
+</dialog>
 <dialog id="compactDialog">
   <div class="row"><h2 id="compactTitle">Compact context</h2><button class="icon push" data-close data-icon="x" title="Close"></button></div>
   <p id="compactHint"></p>
@@ -235,7 +244,7 @@
         <details><summary>Prompt extensions</summary><p>Enable instructions or tools from trusted installed plugins. Each version requires separate approval.</p><div id="promptAddons"></div></details>
         <button id="policyLink" data-icon="shield">Privacy and controls</button>
         <section id="updates">
-          <div class="row"><strong>Mygent 0.5.0</strong><button id="checkUpdate" type="button" class="push">Check for updates</button></div>
+          <div class="row"><strong id="appVersion">Mygent 0.6.0</strong><button id="checkUpdate" type="button" class="push">Check for updates</button></div>
           <output id="updateStatus" aria-live="polite"></output>
           <button id="applyUpdate" type="button" class="primary" hidden></button>
         </section>

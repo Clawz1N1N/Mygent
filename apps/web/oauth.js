@@ -144,7 +144,7 @@ export function initOAuth({show, connect, configure,profileLabel}) {
         if(plugin&&window.mygentDesktop){
           const {installed,version,system,disabled}=(await window.mygentDesktop.plugins())[plugin];
           if(disabled){status.textContent='Enable this provider in Plugins first.';return}
-          const usingExisting=system&&(plugin==='agy'||plugin==='codex'&&card.querySelector('select')?.value==='');
+          const usingExisting=system&&(plugin==='agy'||plugin==='codex');
           if(!installed&&!usingExisting){
             if(!confirm('Install the official '+name+' plugin '+version+' privately in Mygent? The download can be several hundred MB.')){status.textContent='';return}
             status.textContent='Downloading and verifying '+name+'…';
@@ -200,6 +200,19 @@ export function initOAuth({show, connect, configure,profileLabel}) {
         status.textContent='Connected to '+(profileLabel?.(profile,provider)||name)+' through this computer.';
         window.dispatchEvent(new CustomEvent('mygent:signed-in',{detail:{provider,profile}}));
     }
+    function recoverProfile(){
+      status.textContent=uk?'Windows обмежила доступ до цього профілю Codex. Попередній вхід збережеться. ':'Windows blocked this Codex profile. Your existing sign-in will stay intact. '
+      const add=document.getElementById('addCodexAccount')
+      if(!add)return
+      const recover=document.createElement('button')
+      recover.type='button'
+      recover.className='providerCommand'
+      recover.id='recoverCodex'
+      recover.textContent=uk?'Увійти в ChatGPT окремо для Mygent':'Sign in to ChatGPT privately for Mygent'
+      recover.onclick=()=>add.click()
+      status.append(recover)
+      recover.focus()
+    }
     const card=action(provider,name,description,id,uk?'Увійти':'Sign in',async()=>{
       const profile=selector?.value||'';
       if(paired)return webConnect(profile)
@@ -211,7 +224,9 @@ export function initOAuth({show, connect, configure,profileLabel}) {
         headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
         body:'{}', signal:AbortSignal.timeout(185000),
       });
-      const signed=response.ok&&(await response.json()).result;
+      const info=response.ok&&await response.json();
+      if(info?.code==='profile-access'&&!google)return recoverProfile()
+      const signed=info?.result;
       if (signed?.login !== expected) {
         status.textContent=response.status===409?'CLI busy. Retry after the current operation.':help;
         return;
@@ -227,17 +242,13 @@ export function initOAuth({show, connect, configure,profileLabel}) {
       const profile=selector?.value||''
       const local=window.mygentDesktop&&(await window.mygentDesktop.plugins())[plugin]
       if(local?.disabled){status.textContent="Enable this provider in Plugins first.";return}
-      if(local&&!local.installed&&!(local.system&&(google||!profile))){
+      if(local&&!local.installed&&!local.system){
         if(!confirm('Install the official '+name+' plugin in Mygent?')){status.textContent='';return}
         status.textContent='Installing '+name+'…'
         await install(plugin)
       }
       const response=await bridge((google?'agy-status':'status')+(profile?'/'+profile:''))
-      if(response.code==='profile-access'&&!google){
-        status.textContent='Windows or your file permissions blocked this Codex profile. Choose Add account to sign in privately in Mygent. Your current login will stay intact.'
-        document.getElementById('addCodexAccount')?.focus()
-        return
-      }
+      if(response.code==='profile-access'&&!google)return recoverProfile()
       if(response.error){status.textContent='The provider process did not respond. Check the plugin and retry.';return}
       if(response.result?.login!==expected){status.textContent='No active '+name+' account. Choose Sign in.';return}
       await connect(provider,undefined,profile,response.result)

@@ -5,6 +5,9 @@ import {localSource,repositorySource,renderDraft,scanPackage,packageFolder,packa
 import {archiveSource} from '../apps/web/agent-archive.js'
 import {crc32,deflateRawSync} from 'node:zlib'
 import {buildZip} from '../apps/web/peer-files.js'
+import {readFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
+import {serve} from '../tools/subscriptions.mjs'
 
 function source(files){
   return localSource(Object.entries(files).map(([path,content])=>{
@@ -13,6 +16,84 @@ function source(files){
     return file
   }))
 }
+
+const manifest=tools=>JSON.stringify({name:'example',mygent:{abi:1,tools}})
+test('Explicit Wasm tools are scoped, deduplicated, lazy and cannot fall back to loose imports',async()=>{
+  const tool={id:'uppercase',path:'./upper.wasm',sha256:'d'.repeat(64)}
+  const pack=source({
+    '.claude-plugin/plugin.json':manifest([tool,{...tool,id:'escape',path:'../upper.wasm'}]),
+    '.codex-plugin/plugin.json':manifest([tool]),
+    'upper.wasm':'must not fetch','extra.wasm':'undeclared','commands/review.md':'Review'
+  })
+  for(const entry of pack.entries)if(entry.path.endsWith('.wasm'))entry.read=()=>assert.fail('premature fetch')
+  const review=await scanPackage(pack)
+  assert.deepEqual(review.modules.map(m=>m.id),['ext.example.wasm.uppercase'])
+  assert.equal(review.items.length,1)
+  assert.ok(review.warnings.some(w=>w.includes('Invalid')))
+  pack.entries[1].read=async()=>new File([manifest([{...tool,sha256:'b'.repeat(64)}])],'plugin.json')
+  assert.deepEqual((await scanPackage(pack)).modules,[])
+  for(const patch of [{id:'app.source'},{path:'https://example.org/upper.wasm'},{sha256:'bad'}]){
+    assert.deepEqual((await scanPackage(source({'plugin.json':manifest([{...tool,...patch}]),'upper.wasm':'x'}))).modules,[])
+  }
+})
+
+test('Codex archive imports a digest-bound transform into Mygent, executes in the worker and observes revocation',
+  {skip:!process.env.CHROMIUM_PATH},async t=>{
+    const host=await serve({port:0})
+    t.after(()=>host.close())
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+    t.after(()=>browser.close())
+    const page=await browser.newPage({serviceWorkers:'block',locale:'en-US'})
+    page.setDefaultTimeout(12000)
+    const code=await readFile('examples/upper.wasm')
+    const sha=createHash('sha256').update(code).digest('hex')
+    const toolId='ext.example.wasm.uppercase'
+    await page.goto('http://127.0.0.1:'+host.address().port+'/')
+    await page.waitForFunction(()=>!!document.getElementById('plugins').onclick)
+    await page.click('#plugins')
+    await page.getByText('Import from other agents',{exact:true}).click()
+    const inspect=async sha256=>{
+      const files={
+        '.codex-plugin/plugin.json':manifest([{id:'uppercase',path:'tools/x.wasm',sha256}]),
+        'tools/x.wasm':code
+      }
+      const zip=buildZip(Object.entries(files).map(([path,data])=>{
+        const blob=new Blob([data])
+        return {path,size:blob.size,blob,crc:crc32(Buffer.from(data)),hash:sha}
+      }))
+      await page.getByLabel('Or plugin archive').setInputFiles({name:'test.plugin',mimeType:'application/zip',buffer:Buffer.from(await zip.arrayBuffer())})
+      await page.getByText('Inspect tools/x.wasm',{exact:true}).click()
+    }
+    const installed=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('mygent.modules.v1')||'[]'))
+    await inspect('0'.repeat(64))
+    await page.getByText(/Installation blocked/).waitFor()
+    assert.deepEqual(await installed(),[])
+    page.once('dialog',d=>d.dismiss())
+    await inspect(sha)
+    await page.getByText(new RegExp('^ext.example.wasm.uppercase · .*SHA-256')).waitFor()
+    assert.deepEqual(await installed(),[])
+    page.once('dialog',d=>d.accept())
+    await inspect(sha)
+    await page.getByText('Installed. Use /run '+toolId+' text').waitFor()
+    const [pkg]=await installed()
+    assert.equal(pkg.hash,sha)
+    assert.equal(pkg.manifest,'.codex-plugin/plugin.json')
+    assert.equal(await page.evaluate(()=>localStorage.getItem('mygent.prompt-grants.v1')),null)
+    await page.evaluate(()=>document.querySelector('#promptAddons').parentElement.open=true)
+    await page.waitForFunction(()=>document.querySelector('#promptAddons input'))
+    page.on('dialog',d=>d.accept())
+    await page.evaluate(()=>document.querySelector('#promptAddons input').click())
+    await page.waitForFunction(id=>JSON.parse(localStorage.getItem('mygent.prompt-grants.v1'))?.[id],toolId)
+    assert.deepEqual(await page.evaluate(async id=>{
+      const {setEnabled}=await import('./plugins.js')
+      const {extensions}=await import('./prompt-context.js')
+      const tool=await extensions({mode:'agent'})
+      const action={name:id,query:'hello'}
+      const result=await tool.plugin(action)
+      setEnabled([id],false)
+      try{await tool.plugin(action);return 'unexpected execution'}catch(e){return [tool.text.includes(id),result,e.message]}
+    },toolId),[true,'HELLO','Plugin unavailable'])
+  })
 
 test('multiple agent manifests share one reviewed tree without loading native scripts',async()=>{
   const inputs=source({

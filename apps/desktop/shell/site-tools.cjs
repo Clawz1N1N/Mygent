@@ -13,22 +13,42 @@ const adHosts=new Set([
   'adroll.com','adtechus.com','adzerk.net','casalemedia.com','demdex.net','moatads.com','smartadserver.com',
   'scorecardresearch.com','quantserve.com','yieldmo.com','teads.tv','ads.linkedin.com','ads.yahoo.com'
 ])
-function blocked(url,hosts=adHosts){
-  let host=url.hostname.replace(/\.$/,'')
+function matches(host,domains){
   while(host.includes('.')){
-    if(hosts.has(host))return true
+    if(domains.has(host))return true
     host=host.slice(host.indexOf('.')+1)
   }
   return false
 }
-// Local EasyList-style imports support plain host anchors only. Ignore exceptions,
-// cosmetic rules and scripts rather than evaluating untrusted expressions.
+function blocked(url,hosts=adHosts){
+  const host=url.hostname.replace(/\.$/,'')
+  return !(hosts.exceptions&&matches(host,hosts.exceptions))&&matches(host,hosts)
+}
+// Index exact domain anchors only. Never broaden scoped DNR rules or run filter scripts.
 function parseHosts(text){
-  const set=new Set(adHosts)
-  for(const line of text.split(/\r?\n/)){
-    const match=/^\|\|([a-z0-9-]+(?:\.[a-z0-9-]+)+)\^$/i.exec(line.trim())
-    if(match&&match[1].length<254)set.add(match[1].toLowerCase())
-    if(set.size>=100000)break
+  const set=new Set(adHosts),exceptions=new Set()
+  set.exceptions=exceptions
+  function add(domain,allow){
+    if(typeof domain!=='string'||domain.length>253||!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(domain))return
+    if(set.size+exceptions.size>=100000)throw Error('Rule limit exceeded.')
+    ;(allow?exceptions:set).add(domain.toLowerCase())
+  }
+  function anchor(raw,allow){
+    if(typeof raw==='string'&&raw.startsWith('||')&&raw.endsWith('^'))add(raw.slice(2,-1),allow)
+  }
+  if(/^\s*\[\s*(?:\{|\])/.test(text)){
+    const list=JSON.parse(text)
+    if(!Array.isArray(list))throw Error('Choose a static network ruleset.')
+    for(const item of list){
+      const action=item?.action?.type,c=item?.condition
+      if(!['allow','block'].includes(action)||!c||Object.keys(c).length!==1||item.priority>1)continue
+      if(Array.isArray(c.requestDomains))for(const domain of c.requestDomains)add(domain,action==='allow')
+      else anchor(c.urlFilter,action==='allow')
+    }
+  }else for(const raw of text.split(/\r?\n/)){
+    const line=raw.trim(),allow=line.startsWith('@@')
+    if(/^0\.0\.0\.0\s|^127\.0\.0\.1\s/.test(line))add(line.split(/\s+/)[1],false)
+    else anchor(allow?line.slice(2):line,allow)
   }
   return set
 }

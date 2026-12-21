@@ -3,6 +3,21 @@ import XCTest
 import GuestKit
 
 final class GuestSessionTests: XCTestCase {
+    func testCaptureGateSkipsUnchangedStateButRefreshesOnHeartbeatAndFinalFrame() {
+        let session = GuestSession()
+        var gate = GuestPreviewGate()
+        XCTAssertTrue(gate.shouldCapture(revision: session.revision, now: 1))
+        XCTAssertFalse(gate.shouldCapture(revision: session.revision, now: 1.1))
+        session.write(Data([1]), for: "total")
+        XCTAssertTrue(gate.shouldCapture(revision: session.revision, now: 1.2))
+        session.write(Data([1]), for: "total")
+        XCTAssertFalse(gate.shouldCapture(revision: session.revision, now: 1.3))
+        XCTAssertTrue(gate.shouldCapture(revision: session.revision, now: 1.8))
+        session.clear()
+        XCTAssertTrue(gate.shouldCapture(revision: session.revision, now: 1.9))
+        XCTAssertTrue(gate.shouldCapture(revision: session.revision, now: 1.95, force: true))
+    }
+
     func testSeparateInstancesAndBoundedStorage() {
         let a = GuestSession(), b = GuestSession()
         XCTAssertNotEqual(a.id, b.id)

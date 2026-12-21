@@ -43,6 +43,14 @@ These artifacts are produced after compilation and may be available while other 
 
 For **Tap once**, **Swipe** and **Type text**, you can enter the accessibility ID you expect to be visible and enabled afterwards. Inspect both targets during review. The native iOS client and the paired Mac helper check the result in the same dedicated WDA session. Only observation repeats for approximately five seconds. A single visible and enabled match passes, even if it was already present. A foreground or runner change makes the result uncertain. Inspect the target before retrying.
 
+## Run a fast batch
+
+Choose **Run fast batch** in the iOS test lab. Select two to six local steps and review the exact target before starting. Use a single accessibility ID with ASCII letters, digits, underscores, dots or hyphens for each step. Follow every tap with an assertion. A tap needs a unique, visible, enabled control and fires once. A missing or disabled tap target stops the batch. Only observations retry, with backoff starting at 40 ms for up to about 2.5 seconds. Ambiguous IDs stop immediately. The result shows milliseconds for each attempted step.
+
+The phone creates a dedicated session per approved batch. The Mac uses the already active session. Neither path captures screenshots during a batch. **Stop batch** cancels pending steps. An action already submitted can still complete. Inspect the target before retrying. Remote requests for a WDA check remain read-only.
+
+The design adapts target scoping and change-aware observation from [Freefall at 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71). The native [linked scene](../apps/ios/LinkedGuests.md) uses its own local frame gate. The WDA path uses fresh accessibility lookups and requires a signed XCTest runner. Actual timings depend on the device, XCTest and the tested app.
+
 ## Review a paired agent’s test request
 
 1. Set up the dedicated signed runner following one of the workflows below. On the iPhone, enter the bundle ID of your own development build **before** choosing **Check runner**. On the Mac, use the helper's pairing code, check the target and select **Start test**. The Mac helper owns that session until you end it.

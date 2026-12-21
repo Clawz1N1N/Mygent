@@ -25,6 +25,13 @@ public final class UpdatePolicyTest {
     }
     public static void main(String[] args) {
         assert UpdatePolicy.newer("v0.10.1","0.9.2");
+        assert UpdatePolicy.metadata("v0.10.1", SHA).getPath().endsWith("/releases/tags/v0.10.1");
+        for(String tag: new String[]{"v0.10.1/other", "latest", "v0.1.1-rc1"}){
+            try {
+                UpdatePolicy.metadata(tag, SHA);
+                throw new AssertionError();
+            } catch (IllegalArgumentException expected) {}
+        }
         assert !UpdatePolicy.newer("v0.4.0","0.4.0");
         assert !UpdatePolicy.newer("v0.3.99","0.4.0");
         UpdatePolicy.validate("v0.4.1",URL,SHA,3);

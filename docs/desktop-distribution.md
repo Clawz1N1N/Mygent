@@ -6,6 +6,17 @@ The Windows MSI and portable EXE, Linux tar.gz and AppImage, and macOS DMG inclu
 
 Keep port 17347 available. To change the desktop data directory, set `MYGENT_DESKTOP_DATA` to an absolute private path. Protect this folder because it can contain saved browser sessions.
 
+## Update checks
+
+At startup the packaged app reads metadata for the 50 most recent [GitHub releases](https://github.com/Clawz1N1N/Mygent/releases). It selects the highest newer stable version with one uploaded asset for this OS, architecture and package format, a valid size and SHA-256 digest. Drafts, prereleases and unrelated packages do not trigger reminders. The check sends no chat or account details. GitHub receives the network request. Offline or rate-limited checks leave the installed version unchanged.
+
+Choose **Update available** at the bottom of the sidebar to read release notes from GitHub, or use **Settings → General** to retry. Finish active work first. Only an explicit action downloads a package. For direct updates Mygent rechecks the release version, package and digest and verifies the bytes.
+
+- Windows MSI and macOS DMG are saved in Downloads. Close Mygent and run the installer manually. Only a portable Windows EXE or a Linux tarball replaces its executable in place, preserving the previous executable in a sibling backup directory.
+- AppImage and Flatpak open the selected release for manual installation. Keep the same package format and CPU architecture.
+- The PWA uses its service worker and prompts before reloading. A website session never installs a native binary.
+- The separate Rune client enables metadata checks when its packager sets the build-time `MYGENT_RUNE_PACKAGE` to the exact asset name for that target and `MYGENT_RUNE_VERSION` to its installed version. Its desktop button opens the selected release. Development builds without a package identifier skip discovery.
+
 ## Browser and subscriptions
 
 Choose **Browser**, enter a destination and select **Ask Mygent** to set a goal. While the agent controls its tab you can watch it, hide the window or open personal tabs with **+**. Select **Take control** before entering sensitive data. Hand the page back only after leaving private screens. Personal tabs share the browser session. The agent can target only its assigned tab. Close personal tabs before ending the browser session.

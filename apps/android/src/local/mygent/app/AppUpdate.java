@@ -63,16 +63,16 @@ final class AppUpdate {
         return c;
     }
 
-    void check() {
+    void check(String requested, String expectedDigest) {
         if (!host.canChooseFolder() || (dialog != null && dialog.isShowing())) return;
         int id = ++generation;
-        show(id, "Checking the latest official GitHub release…", "", null);
+        show(id, "Verifying the selected GitHub release…", "", null);
         new Thread(() -> {
             try {
                 File[] stale = host.getCacheDir().listFiles((dir,name) -> name.matches("update-[0-9a-f-]{36}\\.apk"));
                 if (stale != null) for (File file : stale)
                     if (file.lastModified() < System.currentTimeMillis() - 86400000L) file.delete();
-                HttpsURLConnection c = open(URI.create(UpdatePolicy.METADATA));
+                HttpsURLConnection c = open(UpdatePolicy.metadata(requested, expectedDigest));
                 JSONObject release;
                 try {
                     if (c.getResponseCode() == 404) {
@@ -88,6 +88,7 @@ final class AppUpdate {
                 } finally { c.disconnect(); }
                 if (release.getBoolean("draft") || release.getBoolean("prerelease")) throw new IOException();
                 String tag = release.getString("tag_name");
+                if (!tag.equals(requested)) throw new IOException();
                 PackageInfo installed = host.getPackageManager().getPackageInfo(host.getPackageName(), FLAGS);
                 if (!UpdatePolicy.newer(tag, installed.versionName)) {
                     show(id, "Mygent " + installed.versionName + " is up to date.", null, null);
@@ -99,6 +100,7 @@ final class AppUpdate {
                     if (!UpdatePolicy.ASSET.equals(asset.getString("name"))) continue;
                     String url = asset.getString("browser_download_url");
                     String digest = asset.getString("digest");
+                    if (!expectedDigest.equals(digest) || !"uploaded".equals(asset.getString("state"))) throw new IOException();
                     long size = asset.getLong("size");
                     UpdatePolicy.validate(tag, url, digest, size);
                     show(id, installed.versionName + " → " + tag + "\nDownload " +

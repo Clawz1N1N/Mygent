@@ -41,6 +41,7 @@ export function usageRecord(account, model, stats, messages, text, elapsed, comp
   return {
     accountId: account.id, provider: account.provider, model, elapsed, complete,
     input, output, cached, written, reasoning, estimated,
+    ...(messages[0]?.role==='system'?{systemChars:[...messages[0].content].length,systemEstimate:estimate(messages[0].content)}:{}),
   };
 }
 

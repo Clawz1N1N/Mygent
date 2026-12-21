@@ -37,13 +37,16 @@ function fixture(){
         value=state.matches
         if(state.switchOnFind)state.bundleId='com.other.app'
         break
-      case 'POST /session/B-13/element/A-12/click':break
+      case 'POST /session/B-13/element/A-12/click':
+        state.afterTap?.()
+        break
+      case 'GET /session/B-13/element/A-12/displayed':value=!state.hidden;break
       case 'GET /session/B-13/element/B-42/displayed':
         value=true
         if(state.switchOnVerify)state.bundleId='com.other.app'
         break
       case 'GET /session/B-13/element/B-42/enabled':value=true;break
-      case 'GET /session/B-13/element/A-12/enabled':value=false;break
+      case 'GET /session/B-13/element/A-12/enabled':value=!!state.enabled;break
       case 'GET /session/B-13/element/A-12/selected':value=true;break
       case 'GET /session/B-13/element/A-12/name':
         value=state.fieldType??'XCUIElementTypeTextField'
@@ -103,6 +106,64 @@ test('WDA reviewed checks support enabled, disabled, selected and never mutate c
   assert.deepEqual(report.passed,[false,true,true])
   assert.ok(!calls.some(call=>call.endsWith('/click')))
   await assert.rejects(run({op:'check',checks,expected:'nextView'}),/Invalid expected/)
+})
+
+const tap={element:'continueButton',expect:'tap'}
+const visible={element:'nextView',expect:'visible'}
+const plan={op:'batch',checks:[tap,visible]}
+
+test('A WDA batch uses one target session, repeats only observations and reports elapsed time',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  state.enabled=true
+  state.delayed=true
+  const result=await run(plan)
+  assert.deepEqual(result.passed,[true,true])
+  assert.equal(result.times.length,2)
+  assert.ok(result.times.every(t=>Number.isSafeInteger(t)&&t>=0))
+  assert.equal(calls.filter(c=>c.endsWith('/elements')).length,3)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,1)
+  assert.equal(calls.filter(c=>c==='POST /session').length,1)
+  assert.equal(calls.filter(c=>c.endsWith('/screenshot')).length,0)
+  await run({op:'end'})
+})
+
+test('Batch validates every step before starting, including checks after taps',async()=>{
+  const {run,calls}=fixture()
+  for(const checks of [[],[tap],[tap,tap,visible],[tap,visible,tap],Array(7).fill(visible),
+    [tap,{...visible,expect:'type'}],[tap,{...visible,element:'secret\n'}],[tap,{...visible,text:'hidden'}]]){
+    await assert.rejects(run({op:'batch',checks}),/Invalid batch/)
+  }
+  assert.deepEqual(calls,[])
+})
+
+test('A batch refuses hidden, ambiguous, switched or disabled controls',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  assert.deepEqual((await run(plan)).passed,[false])
+  state.enabled=true
+  state.hidden=true
+  assert.deepEqual((await run(plan)).passed,[false])
+  state.hidden=false
+  state.matches.push({ELEMENT:'A-13'})
+  await assert.rejects(run(plan),/Ambiguous/)
+  state.matches.pop()
+  state.switchOnFind=true
+  await assert.rejects(run(plan),/foreground/)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,0)
+})
+
+test('Stopping a batch or losing its target after the first tap prevents the next mutation',async()=>{
+  for(const cancel of [true,false]){
+    const {run,calls,state}=fixture()
+    const stop=new AbortController()
+    await run({op:'start'})
+    state.enabled=true
+    if(cancel)state.afterTap=()=>stop.abort()
+    else state.switchOnVerify=true
+    await assert.rejects(run({op:'batch',checks:[tap,visible,tap,visible]},stop.signal),/abort|foreground/i)
+    assert.equal(calls.filter(c=>c.endsWith('/click')).length,1)
+  }
 })
 
 test('WDA element input refuses secrets fields, wrong foreground and controls',async()=>{

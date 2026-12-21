@@ -45,6 +45,38 @@ test('a public web client cannot select a guest through the native lab',()=>{
   assert.equal(openLab('https:').open,undefined)
 })
 
+test('local WDA batch needs trusted approval, validates postconditions and keeps timing local',async()=>{
+  const {elements,messages}=openLab('mygent:')
+  const run=elements.find(x=>x.textContent==='Run fast batch')
+  elements.find(x=>x.placeholder==='com.example.TestApp').value='local.mygent.app'
+  window.webkit.messageHandlers.mygentDevice.postMessage=async data=>{
+    messages.push(data)
+    return {passed:[true,true],times:[8,51]}
+  }
+  await run.onclick({isTrusted:false})
+  assert.equal(elements.find(x=>x.textContent==='Run checks'),undefined)
+  const pending=run.onclick({isTrusted:true})
+  const [a,b]=elements.filter(x=>x.tag==='input').slice(-2)
+  const [one,two]=elements.filter(x=>x.tag==='select').slice(-2)
+  a.value='go'
+  b.value='done'
+  one.value=two.value='tap'
+  const confirm=elements.find(x=>x.textContent==='Run checks')
+  confirm.onclick({isTrusted:true})
+  assert.match(elements.filter(x=>x.tag==='output').at(-1).textContent,/follow every tap/)
+  two.value='selected'
+  confirm.onclick({isTrusted:false})
+  assert.deepEqual(messages,[])
+  confirm.onclick({isTrusted:true})
+  await pending
+  const {checkId,...packet}=messages[0]
+  assert.match(checkId,/^[a-f0-9]{32}$/)
+  assert.deepEqual(packet,{op:'wda',action:'batch',bundleId:'local.mygent.app',
+    checks:[{element:'go',expect:'tap'},{element:'done',expect:'selected'}]})
+  assert.match(elements.find(x=>x.tag==='output').textContent,/PASS · 51 ms · selected done/)
+  assert.equal(elements.find(x=>x.textContent==='Stop batch').hidden,true)
+})
+
 test('a peer goal never becomes a selector, action, native input or shared output', async()=>{
   const {elements,messages}=openLab('mygent:')
   const permit=elements.find(x=>x.type==='checkbox')

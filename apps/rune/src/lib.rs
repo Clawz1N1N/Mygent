@@ -1,4 +1,9 @@
 //! Mygent native client. Each response is routed to the conversation that started it.
+mod catalog;
+mod session;
+mod team;
+mod updates;
+mod usage;
 use rune::tok::{self, motion, type_};
 use rune::{
     App, AppHandle, AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, col, el, oklch, row, text,
@@ -6,10 +11,20 @@ use rune::{
 };
 use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 struct Chat {
+    helper: Option<Provider>,
+    exchanges: Vec<team::Exchange>,
+    #[cfg(not(target_arch = "wasm32"))]
+    #[serde(skip)]
+    offer: Option<team::Offer>,
+    calls: Vec<usage::Usage>,
+    savings: bool,
+    instructions: String,
+    project: String,
+    authors: Vec<String>,
     messages: Vec<Message>,
     draft: String,
-    #[serde(skip)]
     pending: bool,
     #[serde(skip)]
     error: String,
@@ -20,6 +35,15 @@ struct Message {
     content: String,
 }
 struct State {
+    store: session::Store,
+    update: Option<updates::Update>,
+    release_open: bool,
+    confirm_delete: Option<usize>,
+    query: TextEdit,
+    visible: usize,
+    catalog: catalog::Catalog,
+    instruction: TextEdit,
+    project: TextEdit,
     chats: Vec<Chat>,
     active: usize,
     edit: TextEdit,
@@ -31,7 +55,7 @@ struct State {
     endpoint: String,
     provider: Provider,
 }
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 enum Provider {
     Api,
     Codex,
@@ -54,17 +78,28 @@ fn endpoint() -> String {
 }
 impl State {
     fn switch(&mut self, index: usize) {
+        self.apply_fields();
+        self.confirm_delete = None;
         self.chats[self.active].draft = self.edit.text.clone();
         if index == self.chats.len() {
             self.chats.push(Chat::default());
         }
         self.active = index;
+        self.visible = 40;
+        self.settings = false;
+        self.release_open = false;
+        self.query = TextEdit::new("");
         self.history = false;
         self.edit = TextEdit::new(self.chats[index].draft.clone());
+        self.load_fields();
+        self.save();
     }
     fn receive(&mut self, i: usize, result: Result<String, String>) {
         let chat = &mut self.chats[i];
         chat.pending = false;
+        if result.is_err() {
+            chat.authors.pop();
+        }
         match result {
             Ok(content) => chat.messages.push(Message {
                 role: "assistant".into(),
@@ -89,8 +124,18 @@ impl State {
                 }
             }
         }
+        self.save();
+    }
+    fn apply_fields(&mut self) {
+        self.chats[self.active].instructions = self.instruction.text.trim().to_owned();
+        self.chats[self.active].project = self.project.text.trim().to_owned();
+    }
+    fn load_fields(&mut self) {
+        self.instruction = TextEdit::new(self.chats[self.active].instructions.clone());
+        self.project = TextEdit::new(self.chats[self.active].project.clone());
     }
     fn submit(&mut self) {
+        self.apply_fields();
         let i = self.active;
         let chat = &mut self.chats[i];
         let body = self.edit.text.trim();
@@ -107,22 +152,44 @@ impl State {
             role: "user".into(),
             content: body.to_owned(),
         });
+        let messages = match session::context(
+            chat,
+            if self.provider == Provider::Api {
+                384_000
+            } else {
+                455_000
+            },
+        ) {
+            Ok(v) => v,
+            Err(err) => {
+                chat.messages.pop();
+                chat.error = err;
+                return;
+            }
+        };
+        chat.authors.push(self.catalog.label(self.provider, &model));
         chat.draft.clear();
         self.edit = TextEdit::new("");
         chat.pending = true;
+        #[cfg(target_arch = "wasm32")]
         let handle = self.handle.clone();
-        let messages = chat.messages.clone();
+        self.settings = false;
+        self.save();
         #[cfg(not(target_arch = "wasm32"))]
         {
             let base = self.endpoint.clone();
+            let effort = self.catalog.effort.clone();
             let provider = self.provider;
-            std::thread::spawn(move || {
-                let result = match provider {
-                    Provider::Api => complete(&base, &model, &messages),
-                    other => subscription(other, &model, &messages),
-                };
-                handle.update(move |s, _| s.receive(i, result));
-            });
+            self.dispatch(
+                i,
+                team::Route {
+                    provider,
+                    model,
+                    base,
+                    effort,
+                },
+                messages,
+            );
         }
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
@@ -131,12 +198,23 @@ impl State {
                 .map_err(|_| {
                     "On-device model unavailable. Enable the browser LanguageModel API.".to_owned()
                 });
-            handle.update(move |s, _| s.receive(i, response));
+            handle.update(move |s, _| {
+                let result = response.map(|v| {
+                    usage::Reply::read(&v, &serde_json::Value::Null, &messages, "Browser")
+                        .record(&mut s.chats[i])
+                });
+                s.receive(i, result)
+            });
         });
     }
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn subscription(provider: Provider, model: &str, messages: &[Message]) -> Result<String, String> {
+fn subscription(
+    provider: Provider,
+    model: &str,
+    messages: &[Message],
+    effort: &str,
+) -> Result<usage::Reply, String> {
     let route = match provider {
         Provider::Codex => "codex",
         Provider::Antigravity => "agy-chat",
@@ -156,6 +234,9 @@ fn subscription(provider: Provider, model: &str, messages: &[Message]) -> Result
         .header("Content-Type", "application/json");
     if !model.is_empty() {
         request = request.header("X-Mygent-Model", model);
+        if provider == Provider::Codex && !effort.is_empty() {
+            request = request.header("X-Mygent-Effort", effort)
+        }
     }
     let mut result = request
         .send_json(messages)
@@ -169,7 +250,18 @@ fn subscription(provider: Provider, model: &str, messages: &[Message]) -> Result
     data.get("result")
         .and_then(|s| s.as_str())
         .filter(|s| !s.is_empty())
-        .map(str::to_owned)
+        .map(|text| {
+            usage::Reply::read(
+                text,
+                &data,
+                messages,
+                if model.is_empty() {
+                    provider.name()
+                } else {
+                    model
+                },
+            )
+        })
         .ok_or_else(|| {
             format!(
                 "{} did not return a reply. Check login and quota.",
@@ -178,10 +270,8 @@ fn subscription(provider: Provider, model: &str, messages: &[Message]) -> Result
         })
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn complete(base: &str, model: &str, messages: &[Message]) -> Result<String, String> {
-    let base = base.trim_end_matches('/');
-    let url = format!("{base}/chat/completions");
-    let uri: ureq::http::Uri = url.parse().map_err(|_| "Invalid API endpoint")?;
+fn validate_endpoint(base: &str) -> Result<(), String> {
+    let uri: ureq::http::Uri = base.parse().map_err(|_| "Invalid API endpoint")?;
     if uri.authority().is_none_or(|a| a.as_str().contains('@'))
         || uri.query().is_some()
         || !(uri.scheme_str() == Some("https")
@@ -190,6 +280,13 @@ fn complete(base: &str, model: &str, messages: &[Message]) -> Result<String, Str
     {
         return Err("Use HTTPS or a loopback HTTP endpoint".into());
     }
+    Ok(())
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn complete(base: &str, model: &str, messages: &[Message]) -> Result<usage::Reply, String> {
+    let base = base.trim_end_matches('/');
+    let url = format!("{base}/chat/completions");
+    validate_endpoint(base)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(std::time::Duration::from_secs(120)))
@@ -218,7 +315,7 @@ fn complete(base: &str, model: &str, messages: &[Message]) -> Result<String, Str
     data.pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
         .filter(|v| !v.is_empty())
-        .map(str::to_owned)
+        .map(|text| usage::Reply::read(text, &data, messages, model))
         .ok_or_else(|| "No text in the model response.".into())
 }
 #[cfg(target_arch = "wasm32")]
@@ -267,6 +364,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     let small = width < 690.;
     let [top, right, bottom, left] = cx.safe_area();
     let t = tok::theme(s.dark);
+    s.store.draft(s.active, &s.edit.text);
     let chat = &s.chats[s.active];
     let mut root = row()
         .w_full()
@@ -276,6 +374,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pr(right)
         .pt(top)
         .pb(bottom.max(cx.keyboard_inset()));
+    let search = s.query.text.trim().to_lowercase();
     let side = col()
         .key("rail")
         .w(if small { width - left - right } else { 230. })
@@ -293,17 +392,24 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     if s.dark { "Light" } else { "Dark" },
                     false,
                     s.dark,
-                    |s| s.dark = !s.dark,
+                    |s| {
+                        s.dark = !s.dark;
+                        s.save()
+                    },
                 )),
         )
         .child(button("new", "+   New chat", true, s.dark, |s| {
             s.switch(s.chats.len())
         }))
         .child(
-            text("Recent")
-                .color(t.text_secondary)
-                .font(type_::LABEL)
-                .mt(14.),
+            text_input(&s.query, type_::BODY)
+                .key("chat-search")
+                .label("Search chats and projects")
+                .w_full()
+                .h(36.)
+                .placeholder("Search chats and projects", t.text_secondary)
+                .color(t.text)
+                .on_edit(|s: &mut State| &mut s.query),
         )
         .child(
             col()
@@ -312,33 +418,125 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .min_h(0.)
                 .scroll(ScrollSpec::default())
                 .child(
-                    col()
-                        .gap(6.)
-                        .w_full()
-                        .children(s.chats.iter().enumerate().rev().map(|(i, c)| {
-                            let title = c
-                                .messages
-                                .first()
-                                .map_or("New chat", |m| m.content.as_str())
-                                .chars()
-                                .take(22)
-                                .collect::<String>();
-                            button(&format!("tab{i}"), &title, false, s.dark, move |s| {
-                                s.switch(i)
+                    col().gap(6.).w_full().children(
+                        s.chats
+                            .iter()
+                            .enumerate()
+                            .rev()
+                            .filter(|(_, c)| {
+                                search.is_empty()
+                                    || c.project.to_lowercase().contains(&search)
+                                    || c.messages
+                                        .iter()
+                                        .any(|m| m.content.to_lowercase().contains(&search))
                             })
-                            .fill(if i == s.active {
-                                t.control_off
-                            } else {
-                                t.card
-                            })
-                        })),
+                            .map(|(i, c)| {
+                                let title = c
+                                    .messages
+                                    .first()
+                                    .map_or("New chat", |m| m.content.as_str())
+                                    .chars()
+                                    .take(22)
+                                    .collect::<String>();
+                                let title = if c.project.is_empty() {
+                                    title
+                                } else {
+                                    format!("{} · {}", c.project, title)
+                                        .chars()
+                                        .take(21)
+                                        .collect()
+                                };
+                                let entry =
+                                    button(&format!("tab{i}"), &title, false, s.dark, move |s| {
+                                        s.switch(i)
+                                    })
+                                    .fill(if i == s.active { t.control_off } else { t.card })
+                                    .grow(1.)
+                                    .min_w(0.);
+                                let mut line = row().w_full().gap(3.).child(entry);
+                                if !s.chats.iter().any(|c| c.pending) {
+                                    let ask = s.confirm_delete == Some(i);
+                                    line = line.child(button(
+                                        &format!("remove{i}"),
+                                        if ask { "Delete" } else { "×" },
+                                        ask,
+                                        s.dark,
+                                        move |s| {
+                                            if s.confirm_delete == Some(i) {
+                                                s.delete_chat(i);
+                                                s.load_fields()
+                                            } else {
+                                                s.confirm_delete = Some(i)
+                                            }
+                                        },
+                                    ));
+                                }
+                                line
+                            }),
+                    ),
                 ),
         );
+    let side = if let Some(update) = &s.update {
+        side.child(button(
+            "release",
+            &format!("Update · {}", update.version),
+            true,
+            s.dark,
+            |s| {
+                s.release_open = true;
+                s.history = false
+            },
+        ))
+    } else {
+        side
+    };
     if !small || s.history {
         root = root.child(side)
     }
     if small && s.history {
         return root;
+    }
+    if s.release_open
+        && let Some(update) = &s.update
+    {
+        return root.child(
+            col()
+                .grow(1.)
+                .min_w(0.)
+                .h_full()
+                .padding(18.)
+                .gap(12.)
+                .child(
+                    text(format!("Mygent {}", update.version))
+                        .font(type_::TITLE)
+                        .color(t.text),
+                )
+                .child(text(update.asset.clone()).wrap().color(t.text_secondary))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_h(0.)
+                        .scroll(ScrollSpec::default())
+                        .child(text(update.notes.clone()).wrap().color(t.text)),
+                )
+                .child(button(
+                    "release-open",
+                    "View on GitHub",
+                    true,
+                    s.dark,
+                    |s| {
+                        if let Some(u) = &s.update
+                            && let Err(err) = updates::open(u)
+                        {
+                            s.release_open = false;
+                            s.chats[s.active].error = err
+                        }
+                    },
+                ))
+                .child(button("release-close", "Later", false, s.dark, |s| {
+                    s.release_open = false
+                })),
+        );
     }
     let mut head = row().w_full().items_center().gap(9.);
     if small {
@@ -348,13 +546,29 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     head = head
         .child(
-            text(if small { "Mygent" } else { "Conversation" })
-                .font(type_::LABEL)
-                .grow(1.)
-                .color(t.text),
+            text(if chat.project.is_empty() {
+                if small {
+                    "Mygent".to_owned()
+                } else {
+                    "Conversation".to_owned()
+                }
+            } else {
+                chat.project
+                    .chars()
+                    .take(if small { 12 } else { 50 })
+                    .collect()
+            })
+            .font(type_::LABEL)
+            .grow(1.)
+            .color(t.text),
         )
         .child(button("settings", "Model", s.settings, s.dark, |s| {
-            s.settings = !s.settings
+            s.settings = !s.settings;
+            if s.settings && s.provider != Provider::Api {
+                s.fetch_models()
+            }
+            s.apply_fields();
+            s.save()
         }));
     let mut body = col()
         .grow(1.)
@@ -363,7 +577,23 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .padding(if small { 12. } else { 24. })
         .gap(14.)
         .child(head);
+    if !chat.calls.is_empty() && !s.settings {
+        body = body.child(
+            text(chat.total())
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .wrap(),
+        )
+    }
+    if s.store.failed.get() {
+        body = body.child(
+            text("Local storage unavailable · changes may be lost")
+                .wrap()
+                .color(t.text_secondary),
+        )
+    }
     if s.settings {
+        let mut panel = col().w_full().gap(10.);
         if !cfg!(target_arch = "wasm32") {
             let mut options = if width < 440. { col() } else { row() };
             for p in [Provider::Api, Provider::Codex, Provider::Antigravity] {
@@ -376,26 +606,28 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         if p != s.provider {
                             s.model = TextEdit::new("");
                             s.provider = p;
+                            s.catalog.reset();
+                            s.save();
+                            if p != Provider::Api {
+                                s.fetch_models()
+                            }
                         }
                     },
                 ));
             }
-            body = body.child(options.gap(6.));
+            panel = panel.child(options.gap(6.));
         }
-        body = body.child(
-            col()
-                .w_full()
-                .gap(8.)
-                .radius(14.)
-                .fill(t.card)
-                .padding(14.)
-                .child(
-                    text(if s.provider==Provider::Api{s.endpoint.clone()}else{format!("{} · Mygent on this device · sends chat history · leave ID empty for default",s.provider.name())})
-                        .font(type_::LABEL)
-                        .wrap()
-                        .color(t.text_secondary),
-                )
-                .child(
+        let mut model_card = col().w_full().gap(8.).radius(14.).fill(t.card).padding(14.);
+        if s.provider == Provider::Api {
+            model_card = model_card.child(
+                text(s.endpoint.clone())
+                    .font(type_::LABEL)
+                    .wrap()
+                    .color(t.text_secondary),
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                model_card = model_card.child(
                     text_input(&s.model, type_::BODY)
                         .key("model-name")
                         .w_full()
@@ -404,8 +636,67 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .placeholder("Model ID", t.text_secondary)
                         .color(t.text)
                         .on_edit(|s: &mut State| &mut s.model)
-                        .on_submit(|s: &mut State, _| s.settings = false),
-                ),
+                        .on_submit(|s: &mut State, _| {
+                            s.apply_fields();
+                            s.save();
+                            s.settings = false
+                        }),
+                );
+            }
+        } else {
+            let model = if s.model.text.is_empty() {
+                "Account default"
+            } else {
+                &s.model.text
+            };
+            model_card = model_card.child(
+                text(format!(
+                    "{} · {} · sends chat history",
+                    s.provider.name(),
+                    model
+                ))
+                .font(type_::LABEL)
+                .wrap()
+                .color(t.text_secondary),
+            );
+        }
+        panel = panel.child(model_card);
+        panel = panel
+            .child(team::controls(s))
+            .child(catalog::panel(s))
+            .child(text("Project").font(type_::LABEL).color(t.text))
+            .child(
+                text_input(&s.project, type_::BODY)
+                    .key("project")
+                    .w_full()
+                    .h(40.)
+                    .placeholder("Project name", t.text_secondary)
+                    .color(t.text)
+                    .on_edit(|s: &mut State| &mut s.project),
+            )
+            .child(text("Chat instructions").font(type_::LABEL).color(t.text))
+            .child(
+                text_input(&s.instruction, type_::BODY)
+                    .key("instructions")
+                    .w_full()
+                    .min_h(52.)
+                    .placeholder("Preferences for this chat", t.text_secondary)
+                    .color(t.text)
+                    .on_edit(|s: &mut State| &mut s.instruction),
+            )
+            .child(button("save-settings", "Save", true, s.dark, |s| {
+                s.settings = false;
+                s.apply_fields();
+                s.save()
+            }));
+        return root.child(
+            body.child(
+                col()
+                    .grow(1.)
+                    .min_h(0.)
+                    .scroll(ScrollSpec::default())
+                    .child(panel),
+            ),
         );
     }
     if chat.messages.is_empty() {
@@ -429,44 +720,73 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ),
         );
     } else {
+        // Rendering a large conversation never needs to lay out every prior turn.
+        let start = chat.messages.len().saturating_sub(s.visible) & !1;
+        if start > 0 {
+            body = body.child(button(
+                "older",
+                "Show earlier messages",
+                false,
+                s.dark,
+                |s| s.visible += 40,
+            ))
+        }
         body = body.child(
             col()
-                .key("messages")
+                .key(format!("messages-{}", s.active))
                 .grow(1.)
                 .min_h(0.)
                 .scroll(ScrollSpec { stick_bottom: true })
-                .child(
-                    col()
-                        .gap(16.)
-                        .w_full()
-                        .children(chat.messages.iter().enumerate().map(|(i, m)| {
-                            let user = m.role == "user";
-                            col()
-                                .key(format!("{}-{}", s.active, i))
-                                .w_full()
-                                .gap(8.)
-                                .padding(14.)
-                                .radius(14.)
-                                .fill(if user { t.card } else { t.bg })
-                                .child(
-                                    text(if user { "You" } else { "Mygent" })
+                .child(col().gap(16.).w_full().children(
+                    chat.messages.iter().enumerate().skip(start).map(|(i, m)| {
+                        let user = m.role == "user";
+                        col()
+                            .key(format!("{}-{}", s.active, i))
+                            .w_full()
+                            .gap(8.)
+                            .padding(14.)
+                            .radius(14.)
+                            .fill(if user { t.card } else { t.bg })
+                            .child(
+                                text(if user {
+                                    "You".to_string()
+                                } else {
+                                    chat.authors
+                                        .get(i / 2)
+                                        .cloned()
+                                        .unwrap_or_else(|| "Mygent".into())
+                                })
+                                .font(type_::LABEL)
+                                .color(if user {
+                                    t.text_secondary
+                                } else {
+                                    oklch(0.72, 0.17, 42.)
+                                }),
+                            )
+                            .child(
+                                text(m.content.clone())
+                                    .w_full()
+                                    .wrap()
+                                    .font(type_::BODY)
+                                    .color(t.text),
+                            )
+                            .child(if user {
+                                chat.reports(i, s.dark)
+                            } else {
+                                col().w_full().child(
+                                    text(chat.details(i / 2))
                                         .font(type_::LABEL)
-                                        .color(if user {
-                                            t.text_secondary
-                                        } else {
-                                            oklch(0.72, 0.17, 42.)
-                                        }),
+                                        .color(t.text_secondary)
+                                        .wrap(),
                                 )
-                                .child(
-                                    text(m.content.clone())
-                                        .w_full()
-                                        .wrap()
-                                        .font(type_::BODY)
-                                        .color(t.text),
-                                )
-                        })),
-                ),
+                            })
+                    }),
+                )),
         );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(offer) = &chat.offer {
+        return root.child(body.child(team::review(s, offer)));
     }
     if !chat.error.is_empty() {
         body = body.child(text(chat.error.clone()).wrap().color(oklch(0.7, 0.17, 34.)))
@@ -517,6 +837,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             .color(t.text_secondary),
                         )
                         .child(button(
+                            "tokenade",
+                            if small { "T" } else { "Tokenade" },
+                            chat.savings,
+                            s.dark,
+                            |s| {
+                                s.chats[s.active].savings ^= true;
+                                s.save()
+                            },
+                        ))
+                        .child(button(
                             "send",
                             if chat.pending { "Waiting…" } else { "Send" },
                             true,
@@ -535,22 +865,47 @@ fn app() -> App<State> {
         view,
     ));
     let handle = app.handle();
-    app.init(move || State {
-        chats: vec![Chat::default()],
-        active: 0,
-        edit: TextEdit::new(""),
-        model: TextEdit::new(if cfg!(target_arch = "wasm32") {
-            "Browser".into()
-        } else {
-            std::env::var("MYGENT_RUNE_MODEL").unwrap_or_default()
-        }),
-        handle: handle.clone(),
-        dark: true,
-        history: false,
-        settings: false,
-        endpoint: endpoint(),
-        provider: Provider::Api,
+    app.init(move || {
+        let (store, state) = session::Store::open();
+        let current = &state.chats[state.active];
+        #[cfg(not(target_arch = "wasm32"))]
+        if option_env!("MYGENT_RUNE_PACKAGE").is_some() && !cfg!(test) {
+            let sender = handle.clone();
+            std::thread::spawn(move || {
+                if let Ok(Some(update)) = updates::check() {
+                    sender.update(move |s, _| s.update = Some(update));
+                }
+            });
+        }
+        State {
+            store,
+            update: None,
+            release_open: false,
+            confirm_delete: None,
+            query: TextEdit::new(""),
+            visible: 40,
+            catalog: catalog::Catalog::new(state.effort),
+            edit: TextEdit::new(current.draft.clone()),
+            instruction: TextEdit::new(current.instructions.clone()),
+            project: TextEdit::new(current.project.clone()),
+            active: state.active,
+            chats: state.chats,
+            model: TextEdit::new(state.model),
+            handle: handle.clone(),
+            dark: state.dark,
+            history: false,
+            settings: false,
+            endpoint: endpoint(),
+            provider: state.provider,
+        }
     })
+}
+fn default_model() -> String {
+    if cfg!(target_arch = "wasm32") {
+        "Browser".into()
+    } else {
+        std::env::var("MYGENT_RUNE_MODEL").unwrap_or_default()
+    }
 }
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen(start))]
 pub fn start() {
@@ -581,6 +936,45 @@ mod tests {
         s.switch(0);
         assert_eq!(s.edit.text, "draft");
         assert_eq!(s.chats[0].messages[0].content, "answer");
+    }
+    #[test]
+    fn narrow_history_limits_layout_and_preserves_raw_context() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        for _ in 0..100 {
+            rt.state.chats[0].messages.push(Message {
+                role: "user".into(),
+                content: "One".into(),
+            });
+            rt.state.chats[0].messages.push(Message {
+                role: "assistant".into(),
+                content: "Two".into(),
+            });
+        }
+        rt.frame(0.);
+        assert!(rt.find("older").is_some());
+        assert!(rt.find("0-0").is_none());
+        assert_eq!(rt.state.chats[0].messages.len(), 200);
+        rt.state.settings = true;
+        rt.invalidate();
+        rt.frame(0.2);
+        assert!(rt.find("instructions").is_some());
+        rt.state.settings = false;
+        rt.state.history = true;
+        rt.state.update = Some(updates::Update {
+            asset: "QA".into(),
+            url: String::new(),
+            version: "1.0.0".into(),
+            notes: "Faster".into(),
+        });
+        rt.invalidate();
+        rt.frame(0.4);
+        assert!(rt.find("release").is_some());
+        assert!(rt.find("chat-search").is_some());
+        rt.state.history = false;
+        rt.state.release_open = true;
+        rt.invalidate();
+        rt.frame(0.6);
+        assert!(rt.find("release-open").is_some());
     }
     #[test]
     fn loopback_inference_and_plaintext_remote_rejection() {
@@ -631,7 +1025,7 @@ mod tests {
             }],
         );
         server.join().unwrap();
-        assert_eq!(result.unwrap(), "hello back");
+        assert_eq!(result.unwrap().text, "hello back");
     }
 }
 
@@ -644,9 +1038,9 @@ fn live_accounts() {
         content: "Reply with exactly RUNE_OK".into(),
     }];
     for provider in [Provider::Codex, Provider::Antigravity] {
-        let answer = subscription(provider, "", &input).unwrap();
+        let answer = subscription(provider, "", &input, "").unwrap();
         assert!(
-            answer.contains("RUNE_OK"),
+            answer.text.contains("RUNE_OK"),
             "{} returned unexpected content",
             provider.name()
         );

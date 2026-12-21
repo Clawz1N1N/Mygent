@@ -7,6 +7,13 @@ fresh view controller. A run stops on a failed precondition, on user request
 or when the app loses focus. The latest frame is rendered from this scene
 only and stays on the device.
 
+The driver records elapsed milliseconds per step, yields after a tap and
+polls pending read-only assertions with adaptive delays of 16–128 ms.
+It stops on ambiguity, a lost session, or an expired 15-second plan.
+The local preview refreshes on state changes, taps, failure and completion.
+During a pending observation a half-second heartbeat refreshes the preview.
+Frame reuse never reuses a button or authorizes another tap.
+
 ## Register a developer-owned scene
 
 Add your source or signed dependency to the Mygent target. In

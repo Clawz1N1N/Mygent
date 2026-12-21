@@ -413,7 +413,6 @@ public final class MainActivity extends Activity {
                 || !local(Uri.parse(web.getUrl()))) return;
         try {
             switch (op) {
-                case "update" -> updates.check();
                 case "testSettings" -> new AlertDialog.Builder(this)
                         .setTitle("Optional debug app testing")
                         .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent uses it for a single named view in a selected debug build after you approve. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
@@ -505,9 +504,22 @@ public final class MainActivity extends Activity {
                         });
                     }
                     case "probe" -> result = probe();
+                    case "updateInfo" -> {
+                        try {
+                            result.put("current", getPackageManager().getPackageInfo(getPackageName(),
+                                    android.content.pm.PackageManager.PackageInfoFlags.of(0)).versionName);
+                        } catch (android.content.pm.PackageManager.NameNotFoundException invalid) {
+                            throw new JSONException("version unavailable");
+                        }
+                    }
                     case "update" -> {
+                        String tag = "v" + request.getString("version");
+                        String digest = "sha256:" + request.getString("digest");
+                        UpdatePolicy.metadata(tag, digest);
                         result.put("ok", true);
-                        runOnUiThread(() -> action("update", ""));
+                        runOnUiThread(() -> {
+                            if (localRunPage()) updates.check(tag, digest);
+                        });
                     }
                     case "download" -> result.put("message", models.enqueue(request.getString("url"),
                             request.getString("sha256"), request.getLong("bytes")));

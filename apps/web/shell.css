@@ -224,6 +224,12 @@ button{text-align:start}
 #updates{border-top:1px solid var(--border);padding-block:12px;margin-top:12px}
 #updates output{display:block;font-size:13px;line-height:1.5;color:var(--muted);overflow-wrap:anywhere;margin:6px 0}
 #updates .row{flex-wrap:wrap}
+#rail #updateReminder{color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);border:1px solid color-mix(in srgb,var(--accent) 24%,transparent);padding:9px 12px;margin:6px 0 10px;flex-shrink:0}
+#rail #updateReminder:hover{background:color-mix(in srgb,var(--accent) 18%,transparent)}
+#releaseDialog{width:min(480px,92vw);overflow-wrap:anywhere}
+#releaseFile,#releaseProgress{color:var(--muted);font-size:13px;display:block;margin:10px 0}
+#releaseNotes{max-height:42dvh;overflow:auto;white-space:pre-wrap;line-height:1.6;padding:14px 0;overscroll-behavior:contain;border-bottom:1px solid var(--border)}
+#releaseInstall{white-space:normal;min-width:0}
 
 #quoteActions .annotation{display:flex;align-items:center;gap:4px;width:100%;padding:3px}
 #quoteActions textarea{resize:vertical;min-width:0;flex:1;width:210px;border:0;max-height:140px;background:transparent;line-height:1.5;padding:5px;font:inherit;user-select:text}

@@ -10,7 +10,8 @@ const cwd = fileURLToPath(new URL('../../../', import.meta.url))
 const source=process.argv[2]==='--source'
 const packaged = process.argv[2] === "--packaged"
 const exe = resolve(packaged ? join(cwd,'target/release/mygent.exe') : (source?null:process.argv[2]) || join(cwd, 'target/windows-fallback/MygentView.exe'))
-const runtime = resolve(source?process.execPath:process.argv[3] || join(cwd, 'target/runtime6/electron/electron.exe'))
+// A packaged recovery must start without a Chromium archive on disk.
+const runtime = resolve(source||packaged?process.execPath:process.argv[3] || join(cwd, 'target/runtime6/electron/electron.exe'))
 await Promise.all([access(exe), access(runtime)])
 await mkdir(join(cwd, 'target'), {recursive: true})
 const root = await mkdtemp(join(cwd, 'target', 'mygent-webview-'))
@@ -33,8 +34,13 @@ try {
     MYGENT_DATA: root, MYGENT_ELECTRON: runtime, TEMP: root, TMP: root
   }
   if (packaged) Object.assign(env, {
-    MYGENT_USE_WEBVIEW2:'1', MYGENT_WEBVIEW_TEST:'1', MYGENT_DESKTOP_DATA:root, MYGENT_RUNTIME_ZIP:runtime
+    MYGENT_USE_WEBVIEW2:'1', MYGENT_WEBVIEW_TEST:'1', MYGENT_DESKTOP_DATA:root
   })
+  if(packaged){
+    delete env.MYGENT_ELECTRON
+    delete env.MYGENT_RUNTIME_ZIP
+    if(process.argv[3])env.MYGENT_RUNTIME_ZIP=resolve(process.argv[3])
+  }
   if(source)env.MYGENT_WEBVIEW_TEST='1'
   const child = spawn(source?runtime:exe, source?['apps/desktop/shell/fallback.cjs','--start-view','--source']:packaged ? [] : ['--self-test'], {
     cwd, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']
