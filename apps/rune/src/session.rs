@@ -5,6 +5,8 @@ use std::cell::RefCell;
 
 #[derive(Serialize, Deserialize)]
 pub struct Session {
+    #[serde(default)]
+    pub browser: super::browser::Preferences,
     pub chats: Vec<Chat>,
     pub active: usize,
     pub dark: bool,
@@ -16,6 +18,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            browser: Default::default(),
             chats: vec![Chat::default()],
             active: 0,
             dark: true,
@@ -128,7 +131,7 @@ impl State {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
-        let data = serde_json::json!({"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
+        let data = serde_json::json!({"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
         if self
             .store
             .sessions

@@ -26,7 +26,7 @@ export function runner(bundleId,send=fetch){
   let id=null
   async function call(path,body,method=body?'POST':'GET',signal){
     signal?.throwIfAborted()
-    const timeout=AbortSignal.timeout(30000)
+    const timeout=AbortSignal.timeout(path==='/status'||method==='DELETE'?3000:30000)
     const response=await send('http://127.0.0.1:8100'+path,{
       method,redirect:'error',signal:signal?AbortSignal.any([signal,timeout]):timeout,
       ...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})
@@ -38,11 +38,12 @@ export function runner(bundleId,send=fetch){
   }
   const validId=value=>typeof value==='string'&&/^[A-Za-z0-9-]{1,96}$/.test(value)
   async function state(signal){
+    const began=performance.now()
     const {sessionId,value}=await call('/status',undefined,'GET',signal)
     check(value?.ready===true&&value.os?.version&&(sessionId===null||validId(sessionId)),'WebDriverAgent is not ready')
     if(id!==sessionId)id=null
     check(!sessionId||id,'Another test owns this runner. Use a dedicated runner.')
-    return {bundleId,active:!!id,system:value.os.name+' '+value.os.version}
+    return {bundleId,active:!!id,system:value.os.name+' '+value.os.version,latencyMs:Math.round(performance.now()-began)}
   }
   async function foreground(signal){
     const info=await call('/session/'+id+'/wda/activeAppInfo',undefined,'GET',signal)
@@ -133,8 +134,9 @@ export function runner(bundleId,send=fetch){
     }
     if(op==='end'){
       await call(base,null,'DELETE')
-      id=null
-      return {...status,active:false}
+      const closed=await state()
+      check(!closed.active,'WebDriverAgent still reports an active session. Check the runner before retrying.')
+      return closed
     }
     if(op==='capture'){
       await call(base+'/appium/settings',{settings:{screenshotQuality:0}})
@@ -151,22 +153,25 @@ export function runner(bundleId,send=fetch){
     check(sessionId===id&&Array.isArray(value)&&value.length===1,'Expected exactly one matching element')
     const uuid=value[0]?.['element-6066-11e4-a52e-4f735466cecf']??value[0]?.ELEMENT
     check(validId(uuid),'Invalid element reference')
+    let inputResult
     if(op==='type'){
       const field=await call(base+'/element/'+uuid+'/name')
       check(field.sessionId===id&&['XCUIElementTypeTextField','XCUIElementTypeTextView','XCUIElementTypeSearchField'].includes(field.value),
         'Choose a standard non-secure text field.')
       await foreground()
-      await call(base+'/element/'+uuid+'/value',{text})
+      inputResult=await call(base+'/element/'+uuid+'/value',{text})
     }else if(op==='swipe'){
       await foreground()
-      await call(base+'/wda/element/'+uuid+'/swipe',{direction})
+      inputResult=await call(base+'/wda/element/'+uuid+'/swipe',{direction})
     }else if(op==='tap'){
       await foreground()
-      await call(base+'/element/'+uuid+'/click',{})
+      inputResult=await call(base+'/element/'+uuid+'/click',{})
     }
+    if(inputResult)check(inputResult.sessionId===id,'Session changed after input. Inspect the app before retrying.')
     if(expected){
       // Never retry an action. Only observe its result in this dedicated session.
       const deadline=performance.now()+5000
+      let interval=40
       try{
         do{
           await foreground(signal)
@@ -184,7 +189,8 @@ export function runner(bundleId,send=fetch){
           }
           await foreground(signal)
           if(passed)return {...status,verified:true}
-          await delay(300,undefined,{signal})
+          await delay(interval,undefined,{signal})
+          interval=Math.min(320,interval*2)
         }while(performance.now()<deadline)
         return {...status,verified:false}
       }catch{throw Error('Action sent. Result is uncertain. Inspect the app before retrying.')}

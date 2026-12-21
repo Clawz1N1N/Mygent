@@ -9,7 +9,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
                      didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         ActivityPlugin.shared.install()
         let window = UIWindow(frame: UIScreen.main.bounds)
+        #if MYGENT_RUNE
+        window.rootViewController = UINavigationController(rootViewController: RuneRootController())
+        #else
         window.rootViewController = MygentController()
+        #endif
         window.makeKeyAndVisible()
         self.window = window
         return true

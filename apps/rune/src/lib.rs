@@ -1,7 +1,9 @@
 //! Mygent native client. Each response is routed to the conversation that started it.
+mod browser;
 mod catalog;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod control;
+mod devices;
 mod library;
 mod library_net;
 mod session;
@@ -40,6 +42,8 @@ struct Message {
     content: String,
 }
 struct State {
+    browser: browser::Browser,
+    devices: devices::Devices,
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     control: control::Panel,
     library: library::Library,
@@ -396,6 +400,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.control.open {
         return root.child(control::view(s));
     }
+    if s.browser.open {
+        return root.child(browser::view(s, small));
+    }
+    if s.devices.open {
+        return root.child(devices::view(s));
+    }
     let search = s.query.text.trim().to_lowercase();
     let side = col()
         .key("rail")
@@ -423,6 +433,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .child(button("new", "+   New chat", true, s.dark, |s| {
             s.switch(s.chats.len())
         }))
+        .child(button(
+            "browser",
+            "Browser",
+            false,
+            s.dark,
+            State::open_browser,
+        ))
         .child(
             text_input(&s.query, type_::BODY)
                 .key("chat-search")
@@ -503,6 +520,38 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         s.control.open = true;
         s.history = false;
     }));
+    #[cfg(target_os = "android")]
+    let side = side.child(
+        button(
+            "native-tools",
+            "Workspace & device tools",
+            false,
+            s.dark,
+            |_| {},
+        )
+        .on_press(|s: &mut State, tx: &mut rune::Tx| {
+            if tx
+                .open_url_redacted("https://mygent.invalid/workspace")
+                .is_err()
+            {
+                s.chats[s.active].error = "Workspace unavailable.".into()
+            }
+        }),
+    );
+    let side = side.child(button(
+        "devices",
+        if s.devices.incoming.is_empty() {
+            "Devices"
+        } else {
+            "Devices · incoming"
+        },
+        false,
+        s.dark,
+        |s| {
+            s.devices.open = true;
+            s.history = false;
+        },
+    ));
     let side = side.child(button(
         "library",
         "Skills & MCP",
@@ -922,6 +971,8 @@ fn app() -> App<State> {
         State {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             control: Default::default(),
+            browser: browser::Browser::new(state.browser),
+            devices: Default::default(),
             library: Default::default(),
             store,
             update: None,

@@ -1,0 +1,763 @@
+//! Rune owns navigation and tab state. Native views are allocated only on first use.
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux"
+))]
+#[path = "site_agent.rs"]
+mod guide;
+use super::*;
+use rune::native_view::NativeView;
+use url::Url;
+
+const ENGINES: [(&str, &str); 3] = [
+    ("DuckDuckGo", "https://duckduckgo.com/"),
+    ("Google", "https://www.google.com/search"),
+    ("Bing", "https://www.bing.com/search"),
+];
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    bookmarks: Vec<String>,
+    engine: usize,
+    always: bool,
+}
+#[derive(Default)]
+pub struct Browser {
+    pub open: bool,
+    pub prefs: Preferences,
+    address: TextEdit,
+    tabs: Vec<Tab>,
+    #[cfg(target_os = "linux")]
+    pump: Option<std::sync::mpsc::Sender<()>>,
+
+    active: usize,
+    next: u64,
+    status: String,
+}
+struct Tab {
+    id: u64,
+    url: String,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux"
+    ))]
+    web: Option<wry::WebView>,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux"
+    ))]
+    profile: Option<wry::WebContext>,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux"
+    ))]
+    guide: guide::Guide,
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux"
+    ))]
+    loaded: bool,
+    slot: NativeView,
+}
+fn checked(raw: &str) -> Option<Url> {
+    if raw.len() > 4096 || raw.chars().any(|c| c.is_control() || c == '\\') {
+        return None;
+    }
+    let url = Url::parse(raw).ok()?;
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.scheme() != "https"
+        || url.host_str().is_none()
+    {
+        return None;
+    }
+    Some(url)
+}
+fn destination(text: &str, engine: usize) -> Option<String> {
+    let raw = text.trim();
+    if raw.is_empty() || raw.len() > 2048 {
+        return None;
+    }
+    let url = if raw.contains("://") || raw.contains(':') && !raw.contains(' ') {
+        checked(raw)?
+    } else if raw.contains('.') && !raw.contains(char::is_whitespace) {
+        checked(&format!("https://{raw}"))?
+    } else {
+        let mut url = Url::parse(ENGINES.get(engine)?.1).ok()?;
+        url.query_pairs_mut().append_pair("q", raw);
+        url
+    };
+    Some(url.into())
+}
+fn short(raw: &str) -> String {
+    checked(raw)
+        .and_then(|v| v.host_str().map(|s| s.chars().take(26).collect()))
+        .unwrap_or_else(|| "Home".to_owned())
+}
+impl Browser {
+    pub fn new(mut prefs: Preferences) -> Self {
+        prefs.bookmarks.retain(|url| checked(url).is_some());
+        prefs.bookmarks.truncate(128);
+        prefs.engine %= ENGINES.len();
+        Self {
+            prefs,
+            ..Self::default()
+        }
+    }
+    fn tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+    fn add(&mut self) {
+        if self.tabs.len() >= 8 {
+            self.status = "Close a tab before opening another.".into();
+            return;
+        }
+        self.next += 1;
+        self.tabs.push(Tab {
+            id: self.next,
+            url: String::new(),
+            slot: NativeView::new(),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux"
+            ))]
+            web: None,
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux"
+            ))]
+            profile: None,
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux"
+            ))]
+            guide: Default::default(),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux"
+            ))]
+            loaded: false,
+        });
+        self.select(self.tabs.len() - 1)
+    }
+    fn select(&mut self, index: usize) {
+        self.active = index;
+        self.address = TextEdit::new(self.tabs[index].url.clone());
+        self.status.clear()
+    }
+    fn remove(&mut self) {
+        if self.active < self.tabs.len() {
+            self.tabs.remove(self.active);
+        }
+        #[cfg(target_os = "linux")]
+        self.stop_idle_pump();
+        if self.tabs.is_empty() {
+            self.add()
+        } else {
+            self.select(self.active.min(self.tabs.len() - 1))
+        }
+    }
+    fn navigate(&mut self, raw: &str) {
+        let Some(url) = destination(raw, self.prefs.engine) else {
+            self.status = "Enter an HTTPS address without credentials or a search query.".into();
+            return;
+        };
+        if self.tabs.is_empty() {
+            self.add()
+        }
+        self.status.clear();
+        self.address = TextEdit::new(url.clone());
+        self.next += 1;
+        let tab = &mut self.tabs[self.active];
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux"
+        ))]
+        {
+            tab.guide.cancel();
+            if checked(&tab.url).map(|u| u.origin()) != checked(&url).map(|u| u.origin()) {
+                tab.guide.goal = Default::default()
+            }
+        }
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "linux"
+        ))]
+        if let Some(web) = &tab.web {
+            tab.loaded = false;
+            if web.load_url(&url).is_err() {
+                self.status = "Navigation failed.".into();
+                return;
+            }
+        } else {
+            tab.id = self.next
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            tab.id = self.next;
+        }
+        tab.url = url;
+    }
+    #[cfg(target_os = "linux")]
+    fn stop_idle_pump(&mut self) {
+        if self.tabs.iter().all(|t| t.web.is_none()) {
+            self.pump = None
+        }
+    }
+    fn home(&mut self) {
+        let i = self.active;
+        if let Some(tab) = self.tabs.get_mut(i) {
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "macos",
+                target_os = "ios",
+                target_os = "linux"
+            ))]
+            {
+                tab.web = None;
+                tab.loaded = false;
+                tab.profile = None;
+                tab.guide = Default::default();
+            }
+            tab.slot = NativeView::new();
+            tab.url.clear();
+        }
+        #[cfg(target_os = "linux")]
+        self.stop_idle_pump();
+        self.address = TextEdit::default();
+        self.status.clear()
+    }
+}
+impl State {
+    pub fn open_browser(&mut self) {
+        self.history = false;
+        self.browser.open = true;
+        if self.browser.tabs.is_empty() {
+            self.browser.add()
+        }
+    }
+    fn browse(&mut self) {
+        let raw = self.browser.address.text.clone();
+        self.browser.navigate(&raw)
+    }
+    fn bookmark(&mut self) {
+        let b = &mut self.browser;
+        let Some(url) = b
+            .tab()
+            .map(|t| t.url.clone())
+            .filter(|u| checked(u).is_some())
+        else {
+            return;
+        };
+        let list = &mut b.prefs.bookmarks;
+        if let Some(i) = list.iter().position(|v| *v == url) {
+            list.remove(i);
+        } else if list.len() < 128 {
+            list.insert(0, url)
+        } else {
+            b.status = "Bookmark limit reached.".into()
+        }
+        self.save()
+    }
+}
+
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "ios",
+    target_os = "linux"
+))]
+mod desktop {
+    use super::*;
+    use wry::{
+        NewWindowResponse, PageLoadEvent, Rect, WebContext, WebViewBuilder,
+        dpi::{LogicalPosition, LogicalSize},
+    };
+    impl State {
+        pub(super) fn mount_site(&mut self, id: u64, size: [f32; 4]) -> Result<(), String> {
+            let tab = self
+                .browser
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or("Closed tab.")?;
+            let bounds = Rect {
+                position: LogicalPosition::new(0., 0.).into(),
+                size: LogicalSize::new(size[2].max(1.), size[3].max(1.)).into(),
+            };
+            if let Some(w) = &tab.web {
+                return w
+                    .set_bounds(bounds)
+                    .map_err(|_| "Could not resize the browser.".into());
+            }
+            if !tab.slot.is_backed() {
+                return Err("No embedded view available. Use Open externally.".into());
+            }
+            #[cfg(target_os = "linux")]
+            {
+                if std::env::var("XDG_SESSION_TYPE").as_deref() == Ok("wayland")
+                    || std::env::var_os("WAYLAND_DISPLAY").is_some()
+                {
+                    return Err("Use Open externally on Wayland.".into());
+                }
+                gtk::init().map_err(|_| "WebKitGTK unavailable.")?;
+            }
+            let handle = self.handle.clone();
+            #[cfg(target_os = "ios")]
+            let mut profile = WebContext::new(None);
+            #[cfg(not(target_os = "ios"))]
+            let mut profile = {
+                let base = std::env::var_os(if cfg!(windows) {
+                    "LOCALAPPDATA"
+                } else {
+                    "HOME"
+                })
+                .ok_or("Missing local data directory.")?;
+                let path = std::path::PathBuf::from(base)
+                    .join("Mygent")
+                    .join("Browser");
+                if !path.is_absolute() {
+                    return Err("Invalid local browser directory.".into());
+                }
+                std::fs::create_dir_all(&path).map_err(|_| "Browser profile unavailable.")?;
+                WebContext::new(Some(path))
+            };
+            let web = WebViewBuilder::new_with_web_context(&mut profile)
+                .with_url(tab.url.clone())
+                .with_bounds(bounds)
+                .with_navigation_handler(|u| checked(&u).is_some())
+                .with_download_started_handler(|_, _| false)
+                .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+                .with_on_page_load_handler(move |event, url| {
+                    if checked(&url).is_none() {
+                        return;
+                    }
+                    handle.update(move |s, _| {
+                        if let Some((i, tab)) = s
+                            .browser
+                            .tabs
+                            .iter_mut()
+                            .enumerate()
+                            .find(|(_, t)| t.id == id && !t.url.is_empty())
+                        {
+                            if matches!(event, PageLoadEvent::Finished) {
+                                if tab.url == url {
+                                    tab.loaded = true
+                                }
+                                return;
+                            }
+                            tab.loaded = false;
+                            tab.guide.cancel();
+                            if checked(&tab.url).map(|u| u.origin())
+                                != checked(&url).map(|u| u.origin())
+                            {
+                                tab.guide.goal = Default::default()
+                            }
+                            tab.url = url.clone();
+                            if i == s.browser.active {
+                                s.browser.address = TextEdit::new(url)
+                            }
+                        }
+                    });
+                })
+                .build_as_child(&tab.slot)
+                .map_err(|_| "Could not start the system webview. Use Open externally.")?;
+            tab.web = Some(web);
+            tab.profile = Some(profile);
+            tab.slot.set_occupied(true);
+            #[cfg(target_os = "linux")]
+            {
+                if self.browser.pump.is_some() {
+                    return Ok(());
+                }
+                let sender = self.handle.clone();
+                let (tx, rx) = std::sync::mpsc::channel::<()>();
+                self.browser.pump = Some(tx);
+                std::thread::spawn(move || {
+                    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                        rx.recv_timeout(std::time::Duration::from_millis(32))
+                    {
+                        sender.update(move |_, tx| {
+                            tx.live_only();
+                            for _ in 0..8 {
+                                if !gtk::events_pending() {
+                                    break;
+                                }
+                                gtk::main_iteration_do(false);
+                            }
+                        });
+                    }
+                });
+            }
+            Ok(())
+        }
+        fn page_action(&mut self, action: &str) {
+            let Some(web) = self.browser.tab().and_then(|t| t.web.as_ref()) else {
+                return;
+            };
+            let r = match action {
+                "back" => web.evaluate_script("history.back()"),
+                "forward" => web.evaluate_script("history.forward()"),
+                _ => web.reload(),
+            };
+            if r.is_err() {
+                self.browser.status = "Page action failed.".into()
+            }
+        }
+    }
+    pub(super) fn nav(s: &State) -> El {
+        row()
+            .gap(6.)
+            .child(button("site-back", "Back", false, s.dark, |s| {
+                s.page_action("back")
+            }))
+            .child(button("site-forward", "Next", false, s.dark, |s| {
+                s.page_action("forward")
+            }))
+            .child(button("site-reload", "Reload", false, s.dark, |s| {
+                s.page_action("reload")
+            }))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(inline_js = r#"
+export function showSite(host,url){
+  const frame=document.createElement("iframe")
+  frame.sandbox="allow-forms allow-scripts"
+  frame.referrerPolicy="no-referrer"
+  frame.style.cssText="width:100%;height:100%;border:0;display:block"
+  frame.title="Site preview"
+  frame.src=url
+  host.replaceChildren(frame)
+}"#)]
+extern "C" {
+    #[wasm_bindgen(js_name=showSite)]
+    fn show_site(host: &JsValue, url: &str);
+}
+
+fn site(tab: &Tab) -> El {
+    let id = tab.id;
+    let surface = el()
+        .key(format!("site-{id}"))
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .native_view(&tab.slot);
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "ios"
+    ))]
+    let surface = surface.on_layout_tx(move |_: &mut State, size, tx| {
+        // Rune attaches native slots during presentation, after layout.
+        tx.after_presented(move |s: &mut State, _, _| {
+            if s.browser.open
+                && s.browser
+                    .tab()
+                    .is_some_and(|t| t.id == id && !t.url.is_empty())
+                && let Err(e) = s.mount_site(id, size)
+            {
+                s.browser.status = e
+            }
+        });
+    });
+    #[cfg(target_arch = "wasm32")]
+    let surface = surface.on_mount(move |_: &mut State, tx| {
+        tx.after_presented(move |s: &mut State, _, _| {
+            if let Some(t) = s.browser.tab().filter(|t| t.id == id)
+                && let Some(host) = t.slot.html_element()
+            {
+                show_site(host.as_ref(), &t.url)
+            }
+        });
+    });
+    surface
+}
+pub fn view(s: &State, small: bool) -> El {
+    let b = &s.browser;
+    let t = tok::theme(s.dark);
+    let Some(tab) = b.tab() else { return el() };
+    let label = |v: &str| text(v.to_owned()).wrap().color(t.text);
+    let mut tabs = row().w_full().gap(6.).items_center();
+    for (i, tab) in b.tabs.iter().enumerate() {
+        let title = if small || b.tabs.len() > 3 {
+            format!("{}", i + 1)
+        } else {
+            short(&tab.url).chars().take(16).collect()
+        };
+        tabs = tabs.child(button(
+            &format!("site-tab-{i}"),
+            &title,
+            i == b.active,
+            s.dark,
+            move |s| s.browser.select(i),
+        ))
+    }
+    let mut body = col()
+        .h_full()
+        .grow(1.)
+        .min_w(0.)
+        .padding(12.)
+        .gap(9.)
+        .child(
+            row()
+                .w_full()
+                .items_center()
+                .gap(6.)
+                .child(button("browser-close", "Chat", false, s.dark, |s| {
+                    s.browser.open = false
+                }))
+                .child(text("Browser").grow(1.).color(t.text))
+                .child(button("site-new", "+ Tab", false, s.dark, |s| {
+                    s.browser.add()
+                }))
+                .child(button("site-remove", "Close tab", false, s.dark, |s| {
+                    s.browser.remove()
+                })),
+        )
+        .child(
+            row()
+                .w_full()
+                .h(40.)
+                .scroll(ScrollSpec::default())
+                .child(tabs),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(6.)
+                .items_center()
+                .child(button("site-home", "Home", false, s.dark, |s| {
+                    s.browser.home()
+                }))
+                .child(
+                    text_input(&b.address, type_::BODY)
+                        .key("site-url")
+                        .label("Address or search")
+                        .placeholder("Search or HTTPS address", t.text_secondary)
+                        .grow(1.)
+                        .min_w(0.)
+                        .h(40.)
+                        .color(t.text)
+                        .on_edit(|s: &mut State| &mut s.browser.address)
+                        .on_submit(|s: &mut State, _| s.browse()),
+                )
+                .child(button("site-go", "Go", true, s.dark, State::browse)),
+        );
+    if !b.status.is_empty() {
+        body = body.child(label(&b.status))
+    }
+    if tab.url.is_empty() {
+        let mut home = col().gap(10.).w_full().child(
+            text("Search engine")
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        );
+        for (i, (name, _)) in ENGINES.iter().enumerate() {
+            home = home.child(button(
+                &format!("engine{i}"),
+                name,
+                i == b.prefs.engine,
+                s.dark,
+                move |s| {
+                    s.browser.prefs.engine = i;
+                    s.save()
+                },
+            ))
+        }
+        home = home
+            .child(text("Bookmarks").font(type_::TITLE).color(t.text))
+            .child(button(
+                "bar",
+                "Always show bookmarks",
+                b.prefs.always,
+                s.dark,
+                |s| {
+                    s.browser.prefs.always ^= true;
+                    s.save()
+                },
+            ));
+        for (i, url) in b.prefs.bookmarks.iter().enumerate() {
+            home = home.child(button(
+                &format!("bookmark{i}"),
+                &url.chars()
+                    .take(if small { 32 } else { 68 })
+                    .collect::<String>(),
+                false,
+                s.dark,
+                move |s| {
+                    let url = s.browser.prefs.bookmarks[i].clone();
+                    s.browser.navigate(&url)
+                },
+            ))
+        }
+        return body.child(
+            col()
+                .grow(1.)
+                .min_h(0.)
+                .scroll(ScrollSpec::default())
+                .child(home),
+        );
+    }
+    let save = if b.prefs.bookmarks.contains(&tab.url) {
+        "Unsave"
+    } else {
+        "Save"
+    };
+    body = body.child(
+        row()
+            .gap(6.)
+            .child(button("site-save", save, false, s.dark, State::bookmark))
+            .child(
+                button(
+                    "site-external",
+                    if cfg!(target_os = "android") {
+                        "View in Mygent"
+                    } else {
+                        "Open externally"
+                    },
+                    false,
+                    s.dark,
+                    |_| {},
+                )
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    if let Some(tab) = s.browser.tab()
+                        && let Some(url) = checked(&tab.url)
+                        && {
+                            #[cfg(target_os = "android")]
+                            let url = format!("https://mygent.invalid/view#{}", url);
+                            tx.open_url_redacted(url.as_str()).is_err()
+                        }
+                    {
+                        s.browser.status = "System browser unavailable.".into()
+                    }
+                }),
+            ),
+    );
+    if b.prefs.always && !b.prefs.bookmarks.is_empty() {
+        let mut links = row().gap(6.);
+        for (i, url) in b
+            .prefs
+            .bookmarks
+            .iter()
+            .enumerate()
+            .take(if small { 2 } else { 5 })
+        {
+            links = links.child(button(
+                &format!("bar{i}"),
+                &short(url).chars().take(12).collect::<String>(),
+                false,
+                s.dark,
+                move |s| {
+                    let url = s.browser.prefs.bookmarks[i].clone();
+                    s.browser.navigate(&url)
+                },
+            ))
+        }
+        body = body.child(links)
+    }
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "linux"
+    ))]
+    {
+        body = body.child(desktop::nav(s));
+        if tab.web.is_some() && tab.loaded {
+            body = body.child(guide::panel(s, tab));
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        body = body.child(label("Some websites require Open externally."));
+    }
+    #[cfg(target_os = "android")]
+    {
+        return body.child(label(
+            "View in Mygent opens the Android browser panel. Close it to return to this tab.",
+        ));
+    }
+    #[cfg(not(target_os = "android"))]
+    body.child(site(tab))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browser_routes_queries_without_leaking_credentials_or_loading_active_schemes() {
+        for raw in [
+            "javascript:1",
+            "file:///etc/hosts",
+            "https://user:pwd@example.test",
+            "http://example.test",
+            "data:text/html,hello",
+            "https://example.test\\evil",
+        ] {
+            assert!(destination(raw, 0).is_none(), "{raw}");
+        }
+        assert_eq!(
+            destination("example.test", 0).unwrap(),
+            "https://example.test/"
+        );
+        let query = destination("a & b", 1).unwrap();
+        assert_eq!(
+            checked(&query).unwrap().query_pairs().next().unwrap().1,
+            "a & b"
+        );
+        let mut b = Browser::new(Preferences {
+            engine: 20,
+            bookmarks: vec!["javascript:1".into(), query.clone()],
+            always: true,
+        });
+        assert_eq!(b.prefs.bookmarks, [query]);
+        b.navigate("example.test");
+        b.add();
+        b.navigate("second.test");
+        b.select(0);
+        assert_eq!(b.address.text, "https://example.test/");
+        b.remove();
+        assert_eq!(b.address.text, "https://second.test/");
+        b.home();
+        assert!(b.tab().unwrap().url.is_empty());
+        for _ in 0..10 {
+            b.add()
+        }
+        assert_eq!(b.tabs.len(), 8);
+    }
+    #[test]
+    fn browser_home_has_navigation_on_phone_and_desktop() {
+        for size in [(390., 840.), (1280., 720.)] {
+            let mut rt = app().headless_runtime(size, rune::Env::default());
+            rt.state.open_browser();
+            rt.frame(0.);
+            assert!(rt.find("site-go").is_some());
+        }
+    }
+}

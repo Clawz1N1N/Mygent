@@ -51,7 +51,7 @@ test('linked Freefall uses registered UIKit controls, no bundle ID or external r
   const scene={id:'a',name:'Linked example',controls:['add','count'],tappable:['add']}
   window.webkit.messageHandlers.mygentDevice.postMessage=async packet=>{
     messages.push(packet)
-    return packet.action==='catalog'?{scenes:[scene]}:{passed:[true,false],times:[18,2000],commands:[{status:200,value:true},{status:404,value:{message:'No visible match.'}}],source:'<AppiumAUT></AppiumAUT>'}
+    return packet.action==='catalog'?{scenes:[scene]}:{passed:[true,false],times:[18,2000]}
   }
   const select=elements.find(e=>e.textContent==='Freefall · Choose linked app')
   await select.onclick({isTrusted:false})
@@ -71,8 +71,8 @@ test('linked Freefall uses registered UIKit controls, no bundle ID or external r
   await pending
   const [{checkId,...packet}]=messages
   assert.match(checkId,/^[a-f0-9]{32}$/)
-  assert.deepEqual(packet,{op:'wda',action:'batch',scene:'a',checks:[{element:'add',expect:'tap'},{element:'count',expect:'visible'}]})
-  assert.match(elements.find(e=>e.tag==='output').textContent,/FAIL · 2000 ms · visible count\nWDA 404 · No visible match\.\n\n<AppiumAUT>/)
+  assert.deepEqual(packet,{op:'linkedGuest',action:'batch',scene:'a',checks:[{element:'add',expect:'tap'},{element:'count',expect:'visible'}]})
+  assert.match(elements.find(e=>e.tag==='output').textContent,/FAIL · 2000 ms · visible count/)
 })
 
 test('local WDA batch needs trusted approval, validates postconditions and keeps timing local',async()=>{
@@ -128,7 +128,7 @@ test('cancelling a linked batch is scoped to its scene and its own request',asyn
   events.dispatchEvent(new Event('pagehide'))
   await pending
   assert.equal(messages[1].action,'batch')
-  assert.deepEqual(messages[2],{op:'wda',action:'cancelCheck',scene:'demo',checkId:messages[1].checkId})
+  assert.deepEqual(messages[2],{op:'linkedGuest',action:'cancelCheck',scene:'demo',checkId:messages[1].checkId})
 })
 
 test('a peer goal never becomes a selector, action, native input or shared output', async()=>{
@@ -190,4 +190,39 @@ test('linked apps stay local and every paired step targets a registered guest co
     guest.checked=false
     guest.onchange({isTrusted:true})
   }
+})
+
+test('only an interrupted Mygent test enables recovery, without replaying actions',async()=>{
+  const {elements,messages}=openLab('mygent:')
+  const check=elements.find(x=>x.textContent==='Check runner')
+  const end=elements.find(x=>x.textContent==='End interrupted session')
+  const batch=elements.find(x=>x.textContent==='Run fast batch')
+  const bundle=elements.find(x=>x.placeholder==='com.example.TestApp')
+  bundle.value='local.example.demo'
+  await end.onclick({isTrusted:true})
+  assert.deepEqual(messages,[])
+  window.webkit.messageHandlers.mygentDevice.postMessage=async data=>{
+    messages.push(data)
+    return data.action==='status'?{ready:false,canRecover:true,message:'Interrupted'}:{ready:true,message:'Ready'}
+  }
+  await check.onclick({isTrusted:true})
+  assert.equal(batch.disabled,true)
+  assert.equal(end.disabled,false)
+  await end.onclick({isTrusted:false})
+  await end.onclick({isTrusted:true})
+  assert.deepEqual(messages.map(x=>x.action),['status','recover'])
+  assert.ok(messages.every(m=>m.op==='wda'&&!m.sessionId))
+  assert.equal(batch.disabled,false)
+  assert.equal(end.disabled,true)
+  assert.equal(elements.find(e=>e.tag==='output').textContent,'Ready')
+})
+
+test('LiveContainer document handoff opens the local library without sending file paths',async()=>{
+  const {elements,messages}=openLab('mygent:')
+  const choose=elements.find(e=>e.textContent==='Choose IPA for LiveContainer')
+  await choose.onclick({isTrusted:false})
+  assert.deepEqual(messages,[])
+  await choose.onclick({isTrusted:true})
+  assert.deepEqual(messages,[{op:'guestLibrary'}])
+  assert.match(elements.find(e=>e.tag==='output').textContent,/Open IPA in/)
 })

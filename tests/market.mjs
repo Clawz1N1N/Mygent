@@ -50,20 +50,24 @@ test('Kilo Code, Roo, Continue, Cline and OpenCode templates stay text-only',asy
     '.clinerules/workflows/setup.md':'Document setup',
     '.opencode/rules/style.md':'Format',
     '.clinerules/hooks/README.md':'ignore',
+    '.clinerules/hooks/setup.js':'ignore',
     'plugins/unsafe.js':'ignore',
     'plugins/example.wasm':'ignore'
   }
+  const unexpectedReads=[]
   const entries=Object.entries(files).map(([path,text])=>({path,size:text.length,read:async()=>{
-    assert.notEqual(text,'ignore')
+    if(text==='ignore')unexpectedReads.push(path)
     return new Blob([text])
   }}))
   const {items,modules}=await scanPackage({source:'Local',name:'bundle',entries})
+  assert.deepEqual(unexpectedReads,[])
   assert.equal(items.length,8)
   assert.equal(items.find(item=>item.title==='Check').body,'Check $1')
   assert.equal(items.find(item=>item.title==='reader').body,'Read\n\nSummarize')
   assert.equal(items.find(item=>item.title==='editor').body,'Review a draft')
-  assert.doesNotMatch(JSON.stringify(items),/SECRET|groups/)
-  assert.equal(modules.length,1)
+  assert.doesNotMatch(JSON.stringify(items),/SECRET|groups|unsafe\.js|example\.wasm|hooks\//)
+  // Script and Wasm tools are offered for separate inspection, never as templates.
+  assert.deepEqual(modules.map(entry=>entry.path).sort(),['plugins/example.wasm','plugins/unsafe.js'])
 })
 
 async function browserTest(t){

@@ -3,6 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile
 from urllib.request import urlopen
+import xml.etree.ElementTree as ET
 import hashlib
 import os
 import shutil
@@ -83,6 +84,53 @@ def jdk(tool):
     return Path(home) / "bin" / (tool + SUFFIX) if home else tool
 
 
+def rune_inputs(tmp, root):
+    """Opt-in native host. Keep existing grants and components in one manifest."""
+    manifest = ROOT / "AndroidManifest.xml"
+    if root is None:
+        return manifest, [], {}
+    root = Path(root).resolve(strict=True)
+    jars = [root / "rune-android.jar", root / "kotlin-stdlib.jar"]
+    for jar, entry in zip(jars, ["dev/rune/RuneActivity.class", "kotlin/Unit.class"]):
+        with ZipFile(jar) as archive:
+            if entry not in archive.namelist():
+                raise ValueError(f"Missing {entry} in {jar.name}")
+    libs = {}
+    for abi, machine in (("arm64-v8a", 183), ("x86_64", 62)):
+        library = root / abi / "libmygent_ui.so"
+        if library.is_file():
+            with library.open("rb") as stream:
+                header = stream.read(20)
+            if (header[:6] != b"\x7fELF\x02\x01" or header[16:18] != b"\x03\x00"
+                    or int.from_bytes(header[18:], "little") != machine):
+                raise ValueError(f"Wrong shared library ABI for {abi}")
+            libs[f"lib/{abi}/{library.name}"] = library
+    if not libs:
+        raise ValueError("Missing Mygent Rune shared library")
+    ns = "http://schemas.android.com/apk/res/android"
+    ET.register_namespace("android", ns)
+    a = "{" + ns + "}"
+    tree = ET.parse(manifest)
+    app = tree.find("application")
+    tree.getroot().insert(1, ET.Element("uses-permission", {a+"name": "android.permission.ACCESS_NETWORK_STATE"}))
+    app.set(a+"extractNativeLibs", "true")
+    ET.SubElement(app, "uses-library", {a+"name": "androidx.window.extensions", a+"required": "false"})
+    main = app.find(f"activity[@{a}name='.MainActivity']")
+    launcher = main.find("intent-filter")
+    main.remove(launcher)
+    main.set(a+"exported", "false")
+    host = ET.SubElement(app, "activity", {
+        a+"name": ".RuneHost", a+"exported": "true", a+"windowSoftInputMode": "adjustNothing",
+        a+"theme": "@android:style/Theme.DeviceDefault.NoActionBar",
+        a+"configChanges": "orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|density|fontScale|locale|layoutDirection"})
+    host.append(launcher)
+    ET.SubElement(host, "meta-data", {a+"name": "dev.rune.lib_name", a+"value": "mygent_ui"})
+    ET.SubElement(app, "activity", {a+"name": ".RuneBrowser", a+"exported": "false", a+"process": ":sites"})
+    out = tmp / "AndroidManifest.xml"
+    tree.write(out, encoding="utf-8", xml_declaration=True)
+    return out, jars, libs
+
+
 def package(tmp, sdk):
     tools = sdk / "build-tools/36.0.0"
     android = sdk / "platforms/android-36/android.jar"
@@ -91,7 +139,8 @@ def package(tmp, sdk):
     classes = tmp / "classes"
     assets.mkdir()
     classes.mkdir()
-    jars = dependencies(tmp)
+    manifest, rune_jars, native = rune_inputs(tmp, os.environ.get("MYGENT_RUNE_ANDROID"))
+    jars = dependencies(tmp) + rune_jars
     annotations = dependency("annotation-1.3.0.jar",
         "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.3.0/annotation-1.3.0.jar",
         "97dc45afefe3a1e421da42b8b6e9f90491477c45fc6178203e3a5e8a05ee8553")
@@ -115,15 +164,19 @@ def package(tmp, sdk):
         if not (assets / name).is_file() or not (assets / name).stat().st_size:
             raise SystemExit(f"Missing apps/web/{name}. Build web assets first.")
     run(aapt, "compile", "--dir", "res", "-o", tmp / "res.zip")
-    run(aapt, "link", "-I", android, "--manifest", "AndroidManifest.xml",
+    run(aapt, "link", "-I", android, "--manifest", manifest,
         "-A", assets, "-o", tmp / "base.apk", tmp / "res.zip")
     classpath = os.pathsep.join(map(str, [android, annotations, *jars]))
     run(jdk("javac"), "--release", "17", "-encoding", "UTF-8", "-cp", classpath,
-        "-d", classes, *sorted((ROOT / "src").rglob("*.java")))
+        "-d", classes, *sorted((ROOT / "src").rglob("*.java")),
+        *(sorted((ROOT / "rune").glob("*.java")) if native else []))
     run(jdk("java"), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8",
         "--min-api", "34", "--lib", android, "--output", tmp, *jars, *classes.rglob("*.class"))
     with ZipFile(tmp / "base.apk", "a") as archive:
-        archive.write(tmp / "classes.dex", "classes.dex")
+        for dex in sorted(tmp.glob("classes*.dex")):
+            archive.write(dex, dex.name)
+        for path, lib in native.items():
+            archive.write(lib, path, compress_type=8)
     run(tools / ("zipalign" + SUFFIX), "4", tmp / "base.apk", tmp / "aligned.apk")
     if not DEBUG_KEY.exists():
         run(jdk("keytool"), "-genkeypair", "-keystore", DEBUG_KEY, "-storepass", "android",
@@ -134,6 +187,9 @@ def package(tmp, sdk):
         "--v4-signing-enabled", "false", "--out", tmp / "signed.apk", tmp / "aligned.apk")
     run(jdk("java"), "-jar", signer, "verify", "--verbose", tmp / "signed.apk")
     with ZipFile(tmp / "signed.apk") as archive:
+        for path, lib in native.items():
+            if archive.read(path) != lib.read_bytes():
+                raise SystemExit(f"Missing or changed Rune library: {path}")
         for item in assets.rglob("*"):
             if item.is_file() and archive.read(item.relative_to(tmp).as_posix()) != item.read_bytes():
                 raise SystemExit(f"APK asset mismatch: {item}")

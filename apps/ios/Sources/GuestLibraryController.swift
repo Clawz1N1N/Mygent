@@ -12,6 +12,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
     private let status = UILabel()
     private let scroll = UIScrollView()
     private let inspector = NativeInspector()
+    private var handoff: UIDocumentInteractionController?
     private var selected: UUID?
     private var fileTarget: UUID?
     private var expanded = false
@@ -220,9 +221,29 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         for (index, file) in files.enumerated() {
             _ = button("Export · " + file.lastPathComponent, "file.\(index)") { $0.export(file) }
         }
+        label("To install this profile in LiveContainer, send a copy and choose LiveContainer in the iOS menu. Review the package there before installing. Only the original IPA is shared.")
+        _ = button("Open IPA in…", "library.handoff") { host in
+            host.openIn(ipa)
+        }
         _ = button("Export original IPA", "library.export") { $0.export(ipa) }
         let remove = button("Delete this profile", "library.delete") { $0.confirmRemoval(item) }
         remove.tintColor = .systemRed
+    }
+
+    private func openIn(_ ipa: URL) {
+        guard job == nil, !busy, presentedViewController == nil,
+              UIApplication.shared.applicationState == .active,
+              let anchor = content.arrangedSubviews.first(where: { $0.accessibilityIdentifier == "library.handoff" }),
+              ipa.isFileURL, ipa.pathExtension.lowercased() == "ipa",
+              FileManager.default.isReadableFile(atPath: ipa.path) else { return }
+        // LiveContainer 3.8 declares public.item. Hand off a copy through the
+        // system document picker, never via a network URL or a loopback file server.
+        let menu = UIDocumentInteractionController(url: ipa)
+        handoff = menu
+        if !menu.presentOpenInMenu(from: anchor.bounds, in: anchor, animated: true) {
+            handoff = nil
+            status.text = "No compatible app appeared. Export the IPA to Files and choose it from LiveContainer’s import menu."
+        }
     }
 
     private func export(_ file: URL) {

@@ -311,18 +311,20 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
         const rel=typeof tool?.path==='string'?tool.path.replace(/^\.\//,''):''
         const target=info.root+rel
         const entry=available.get(target)
-        if(!safe(rel)||!rel.endsWith('.wasm')||!entry||!Number.isInteger(entry.size)||entry.size<=0||entry.size>262144||
+        const maxSize=rel.endsWith('.wasm')?262144:131072
+        if(!safe(rel)||!/\.(wasm|[cm]?js|py)$/.test(rel)||!entry||!Number.isInteger(entry.size)||entry.size<=0||entry.size>maxSize||
           typeof tool.id!=='string'||!/^[a-z][a-z0-9_-]{0,31}$/.test(tool.id)||
           typeof tool.sha256!=='string'||!/^[a-f0-9]{64}$/.test(tool.sha256)){
-          warn('Invalid or missing Wasm tool · '+path)
+          warn('Invalid or missing tool · '+path)
           continue
         }
-        const id='ext.'+slug(packageName).slice(0,24)+'.wasm.'+tool.id
+        const suffix=rel.split('.').at(-1)
+        const id='ext.'+slug(packageName).slice(0,24)+'.'+suffix+'.'+tool.id
         const prior=tools.get(id)
         if(tools.has(id)){
           if(prior?.path!==target||prior?.sha256!==tool.sha256){
             tools.set(id,null)
-            warn('Conflicting Wasm tool declarations · '+id)
+            warn('Conflicting tool declarations · '+id)
           }
           continue
         }
@@ -397,6 +399,13 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
   const modules=[...tools.values()].filter(Boolean)
   for(const path of available.keys()){
     if(manifest(path)||referenced.has(path))continue
+    if(/^(?:(?:\.?mygent|plugins|tools|(?:\.opencode|\.kilocode|\.hermes)\/tools)\/)?[a-z][a-z0-9._-]{0,95}\.(?:[cm]?js|py)$/.test(path)){
+      if([...declaredRoots].some(root=>path.startsWith(root)))continue
+      const entry=available.get(path)
+      if(modules.length<32&&Number.isInteger(entry.size)&&entry.size>0&&entry.size<=131072)modules.push(entry)
+      else warn('Skipped oversized or excess script · '+path)
+      continue
+    }
     if(/^(?:(?:\.?mygent|plugins)\/)?[a-z][a-z0-9._-]{0,95}\.wasm$/.test(path)){
       if([...declaredRoots].some(root=>path.startsWith(root)))continue
       const entry=available.get(path)

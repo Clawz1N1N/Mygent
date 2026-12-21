@@ -143,14 +143,8 @@ function batchReport(result,plan){
      times.length!==passed.length||times.some(t=>!Number.isSafeInteger(t)||t<0)||
      passed.some((p,i)=>typeof p!=='boolean'||(!p&&i!==passed.length-1))||
      (passed.at(-1)&&passed.length!==plan.length))throw Error('Incomplete batch result.')
-  const report=plan.map(({element,expect},i)=>
+  return plan.map(({element,expect},i)=>
     (i>=passed.length?'Skipped':(passed[i]?'PASS':'FAIL')+' · '+times[i]+' ms')+' · '+expect+' '+element).join('\n')
-  const last=result.commands?.[passed.length-1]
-  const failure=!passed.at(-1)&&typeof last?.value?.message==='string'
-    ? '\nWDA '+last.status+' · '+last.value.message.slice(0,160):''
-  const source=typeof result.source==='string'&&result.source.startsWith('<AppiumAUT>')
-    ? '\n\n'+result.source.slice(0,16384):''
-  return report+failure+source
 }
 
 export function mountIosLab(root){
@@ -229,7 +223,7 @@ export function mountIosLab(root){
           const job=new AbortController()
           const checkId=crypto.randomUUID().replaceAll('-','')
           const cancel=()=>job.abort()
-          const stop=()=>native.postMessage({op:'wda',action:'cancelCheck',scene:scene.id,checkId}).catch(()=>{})
+          const stop=()=>native.postMessage({op:'linkedGuest',action:'cancelCheck',scene:scene.id,checkId}).catch(()=>{})
           busy=true
           update()
           window.addEventListener('pagehide',cancel,{once:true})
@@ -238,7 +232,7 @@ export function mountIosLab(root){
             if(!checks||job.signal.aborted||document.hidden||!box.isConnected)return
             job.signal.addEventListener('abort',stop,{once:true})
             output.textContent='Review the batch in the native scene.'
-            const result=await native.postMessage({op:'wda',action:'batch',scene:scene.id,checkId,checks})
+            const result=await native.postMessage({op:'linkedGuest',action:'batch',scene:scene.id,checkId,checks})
             if(!job.signal.aborted)output.textContent=batchReport(result,checks)
           }catch(error){output.textContent=error.message}
           finally{
@@ -261,6 +255,12 @@ export function mountIosLab(root){
       for(const {store,button} of installers)button.hidden=!!result.available||!stores.includes(store)
     }
     action('Check LiveContainer',checkHost)
+    add(box,'p','Send an imported IPA copy with Open IPA in… and select LiveContainer. Verify installation there before saving its launch link.')
+    action('Choose IPA for LiveContainer',async()=>{
+      const result=await native.postMessage({op:'guestLibrary'})
+      if(!result?.opened)throw Error(result?.error||'Could not open the IPA library.')
+      output.textContent='Select a profile and use Open IPA in… to share a copy.'
+    })
     const installers=['SideStore','AltStore'].map(name=>{
       const store=name.toLowerCase()
       action('Install via '+name,async()=>{
@@ -340,7 +340,11 @@ export function mountIosLab(root){
   if(onDevice||onMac){
     if(onDevice)add(box,'p','Experimental on-device tests use 127.0.0.1:8100. Each confirmed step or batch uses one test session. iOS may suspend Mygent during a step. Inspect the target before retrying.')
     else{
-      add(box,'p','If the runner is already active and you did not use --mac-target, start the local helper separately.')
+      if(helper){
+        add(box,'p','Already running WebDriverAgent on an iPhone? Connect by USB without another installation.')
+        add(add(box,'p'),'code','python3 apps/ios/start_lab.py --attach --device DEVICE_UDID'+helper)
+      }
+      add(box,'p','For a simulator or an existing 127.0.0.1:8100 tunnel, run the pairing helper only.')
       add(add(box,'p'),'code','node apps/ios/lab.mjs local.mygent.app '+location.origin)
     }
     const bundle=onDevice?field('Test app bundle ID','com.example.TestApp'):null
@@ -377,12 +381,12 @@ export function mountIosLab(root){
     frame.alt='Test device screen'
     frame.width=240
     frame.hidden=true
-    let status
+    let status,recoverable=false
     function clear(){
       frame.hidden=true
       frame.removeAttribute('src')
     }
-    const reset=()=>{status=null;target.textContent='';output.textContent='';clear();disable();update()}
+    const reset=()=>{status=null;recoverable=false;target.textContent='';output.textContent='';clear();disable();update()}
     if(code)code.oninput=reset
     if(bundle)bundle.oninput=reset
     async function run(op,message,prompt){
@@ -403,9 +407,13 @@ export function mountIosLab(root){
       if(onDevice){
         clear()
         output.textContent='Waiting for the on-device test…'
-        const result=await native.postMessage({...body,op:'wda',action:op,bundleId:op==='status'?'':bundle.value.trim()})
+        const result=await native.postMessage({...body,op:'wda',action:op,bundleId:['status','recover'].includes(op)?'':bundle.value.trim()})
         if(result.error)throw Error(result.error)
-        if(op==='status'&&result.ready===true)status={bundleId:bundle.value.trim(),active:true}
+        if(op==='status'||op==='recover'){
+          recoverable=result.ready===false&&result.canRecover===true
+          if(result.ready===true)status={bundleId:bundle.value.trim(),active:true}
+          target.textContent=result.ready===true?'WebDriverAgent · connected':recoverable?'WebDriverAgent · interrupted':''
+        }
         if(result.jpeg){
           frame.src='data:image/jpeg;base64,'+result.jpeg
           frame.hidden=false
@@ -426,7 +434,7 @@ export function mountIosLab(root){
       const result=await response.json()
       if(!response.ok)throw new Error(result.error||'Check the local helper.')
       status={active:result.active,bundleId:result.bundleId}
-      target.textContent=[result.system,result.bundleId,status.active?'Testing':'Ready'].join(' · ')
+      target.textContent=[result.system,result.bundleId,status.active?'Testing':'Ready',...(Number.isSafeInteger(result.latencyMs)?[result.latencyMs+' ms']:[])].join(' · ')
       if(result.png){
         frame.src='data:image/png;base64,'+result.png
         frame.hidden=false
@@ -435,7 +443,7 @@ export function mountIosLab(root){
         'FAIL · Expected control not verified. Inspect before retrying.':message
       if(!status.active)disable()
     }
-    const active=()=>onDevice?!!bundle.value.trim():status?.active
+    const active=()=>onDevice?!recoverable&&!!bundle.value.trim():status?.active
     const configured=()=>status?.active===true&&typeof status.bundleId==='string'&&
       /^(?!com\.apple\.)[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(status.bundleId)&&
       status.bundleId.length<=200&&(!bundle||bundle.value.trim()===status.bundleId)
@@ -522,6 +530,10 @@ export function mountIosLab(root){
     }
     notify()
     action('Check runner',()=>{reset();return run('status','Connected to the local runner.')})
+    if(onDevice)action('End interrupted session',()=>{
+      reset()
+      return run('recover','Runner ready.')
+    },()=>recoverable)
     const stopBatch=add(box,'button','Stop batch')
     stopBatch.type='button'
     stopBatch.hidden=true

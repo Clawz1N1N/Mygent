@@ -86,7 +86,6 @@ final class LinkedGuestController: UIViewController {
     private var session = GuestSession()
     private var task: Task<Void, Never>?
     private var peer: (id: String, plan: GuestTestPlan, reply: PluginReply)?
-    private var statuses = [[String: Any]]()
     private var localBatch: Int?
     private var profile: (index: Int, id: UUID, library: GuestLibrary)?
     private var guest: LinkedGuest { LinkedGuest.available[controls.selectedSegmentIndex] }
@@ -125,7 +124,7 @@ final class LinkedGuestController: UIViewController {
             let nav = host.presentedViewController as? UINavigationController
             if let lab = nav?.topViewController as? LinkedGuestController, let id, lab.peer?.id == id {
                 if let index = lab.localBatch {
-                    if fields["op"] as? String == "wda", fields["scene"] as? String == LinkedGuest.available[index].id {
+                    if fields["op"] as? String == "linkedGuest", fields["scene"] as? String == LinkedGuest.available[index].id {
                         lab.exit(nil)
                     }
                 } else if fields["op"] as? String == "linkedGuest" { lab.exit(nil) }
@@ -148,7 +147,7 @@ final class LinkedGuestController: UIViewController {
         let nav = UINavigationController(rootViewController: lab)
         if action == "batch" {
             let targets = LinkedGuest.available
-            guard fields.count == 5, fields["op"] as? String == "wda", let id,
+            guard fields.count == 5, fields["op"] as? String == "linkedGuest", let id,
                   id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
                   let scene = fields["scene"] as? String, let index = targets.firstIndex(where: { $0.id == scene }),
                   targets.filter({ $0.id == scene }).count == 1,
@@ -250,7 +249,7 @@ final class LinkedGuestController: UIViewController {
         defer { navigationController?.dismiss(animated: true) }
         guard let pending else { return }
         if let passed, localBatch != nil {
-            pending.reply(["passed": passed, "times": times, "commands": statuses, "source": sourceXML()], nil)
+            pending.reply(["passed": passed, "times": times], nil)
         }
         else if let passed { pending.reply(["passed": passed], nil) }
         else { pending.reply(["cancelled": true], nil) }
@@ -314,22 +313,6 @@ final class LinkedGuestController: UIViewController {
         return results
     }
 
-    // Never include dynamic text, keyboard state, other windows or unregistered IDs.
-    private func sourceXML() -> String {
-        guard let scene else { return "" }
-        var xml = "<AppiumAUT><XCUIElementTypeApplication name=\"\(MGWDAAttribute(guest.id))\">"
-        for id in guest.ids.sorted() {
-            let found = matches(id, in: scene)
-            guard found.count == 1, let control = found.first else { continue }
-            let kind = control is UIButton ? "XCUIElementTypeButton" : "XCUIElementTypeOther"
-            let rect = control.convert(control.bounds, to: scene).integral
-            guard !rect.isNull, !rect.isInfinite else { continue }
-            xml += "<\(kind) name=\"\(MGWDAAttribute(id))\" enabled=\"\(control.isEnabled)\" selected=\"\(control.isSelected)\""
-            xml += " x=\"\(rect.minX)\" y=\"\(rect.minY)\" width=\"\(rect.width)\" height=\"\(rect.height)\"/>"
-        }
-        return xml + "</XCUIElementTypeApplication></AppiumAUT>"
-    }
-
     private func execute() {
         if let task { task.cancel(); return }
         script.resignFirstResponder()
@@ -363,11 +346,9 @@ final class LinkedGuestController: UIViewController {
             let clock = ProcessInfo.processInfo
             let original = self.session.id
             let began = clock.systemUptime
-            self.statuses.removeAll(keepingCapacity: true)
             for step in plan.steps {
                 let start = clock.systemUptime
                 var interval: UInt64 = 16
-                var matchCount = 0
                 var ok = false
                 while true {
                     guard self.ready, self.session.id == original, self.scene === scene,
@@ -377,7 +358,6 @@ final class LinkedGuestController: UIViewController {
                     }
                     self.view.layoutIfNeeded()
                     let found = self.matches(step.id, in: scene)
-                    matchCount = found.count
                     let target = found.first
                     ok = step.passes(matches: found.count, enabled: target?.isEnabled == true,
                                      selected: target?.isSelected == true, approved: self.guest.tappable.contains(step.id))
@@ -396,7 +376,6 @@ final class LinkedGuestController: UIViewController {
                     interval = min(interval * 2, 128)
                 }
                 guard self.ready, self.session.id == original, self.scene === scene else { self.stop(); return }
-                if self.localBatch != nil { self.statuses.append(MGWDAStatus(ok, matchCount)) }
                 outcomes.append(ok)
                 let elapsed = Int((clock.systemUptime - start) * 1000)
                 times.append(elapsed)

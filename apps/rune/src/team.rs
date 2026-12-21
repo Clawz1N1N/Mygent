@@ -19,7 +19,7 @@ pub struct Route {
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl Route {
-    fn call(&self, history: &[Message]) -> Result<super::usage::Reply, String> {
+    pub(super) fn call(&self, history: &[Message]) -> Result<super::usage::Reply, String> {
         match self.provider {
             Provider::Api => super::complete(&self.base, &self.model, history),
             p => super::subscription(p, &self.model, history, &self.effort),

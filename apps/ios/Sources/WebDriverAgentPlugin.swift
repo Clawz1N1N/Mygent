@@ -21,6 +21,7 @@ private struct LabError: LocalizedError {
 /// runner on the same iPhone or simulator. No general HTTP or WebDriver proxy.
 @MainActor
 final class WebDriverAgentPlugin {
+    private let lease = RunnerLease()
     private var busy = false
     private var background = UIBackgroundTaskIdentifier.invalid
     private var work: Task<Void, Never>?
@@ -28,14 +29,8 @@ final class WebDriverAgentPlugin {
     private var cancelReview: (() -> Void)?
 
     func handle(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
-        // A linked target never falls through to the external XCTest transport.
-        if fields["scene"] != nil {
-            guard !busy, let action = fields["action"] as? String,
-                  ["batch", "cancelCheck"].contains(action) else {
-                reply(nil, "Invalid or busy linked target.")
-                return
-            }
-            LinkedGuestController.present(fields, from: host, reply: reply)
+        guard fields["scene"] == nil else {
+            reply(nil, "Choose a linked scene in the local inspector.")
             return
         }
         if fields["action"] as? String == "cancelCheck" {
@@ -94,11 +89,11 @@ final class WebDriverAgentPlugin {
                     reply(["error": "Unable to reserve time to complete the test."], nil)
                     return
                 }
-                do { reply(try await step.execute(), nil) }
+                do { reply(try await step.execute(lease: self.lease), nil) }
                 catch is CancellationError { reply(["cancelled": true, "message": "Check stopped."], nil) }
                 catch let error as LabError { reply(["error": error.reason], nil) }
                 catch {
-                    reply(["error": "Check the signed runner on 127.0.0.1:8100. A step may have run. Inspect the app and restart the runner before retrying."], nil)
+                    reply(["error": "Runner unavailable on 127.0.0.1:8100. A step may have run. Inspect the app and choose Check runner."], nil)
                 }
             }
         })
@@ -112,6 +107,13 @@ final class WebDriverAgentPlugin {
             UIApplication.shared.endBackgroundTask(task)
         }
     }
+}
+
+// No session identifiers cross the web bridge or survive an app restart.
+private actor RunnerLease {
+    private var owned: String?
+    func record(_ id: String?) { owned = id }
+    func owns(_ id: String) -> Bool { owned == id }
 }
 
 private struct WDAStep {
@@ -134,8 +136,9 @@ private struct WDAStep {
         text = fields["text"] as? String ?? ""
         direction = fields["direction"] as? String ?? ""
         expected = fields["expected"] as? String ?? ""
-        if action == "status" {
-            review = "Check the dedicated runner at 127.0.0.1:8100?"
+        if action == "status" || action == "recover" {
+            review = action == "status" ? "Check the dedicated runner at 127.0.0.1:8100?"
+                : "End the interrupted Mygent session on 127.0.0.1:8100? No actions will be replayed."
             return
         }
         guard !guest.isEmpty, bundle.utf8.count <= 200, !bundle.lowercased().hasPrefix("com.apple."),
@@ -191,7 +194,7 @@ private struct WDAStep {
         }
     }
 
-    func execute() async throws -> [String: Any] {
+    func execute(lease: RunnerLease) async throws -> [String: Any] {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -205,17 +208,24 @@ private struct WDAStep {
         typealias JSON = [String: Any]
         func call(_ path: String, _ body: JSON? = nil, delete: Bool = false) async throws -> JSON {
             try Task.checkCancellation()
-            if !delete && ContinuousClock.now >= deadline {
+            if !delete && path != "/status" && ContinuousClock.now >= deadline {
                 throw LabError("Test timed out. Verify the app before retrying.")
             }
             var request = URLRequest(url: URL(string: "http://127.0.0.1:8100" + path)!)
+            request.timeoutInterval = path == "/status" || delete ? 3 : 12
+            request.cachePolicy = .reloadIgnoringLocalCacheData
             request.httpMethod = delete ? "DELETE" : body == nil ? "GET" : "POST"
             if let body {
                 request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
             }
             let limit = path.hasSuffix("/screenshot") ? 16 * 1024 * 1024 : 256 * 1024
-            let (bytes, response) = try await client.bytes(for: request)
+            let bytes: URLSession.AsyncBytes
+            let response: URLResponse
+            do { (bytes, response) = try await client.bytes(for: request) }
+            catch where path == "/status" {
+                throw LabError("No WebDriverAgent response on 127.0.0.1:8100. Start the signed XCTest runner on this device, then check again.")
+            }
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   response.expectedContentLength <= Int64(limit) else {
                 throw LabError("Runner rejected a step. Inspect the test before retrying.")
@@ -229,10 +239,38 @@ private struct WDAStep {
                   (json["value"] as? JSON)?["error"] == nil else { throw LabError("Unexpected WebDriverAgent response.") }
             return json
         }
+        func releaseSession(_ id: String) async throws {
+            _ = try await call("/session/" + id, delete: true)
+            let after = try await call("/status")
+            guard after["sessionId"] is NSNull, (after["value"] as? JSON)?["ready"] as? Bool == true
+            else { throw LabError("Could not confirm cleanup. Check the runner again.") }
+            await lease.record(nil)
+        }
+        let began = ContinuousClock.now
         let info = try await call("/status")
-        guard let value = info["value"] as? JSON, value["ready"] as? Bool == true, value["os"] is JSON,
-              info["sessionId"] is NSNull else { throw LabError("Runner busy or unavailable. Use an idle dedicated runner.") }
-        if action == "status" { return ["message": "Dedicated WebDriverAgent runner ready.", "ready": true] }
+        guard let value = info["value"] as? JSON, value["ready"] as? Bool == true,
+              let os = value["os"] as? JSON, let version = os["version"] as? String,
+              version.range(of: #"\A[0-9]+(?:\.[0-9]+){0,3}\z"#, options: .regularExpression) != nil
+        else { throw LabError("Runner not ready. Verify the signed XCTest process on this device.") }
+        let span = began.duration(to: .now).components
+        let elapsed = span.seconds * 1000 + span.attoseconds / 1_000_000_000_000_000
+        let diagnostics = "iOS \(version) · 127.0.0.1:8100 · \(elapsed) ms"
+        if let current = info["sessionId"] as? String {
+            guard Self.isID(current), await lease.owns(current) else {
+                throw LabError("Another client owns this runner. End that test in its original client.")
+            }
+            if action == "status" {
+                return ["ready": false, "canRecover": true, "message": "Interrupted Mygent session · " + diagnostics]
+            }
+            guard action == "recover" else { throw LabError("Choose Check runner and end the interrupted Mygent session first.") }
+            try await releaseSession(current)
+            return ["ready": true, "message": "Interrupted session closed · " + diagnostics]
+        }
+        guard info["sessionId"] is NSNull else { throw LabError("Unexpected runner status.") }
+        await lease.record(nil)
+        if action == "status" || action == "recover" {
+            return ["message": "Ready · " + diagnostics, "ready": true]
+        }
         let capabilities: JSON = ["bundleId": bundle, "forceAppLaunch": false, "shouldTerminateApp": false]
         try Task.checkCancellation()
         // Once session creation is sent, recover its ID even during a stop so
@@ -245,6 +283,7 @@ private struct WDAStep {
             }
             return id
         }.value
+        await lease.record(id)
         let base = "/session/" + id
         func foreground() async throws {
             let result = try await call(base + "/wda/activeAppInfo")
@@ -348,15 +387,20 @@ private struct WDAStep {
                 else { throw LabError("Choose a standard non-secure text field.") }
             }
             try await foreground()
+            let response: JSON
             switch action {
             case "find": return ["message": "One element matched."]
-            case "tap": _ = try await call(path + "/click", [:])
-            case "type": _ = try await call(path + "/value", ["text": text])
-            case "swipe": _ = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
+            case "tap": response = try await call(path + "/click", [:])
+            case "type": response = try await call(path + "/value", ["text": text])
+            case "swipe": response = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
             default: throw LabError("Unknown action.")
+            }
+            guard response["sessionId"] as? String == id else {
+                throw LabError("Session changed after input. Inspect the app before retrying.")
             }
             if !expected.isEmpty {
                 let until = ContinuousClock.now.advanced(by: .seconds(5))
+                var interval = 40
                 do {
                     repeat {
                         try await foreground()
@@ -376,7 +420,8 @@ private struct WDAStep {
                         }
                         try await foreground()
                         if passed { return ["message": "PASS · Expected control visible and enabled."] }
-                        try await Task.sleep(for: .milliseconds(300))
+                        try await Task.sleep(for: .milliseconds(interval))
+                        interval = min(320, interval * 2)
                     } while ContinuousClock.now < until
                     return ["message": "FAIL · Expected control not verified. Inspect before retrying."]
                 } catch { throw LabError("Action sent. Result uncertain. Inspect the app before retrying.") }
@@ -390,8 +435,8 @@ private struct WDAStep {
         if bundle != guest, (try? await foreground()) != nil {
             _ = try? await call(base + "/wda/apps/activate", ["bundleId": guest])
         }
-        do { try await Task { _ = try await call(base, delete: true) }.value }
-        catch { throw LabError("Could not end the session. Check the result and restart the runner.") }
+        do { try await Task { try await releaseSession(id) }.value }
+        catch { throw LabError("Could not end the session. Inspect the result, then choose Check runner to recover.") }
         return try result.get()
     }
 

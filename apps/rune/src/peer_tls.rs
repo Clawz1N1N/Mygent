@@ -1,0 +1,223 @@
+//! Direct native links. A new certificate for every offer, no global trust store.
+use super::{Command, Event, MAX};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use rustls::{
+    ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig, ServerConnection,
+    crypto::aws_lc_rs,
+    pki_types::{CertificateDer, PrivatePkcs8KeyDer},
+    version::TLS13,
+};
+use std::{
+    io::{self, Read, Write},
+    net::{IpAddr, SocketAddr, TcpListener, TcpStream},
+    sync::{
+        Arc,
+        mpsc::{Receiver, TryRecvError},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+const NAME: &str = "peer.mygent.invalid";
+const LIFE: Duration = Duration::from_secs(300);
+const PREFIX: &str = "mygent-tls1.";
+// Older Rune peers do not negotiate ALPN. They continue to receive only chat archives.
+const WITH_NAMES: &[u8] = b"mygent-names-v1";
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    let mut provider = aws_lc_rs::default_provider();
+    provider.kx_groups = vec![aws_lc_rs::kx_group::X25519MLKEM768];
+    Arc::new(provider)
+}
+fn allowed(addr: SocketAddr) -> bool {
+    let ip = addr.ip();
+    addr.port() != 0
+        && !ip.is_unspecified()
+        && !ip.is_multicast()
+        && !matches!(ip,IpAddr::V4(v) if v.is_broadcast())
+}
+fn invite(addr: SocketAddr, cert: &[u8]) -> String {
+    format!(
+        "{PREFIX}{}.{}",
+        B64.encode(addr.to_string()),
+        B64.encode(cert)
+    )
+}
+pub fn address(code: &str) -> Option<SocketAddr> {
+    let (addr, cert) = code.trim().strip_prefix(PREFIX)?.split_once('.')?;
+    if addr.len() > 96 || cert.len() > 4096 || cert.is_empty() {
+        return None;
+    }
+    let addr = String::from_utf8(B64.decode(addr).ok()?)
+        .ok()?
+        .parse()
+        .ok()?;
+    allowed(addr).then_some(addr)
+}
+fn accept(
+    bind: &str,
+    report: &impl Fn(Event),
+    commands: &Receiver<Command>,
+) -> Result<(TcpStream, Connection)> {
+    let listener = TcpListener::bind(bind.parse::<SocketAddr>()?)?;
+    let addr = listener.local_addr()?;
+    if !allowed(addr) {
+        return Err("choose an interface".into());
+    }
+    let key = rcgen::generate_simple_self_signed(vec![NAME.to_owned()])?;
+    let cert = key.cert.der().clone();
+    let identity = PrivatePkcs8KeyDer::from(key.signing_key.serialize_der());
+    let mut cfg = ServerConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&TLS13])?
+        .with_no_client_auth()
+        .with_single_cert(vec![cert.clone()], identity.into())?;
+    cfg.alpn_protocols = vec![WITH_NAMES.to_vec()];
+    listener.set_nonblocking(true)?;
+    report(Event::Offer(invite(addr, cert.as_ref())));
+    let start = Instant::now();
+    loop {
+        if start.elapsed() >= LIFE || !matches!(commands.try_recv(), Err(TryRecvError::Empty)) {
+            return Err("expired".into());
+        }
+        match listener.accept() {
+            Ok((stream, _)) => return Ok((stream, ServerConnection::new(cfg.into())?.into())),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                thread::sleep(Duration::from_millis(90))
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+}
+fn connect(code: &str) -> Result<(TcpStream, Connection)> {
+    let addr = address(code).ok_or("invalid invite")?;
+    let (_, der) = code.trim().rsplit_once('.').ok_or("missing certificate")?;
+    let mut roots = RootCertStore::empty();
+    roots.add(CertificateDer::from(B64.decode(der)?))?;
+    let mut cfg = ClientConfig::builder_with_provider(provider())
+        .with_protocol_versions(&[&TLS13])?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    cfg.alpn_protocols = vec![WITH_NAMES.to_vec()];
+    let client = ClientConnection::new(cfg.into(), NAME.try_into()?)?;
+    Ok((
+        TcpStream::connect_timeout(&addr, Duration::from_secs(7))?,
+        client.into(),
+    ))
+}
+pub enum Start {
+    Listen(String),
+    Join(String),
+}
+pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) -> Result<()> {
+    let (mut socket, mut tls) = match start {
+        Start::Listen(addr) => accept(&addr, &report, &commands)?,
+        Start::Join(code) => connect(&code)?,
+    };
+    // Windows may propagate nonblocking mode from the listening socket.
+    socket.set_nonblocking(false)?;
+    socket.set_nodelay(true)?;
+    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(8)))?;
+    while tls.is_handshaking() {
+        tls.complete_io(&mut socket)?;
+    }
+    let names = tls.alpn_protocol() == Some(WITH_NAMES);
+    let bytes = tls.export_keying_material([0u8; 12], b"EXPORTER-Mygent-Pair-v1", None)?;
+    let code = bytes
+        .chunks_exact(2)
+        .map(|p| format!("{:02x}{:02x}", p[0], p[1]))
+        .collect::<Vec<_>>()
+        .join(" ");
+    report(Event::Compare(code));
+    socket.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let began = Instant::now();
+    let mut local = false;
+    let mut remote = false;
+    let mut pending = Vec::new();
+    let mut buffer = [0; 16384];
+    loop {
+        if !(local && remote) && began.elapsed() >= LIFE {
+            return Err("confirmation expired".into());
+        }
+        match commands.try_recv() {
+            Ok(Command::Confirm) if !local => {
+                write(&mut tls, &mut socket, &[])?;
+                local = true;
+                if remote {
+                    report(Event::Ready { names })
+                }
+            }
+            Ok(Command::Name(name)) if local && remote && names && super::valid_name(&name) => {
+                write(&mut tls, &mut socket, format!("\u{1}{name}").as_bytes())?;
+            }
+            Ok(Command::Send(data)) if local && remote && data.len() <= MAX && !data.is_empty() => {
+                write(&mut tls, &mut socket, &data)?;
+                report(Event::Sent)
+            }
+            Err(TryRecvError::Disconnected) => return Ok(()),
+            _ => {}
+        }
+        match tls.complete_io(&mut socket) {
+            Ok((0, 0)) => return Ok(()),
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+            _ => {}
+        }
+        loop {
+            match tls.reader().read(&mut buffer) {
+                Ok(0) => return Ok(()),
+                Ok(n) => pending.extend_from_slice(&buffer[..n]),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                Err(e) => return Err(e.into()),
+            }
+            while pending.len() >= 4 {
+                let len = u32::from_be_bytes(pending[..4].try_into()?) as usize;
+                if len > MAX || len > 0 && (!local || !remote) {
+                    return Err("unconfirmed or oversized".into());
+                }
+                if pending.len() < 4 + len {
+                    break;
+                }
+                if len == 0 {
+                    if remote {
+                        return Err("duplicate approval".into());
+                    }
+                    remote = true;
+                    if local {
+                        report(Event::Ready { names })
+                    }
+                } else if names && pending[4] == 1 {
+                    if len <= 161
+                        && let Ok(name) = std::str::from_utf8(&pending[5..4 + len])
+                        && super::valid_name(name)
+                    {
+                        report(Event::Name(name.to_owned()))
+                    }
+                } else {
+                    report(Event::Received(pending[4..4 + len].to_vec()))
+                }
+                pending.drain(..4 + len);
+            }
+        }
+    }
+}
+fn write(tls: &mut Connection, socket: &mut TcpStream, bytes: &[u8]) -> Result<()> {
+    // Flush bounded pieces so rustls never needs to buffer an entire workspace.
+    for block in std::iter::once(&(bytes.len() as u32).to_be_bytes()[..]).chain(bytes.chunks(16384))
+    {
+        tls.writer().write_all(block)?;
+        while tls.wants_write() {
+            if tls.write_tls(socket)? == 0 {
+                return Err("closed".into());
+            }
+        }
+    }
+    Ok(())
+}

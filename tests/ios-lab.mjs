@@ -25,7 +25,7 @@ function fixture(){
         state.id='B-13'
         value={sessionId:state.id}
         break
-      case 'DELETE /session/B-13':state.id=null;break
+      case 'DELETE /session/B-13':if(!state.stuck)state.id=null;break
       case 'GET /session/B-13/wda/activeAppInfo':value={bundleId:state.bundleId};break
       case 'POST /session/B-13/elements':
         if(body.value==='nextView'){
@@ -195,6 +195,17 @@ test('WDA starts one scoped session, finds one match, taps once, previews PNG an
   await assert.rejects(run({op:'capture'}),/Start a test/)
 })
 
+test('closing requires confirmed idle state and keeps the interrupted lease for recovery',async()=>{
+  const {run,state,calls}=fixture()
+  await run({op:'start'})
+  state.stuck=true
+  await assert.rejects(run({op:'end'}),/still reports an active session/)
+  assert.equal((await run({op:'status'})).active,true)
+  assert.deepEqual(calls.slice(-3),['DELETE /session/B-13','GET /status','GET /status'])
+  state.stuck=false
+  assert.equal((await run({op:'end'})).active,false)
+})
+
 test('refuses foreign sessions, ambiguous or invalid elements and foreground changes',async()=>{
   const {state,calls,run}=fixture()
   state.id='another'
@@ -235,5 +246,17 @@ test('loopback helper enforces token, origin and strict commands before WDA',asy
   assert.deepEqual(calls,[])
   const result=await post()
   assert.equal(result.headers.get('access-control-allow-origin'),origin)
-  assert.deepEqual(await result.json(),{bundleId,active:false,system:'iOS 18.2'})
+  const {latencyMs,...status}=await result.json()
+  assert.ok(Number.isSafeInteger(latencyMs)&&latencyMs>=0)
+  assert.deepEqual(status,{bundleId,active:false,system:'iOS 18.2'})
+})
+
+test('reject a changed WDA session after sending input without replaying the tap',async()=>{
+  const {state,calls,run}=fixture()
+  await run({op:'start'})
+  state.afterTap=()=>{state.id='foreign'}
+  await assert.rejects(run({op:'tap',element:'continueButton'}),/Session changed after input/)
+  await assert.rejects(run({op:'end'}),/Another test/)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,1)
+  assert.ok(!calls.some(c=>c.startsWith('DELETE')))
 })

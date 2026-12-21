@@ -21,6 +21,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSSupportsLiveActivities: true
+        NSLocalNetworkUsageDescription: "Connect to a device you approve for direct chat transfer."
         NSMicrophoneUsageDescription: "Dictate a message. Mygent transcribes up to 30 seconds on this device."
         LSApplicationQueriesSchemes:
           - livecontainer
@@ -38,10 +39,6 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
     sources:
       - path: Sources
-      - path: WebDriverAgent-LICENSE.txt
-        buildPhase: resources
-      - path: Apache-2.0.txt
-        buildPhase: resources
       - path: GuestKit/ZIPFoundation-LICENSE.txt
         buildPhase: resources
       - path: ../../tools/browser-extension/page.js
@@ -55,7 +52,6 @@ targets:
         embed: true
     settings:
       base:
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/WDA/MygentWDA.h
         PRODUCT_BUNDLE_IDENTIFIER: local.mygent.app
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO

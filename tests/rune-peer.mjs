@@ -1,0 +1,46 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
+import {chromium} from 'playwright-core'
+
+const url=process.env.MYGENT_TEST_URL
+test('Rune web bridge pairs two isolated clients and transfers a chat only after mutual approval',{skip:!url,timeout:45000},async()=>{
+  const code=(await readFile('apps/rune/src/peer_web.rs','utf8')).match(/inline_js\s*=\s*r#"([\s\S]*?)"#/)[1]
+  const args=process.platform==='darwin'?['--allow-loopback-in-peer-connection','--disable-features=WebRtcHideLocalIpsWithMdns']:[]
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args})
+  try{
+    const [a,b]=await Promise.all([browser.newPage(),browser.newPage()])
+    for(const page of [a,b]){
+      page.setDefaultTimeout(10000)
+      await page.goto(new URL('standard.json',url).href)
+      await page.evaluate(async code=>{
+        window.api=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+        window.events={}
+        window.collect=(key,value)=>events[key]=value
+      },code)
+    }
+    const offer=await a.evaluate(async()=>{await api.launch('offer','',collect);return events.offer})
+    assert.ok(offer)
+    const answer=await b.evaluate(async text=>{await api.launch('answer',text,collect);return events.offer},offer)
+    assert.ok(answer)
+    await a.evaluate(text=>api.launch('finish',text,collect),answer)
+    for(const p of [a,b])await p.waitForFunction(()=>events.compare)
+    assert.equal(await a.evaluate(()=>events.compare),await b.evaluate(()=>events.compare))
+    await a.evaluate(()=>api.transmit(''))
+    assert.equal(await a.evaluate(()=>'ready' in events),false)
+    await b.evaluate(()=>api.transmit(''))
+    for(const p of [a,b])await p.waitForFunction(()=>'ready' in events)
+    await a.evaluate(()=>api.transmit('', 'Studio'))
+    await b.waitForFunction(()=>events.name==='Studio')
+    await b.evaluate(()=>api.transmit('', 'Phone'))
+    await a.waitForFunction(()=>events.name==='Phone')
+    await b.evaluate(()=>api.transmit('', 'Tablet'))
+    await a.waitForFunction(()=>events.name==='Tablet')
+    assert.equal(await a.evaluate(()=>'in' in events),false)
+    const archive={version:1,chats:[{title:'Note',updated:1,messages:[{role:'user',content:'Зразок'.repeat(8000)}]}]}
+    await a.evaluate(data=>api.transmit(JSON.stringify(data)),archive)
+    await b.waitForFunction(()=>events.in)
+    assert.deepEqual(await b.evaluate(()=>JSON.parse(events.in)),archive)
+    for(const p of [a,b])await p.evaluate(()=>api.disconnect())
+  }finally{await browser.close()}
+})

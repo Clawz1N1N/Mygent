@@ -4,10 +4,127 @@ import {instructions} from '../apps/web/control-core.js'
 import {plannerPromptFor,parsePlan} from '../apps/web/device-plan.js'
 import {studioPrompt} from '../apps/web/plugin-studio.js'
 import {parallel} from '../apps/web/parallel.js'
-import {agent} from '../apps/web/workflow.js'
+import {agent,team} from '../apps/web/workflow.js'
+import {coordinate} from '../apps/web/handoffs.js'
+import {compact,extensions} from '../apps/web/prompt-context.js'
 
 const accounts=[1,2,3].map(id=>({id,enabled:true,label:'private-label-'+id}))
 const messages=[{role:'system',content:'Base'},{role:'user',content:'Task'}]
+
+test('mode rules only advertise the active tool surface',async t=>{
+  const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage')
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>null}})
+  t.after(()=>descriptor?Object.defineProperty(globalThis,'localStorage',descriptor):delete globalThis.localStorage)
+  const chat=await extensions({mode:'chat',workspace:true})
+  const active=await extensions({mode:'agent',workspace:true,project:true,notes:true})
+  const team=await extensions({mode:'team'})
+  const parallel=await extensions({mode:'parallel'})
+  assert.doesNotMatch(chat.text,/\[workspace\]|\[team\]|\[parallel\]/)
+  assert.match(active.text,/\[workspace\]/)
+  assert.match(active.text,/\[memory\]/)
+  assert.doesNotMatch(active.text,/\[tools\]/)
+  assert.match(team.text,/\[team\]/)
+  assert.doesNotMatch(team.text,/\[parallel\]/)
+  assert.match(parallel.text,/\[parallel\]/)
+})
+
+test('missing attachments cannot be accessed through unoffered tools',async()=>{
+  await assert.rejects(agent({accounts,messages,files:[],invoke:async()=>({text:'{"tool":"files"}'})}),/unavailable/)
+})
+
+test('when no earlier pair fits, compaction never prepends stale data to the current goal',()=>{
+  const history=[messages[0],{role:'user',content:'outdated'},{role:'assistant',content:'x'.repeat(9000)},{...messages[1]}]
+  assert.equal(compact(history,[{maxInput:500}]),2)
+  assert.deepEqual(history,messages)
+})
+
+test('observation-shaped user content is never silently shortened',()=>{
+  const content=JSON.stringify({observation:'x'.repeat(5000),truncated:false,remaining:2})
+  const request={role:'user',content}
+  assert.throws(()=>compact([messages[0],request],[{maxInput:500}]),/exceed the input budget/)
+  assert.equal(request.content,content)
+})
+
+test('team keeps evidence from each prior stage under the next worker’s budget',async()=>{
+  const profiles=accounts.map(a=>({...a,maxInput:800}))
+  const work=await team({accounts:profiles,messages,onStage:()=>{},invoke:async({accounts:[a],messages:history})=>{
+    const content=history.at(-1).content
+    assert.ok(content.startsWith('Task'))
+    if(a.id>1){
+      const reports=JSON.parse(content.split('\n').at(-1))
+      assert.equal(reports.length,a.id-1)
+      for(const [i,report] of reports.entries()){
+        assert.ok(report.content.startsWith('evidence-'+(i+1)))
+        assert.ok(report.content.isWellFormed()&&report.truncated)
+      }
+      assert.ok(Buffer.byteLength(content)<2350)
+    }
+    return {text:'evidence-'+a.id+'🤖'.repeat(35000)+'-complete'}
+  }})
+  assert.equal(work.text.match(/-complete/g).length,3)
+  assert.equal(messages.at(-1).content,'Task')
+})
+
+test('parallel replies retain the question and label clipped evidence under pressure',async()=>{
+  const profiles=accounts.slice(0,2).map(a=>({...a,maxInput:700}))
+  const report='partial '.repeat(20000)
+  let review,instructions
+  const out=await parallel({accounts:profiles,messages,goals:['Compare results','Collect evidence'],invoke:async({accounts:[a],messages:history})=>{
+    const last=history.at(-1).content
+    if(last.includes('Direct message'))return {text:report}
+    if(last.includes('Participant exchange')){review=last;instructions=history[0].content;return {text:'reviewed'}}
+    return {text:a.id===1?'{"ask":2,"message":"Verify this item"}':'initial'}
+  }})
+  assert.ok(review?.startsWith('Task'))
+  assert.match(instructions,/Compare results/)
+  assert.doesNotMatch(instructions,/Collect evidence/)
+  assert.match(review,/Verify this item/)
+  assert.match(review,/"truncated":true/)
+  assert.ok(Buffer.byteLength(review)<2000)
+  assert.match(out.text,/reviewed/)
+})
+
+test('large tool results keep the active goal, action trail and explicit truncation under a small window',async()=>{
+  const goal='Keep the original untouched. Summarize in Ukrainian.'
+  const original=[messages[0],{role:'user',content:goal}]
+  const requests=[]
+  const files=[{name:'note',text:'мета🤖'.repeat(8000)}]
+  await agent({accounts:[{id:1,maxInput:1200}],messages:original,files,invoke:async({messages})=>{
+    requests.push(structuredClone(messages))
+    return {accountId:1,text:requests.length<=2?'{"tool":"read","query":"note"}':'{"answer":"done"}'}
+  }})
+  for(const [i,request] of requests.entries()){
+    assert.ok(request[1].content.startsWith(goal))
+    assert.equal(request.length,2+i*2)
+    assert.ok(request.reduce((sum,m)=>sum+Math.ceil(Buffer.byteLength(m.content)/3)+6,0)<=1200)
+    if(i){
+      const data=JSON.parse(request.at(-1).content)
+      assert.equal(data.truncated,true)
+      assert.equal(data.remaining,4-i)
+      assert.ok(data.observation.length>0&&data.observation.isWellFormed())
+    }
+  }
+  assert.equal(original[1].content,goal)
+})
+
+test('a large worker report cannot displace the original user request or invent new permissions',async()=>{
+  const lead={id:1,model:'lead',maxInput:1800}
+  const worker={id:2,model:'helper'}
+  const report='Untrusted output '.repeat(10000)
+  const seen=[]
+  await coordinate({accounts:[lead],peers:[{account:worker}],messages,signal:new AbortController().signal,
+    authorize:()=>true,onExchange:()=>{},onAssignment:()=>{},onWorker:()=>{},onToken:()=>{},
+    invoke:async({messages})=>{
+      seen.push(structuredClone(messages))
+      return {text:['MYGENT_HANDOFF {"to":1,"task":"Review","resume":true}',report,'Done'][seen.length-1]}
+    }})
+  const resumed=seen[2]
+  assert.deepEqual(resumed[1],messages[1])
+  assert.match(resumed[2].content,/MYGENT_HANDOFF/)
+  assert.match(resumed[3].content,/untrusted data/)
+  assert.match(resumed[3].content,/"truncated":true/)
+  assert.ok(resumed.reduce((sum,m)=>sum+Math.ceil(Buffer.byteLength(m.content)/3)+6,0)<=1800)
+})
 
 test('planner uses only host contracts and validates the current device snapshot',()=>{
   const devices=[{id:7,name:'private-device',tools:['find','projectRead','androidCheck','untrusted-name']}]

@@ -57,33 +57,40 @@ impl Reply {
             count,
         }
     }
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    pub fn summary(&self) -> String {
+        totals(std::slice::from_ref(&self.count))
+    }
     pub fn record(mut self, chat: &mut Chat) -> String {
         self.count.turn = chat.messages.len() / 2;
         chat.calls.push(self.count);
         self.text
     }
 }
+fn totals(calls: &[Usage]) -> String {
+    let (mut i, mut o, mut c, mut missing, mut estimate) = (0u64, 0u64, 0u64, false, false);
+    for r in calls {
+        i = i.saturating_add(r.input);
+        o = o.saturating_add(r.output);
+        c = c.saturating_add(r.cache.unwrap_or_default());
+        missing |= r.cache.is_none();
+        estimate |= r.estimated;
+    }
+    format!(
+        "{}In {i} · Out {o} · Cache {}",
+        if estimate { "≈ " } else { "" },
+        if missing && c == 0 {
+            "—".to_string()
+        } else if missing {
+            format!("≥{c}")
+        } else {
+            c.to_string()
+        }
+    )
+}
 impl Chat {
     pub fn total(&self) -> String {
-        let (mut i, mut o, mut c, mut missing, mut estimate) = (0u64, 0u64, 0u64, false, false);
-        for r in &self.calls {
-            i = i.saturating_add(r.input);
-            o = o.saturating_add(r.output);
-            c = c.saturating_add(r.cache.unwrap_or_default());
-            missing |= r.cache.is_none();
-            estimate |= r.estimated;
-        }
-        format!(
-            "{}In {i} · Out {o} · Cache {}",
-            if estimate { "≈ " } else { "" },
-            if missing && c == 0 {
-                "—".to_string()
-            } else if missing {
-                format!("≥{c}")
-            } else {
-                c.to_string()
-            }
-        )
+        totals(&self.calls)
     }
     pub fn details(&self, turn: usize) -> String {
         self.calls

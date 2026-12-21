@@ -17,6 +17,18 @@ GuestKit links [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/
 
 [WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects a guest already installed in LiveContainer. A signed WDA runner can test an ordinary development build with **no LiveContainer installed**.
 
+## Connect to an existing signed runner
+
+Use **Check runner** on the test device. Mygent connects to the fixed loopback address `127.0.0.1:8100`. The result shows iOS version and round-trip latency. A normal approved action or batch starts a fresh session, runs once and releases the session. If cleanup fails, choose **Check runner → End interrupted session**. This only ends a matching session created in this instance of Mygent. The ID stays in memory. Restart the dedicated runner yourself if Mygent was terminated or another client owns the session.
+
+For a Mac controlling an iPhone with WebDriverAgent already running, connect the trusted device by USB. With Python 3, iproxy and Node.js installed, run the following command from the source root. Use the local Mygent page's port, either 17347, 17349 or 17350.
+
+```sh
+python3 apps/ios/start_lab.py --attach --device "$DEVICE_UDID" --mac-target "$TEST_BUNDLE_ID" --port 17347
+```
+
+The launcher forwards only the selected USB device to loopback, verifies that the runner is idle and opens the paired Mac helper on 17351. Enter its temporary pairing code in Mygent. This path skips source downloads, signing, builds and installation. End the test before stopping the helper. The existing runner stays on the device.
+
 ## Start Mygent and WebDriverAgent together
 
 On macOS with Xcode, XcodeGen, Python 3 and Git installed, use one command for your target.
@@ -28,7 +40,7 @@ python3 apps/ios/start_lab.py --device "$DEVICE_UDID" --team "$TEAM_ID" --bundle
 
 Use a booted simulator or a trusted device with Developer Mode and valid development signing. The launcher prepares the runner, starts the lab and stays open. Use `--runner-only` to keep an installed Mygent. Add `--mac-target` with a test bundle ID to start the Node helper. Physical device forwarding also needs iproxy. End the test session before closing the launcher.
 
-For LiveContainer, the iOS plugin can open the official installation guide or request installation through SideStore or AltStore after confirmation. Verify the source and finish signing in your chosen installer. Guest launch requires a configured guest. Mygent does not embed another signed application or turn a normal app into an XCTest runner.
+For LiveContainer, the iOS plugin can open the official installation guide or request installation through SideStore or AltStore after confirmation. Verify the source and finish signing in your chosen installer. In **Choose IPA for LiveContainer**, select an imported profile. Choose **Open IPA in…** and select LiveContainer from the system menu to hand off a copy of the original IPA. If it does not appear, export to Files and use LiveContainer's own import menu. Verify the package and finish installation there, then save its launch link in Mygent. Guest launch requires a configured guest. Mygent does not embed another signed application or turn a normal app into an XCTest runner.
 
 ## Download an iOS build
 
@@ -49,7 +61,7 @@ Choose **Run fast batch** in the iOS test lab. Select two to six local steps and
 
 The phone creates a dedicated session per approved batch. The Mac uses the already active session. Neither path captures screenshots during a batch. **Stop batch** cancels pending steps. An action already submitted can still complete. Inspect the target before retrying. Remote requests for a WDA check remain read-only.
 
-The design adapts target scoping and change-aware observation from [Freefall at 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71). For a [linked scene](../apps/ios/LinkedGuests.md), choose **Freefall · Choose linked app**. This routes the WDA batch to a local UIKit driver. It never contacts a runner. Testing a separate installed app uses the signed external XCTest runner. Actual timings depend on the device and the tested app.
+The design adapts target scoping and change-aware observation from [Freefall at 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71). For a [linked scene](../apps/ios/LinkedGuests.md), choose **Freefall · Choose linked app**. This runs a GuestKit batch locally without contacting the WDA runner. Testing a separate installed app uses the signed external XCTest runner. Actual timings depend on the device and the tested app.
 
 ## Review a paired agent’s test request
 
@@ -93,6 +105,8 @@ This experimental route requires Xcode to launch the runner. It uses no USB prox
 6. Choose **End test** before stopping the helper, USB forwarder and Xcode test. A page reload can reconnect with the same code and **Check runner**. If the helper was killed with an active session, stop and restart the dedicated Xcode test. The helper refuses to take over another session.
 
 Keep the Mac and test device isolated from untrusted apps and web content. WDA itself exposes a powerful, unauthenticated HTTP service. The pairing code protects only the Mygent helper. Never expose either endpoint to a network. WDA session creation can tear down a competing session, so use an exclusive runner even with the busy check. Foreground checks around captures and before taps reduce race risk but cannot prevent a screen transition. The helper does not persist screenshots or send them to a model. A launch requests `forceAppLaunch=false` and ending a test requests that WDA leave the app running.
+
+Both clients check the runner after ending a test. A successful response to the close request alone does not establish that the runner is idle. If the same session remains active, inspect the device and retry **End test** on the Mac or use **Check runner → End interrupted session** on the iPhone. Neither client replays the test during recovery.
 
 ## Optional LiveContainer handoff on iPhone or iPad
 

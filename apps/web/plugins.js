@@ -20,6 +20,7 @@ export async function checkPackage(pkg){
   if(!/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(pkg.id)||!/^[a-f0-9]{64}$/.test(pkg.hash))throw Error('Invalid package metadata')
   if(pkg.kind==='wasm'){
     const runtime=await isolated(pkg,'',true)
+    if(runtime==='QuickJS'||runtime==='MicroPython')return runtime+' checksum and syntax verified'
     if(runtime==='WASI Preview 1')return 'WASI text filter checksum and imports verified'
     return 'Wasm checksum and ABI verified'
   }
@@ -58,15 +59,29 @@ export async function github(rawUrl){
   return new File(chunks,url.pathname.split('/').pop())
 }
 export async function inspect(file){
-  if(!file || file.size>262144) throw Error('Виберіть SKILL.md або .wasm до 256 KiB')
-  const bytes=await file.arrayBuffer()
+  if(!file || file.size>262144) throw Error('Select a skill, JS, Python or Wasm tool up to 256 KiB.')
+  const extension=/\.(?:[cm]?js|py)$/i.exec(file.name)?.[0]
+  let bytes=await file.arrayBuffer(),sourceHash
+  if(extension){
+    if(file.size>131072)throw Error('Script exceeds 128 KiB.')
+    sourceHash=await digest(bytes)
+    // The versioned envelope binds interpreter and source to one permission
+    // fingerprint, including when transferred using workspace sync.
+    const header='Mygent.Script.1\n'+(extension.toLowerCase()==='.py'?'py':'js')+'\n'
+    bytes=await new Blob([header,bytes]).arrayBuffer()
+  }
   const hash=await digest(bytes)
-  if(file.name.toLowerCase().endsWith('.wasm')){
-    const id=file.name.slice(0,-5)
+  if(extension||file.name.toLowerCase().endsWith('.wasm')){
+    const id=file.name.slice(0,-(extension?.length||5))
     const binary=Array.from(new Uint8Array(bytes),n=>String.fromCharCode(n)).join('')
     const pkg={id,hash,kind:'wasm',binary:btoa(binary)}
     const runtime=await isolated(pkg,'',true)
-    if(runtime==='WASI Preview 1')pkg.runtime=runtime
+    if(typeof runtime==='string')pkg.runtime=runtime
+    if(runtime==='QuickJS'||runtime==='MicroPython'){
+      pkg.format=runtime
+      pkg.sourceHash=sourceHash||await digest(bytes.slice(19))
+      pkg.description=runtime+' · isolated text tool'
+    }
     return pkg
   }
   const parsed=inspectSkill(new TextDecoder().decode(bytes))
@@ -103,7 +118,10 @@ export async function isolated(pkg,text,validate=false,signal){
       error?reject(Error(error)):resolve(value)
     }
     signal?.addEventListener('abort',abort,{once:true})
-    worker.onmessage=({data})=>finish(data.value,data.error)
+    worker.onmessage=({data})=>{
+      if(!validate&&!active(pkg))return finish(null,'Plugin disabled, changed or removed')
+      finish(data.value,data.error)
+    }
     worker.onerror=()=>finish(null,'Помилка ізольованого модуля')
     worker.postMessage({binary:pkg.binary,text,validate})
   })

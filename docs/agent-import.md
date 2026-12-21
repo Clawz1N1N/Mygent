@@ -12,6 +12,33 @@ Under **Modules and plugins → Installed plugins**, expand an entry to check it
 
 **Review update** looks up the default branch's current commit for a repository import and opens a new review. The original pinned example path or chosen package folder is retained. A replacement requires selection and confirmation. Use **Import update** to select a new file for local packages or older installations with no recorded repository URL.
 
+## JavaScript and Python text tools
+
+The web client and shells that use it can run single-file tools locally. Import a file directly or pick a package from **Plugins → Import from other agents**. The scanner finds scripts at the root and directly inside `mygent/`, `.mygent/`, `plugins/`, `tools/`, `.opencode/tools/`, `.kilocode/tools/` and `.hermes/tools/`. A supported JSON manifest can also declare `mygent.abi` set to 1 and `mygent.tools` entries with `id`, `path` and the file's raw `sha256`.
+
+Select **Inspect** to check syntax without executing the source. Read the code and confirm installation. The installed digest covers the language identifier and source together. Use `/run <id> <text>` or approve the installed version for Agent mode under **Settings → General → Prompt extensions**. Disabling or replacing the tool revokes approval.
+
+QuickJS accepts `.js`, `.mjs` and `.cjs` with a default function export, CommonJS function export, `transform(text)` or `run(text)`. Return a string or a local Promise that resolves to one within 1,024 jobs. A standalone OpenCode tool receives a JSON object instead of plain text. Place its import on a separate line. Supported schema helpers are `string()`, `number()`, `boolean()`, `enum(values)`, `describe()` and `optional()`.
+
+```js
+import { tool } from "@opencode-ai/plugin"
+export default tool({
+  args: { message: tool.schema.string() },
+  async execute(args) { return args.message.trim() }
+})
+```
+
+MicroPython accepts a `.py` file defining `transform(text)`, `run(text)` or `main(text)` that returns a string synchronously.
+
+```python
+def transform(text):
+    return " ".join(text.split())
+```
+
+Each invocation runs in a disposable worker. Limits are 128 KiB of source, 64 KiB each for UTF-8 input and output, and 2 seconds. These adapters provide no host files, network, timers, browser bridge, npm packages or native CPython modules. A valid syntax check does not guarantee runtime compatibility. Review tool output before acting on it.
+
+Bundled interpreters come from [quickjs-wasi 3.10.0](https://www.npmjs.com/package/quickjs-wasi/v/3.10.0) and [MicroPython WebAssembly PyScript 1.29.0-6](https://www.npmjs.com/package/@micropython/micropython-webassembly-pyscript/v/1.29.0-6). See [license notices](../apps/web/plugin-interpreters-license.txt).
+
 ## WASI text filters
 
 The web host runs a subset of [WASI Preview 1](https://github.com/WebAssembly/WASI/blob/snapshot-01/phases/snapshot/docs.md) directly in an isolated Web Worker. Import a standalone `.wasm` file, inspect the digest, confirm installation and use `/run <id> <input>`. To let a model request the filter, approve its installed version in **Settings → General → Prompt extensions** and use Agent mode. Each invocation asks before passing the proposed text to the filter. Disabling or replacing the filter revokes this grant.
@@ -49,7 +76,7 @@ To reuse a trusted instruction across chats, explicitly approve that version in 
 | Other agents | Cursor, Antigravity, Kimi, Muse, Devin and Gemini manifest metadata, Gemini TOML prompts, project instructions, rules, Copilot prompts and agents |
 | MCP | Save selected HTTPS and local HTTP endpoints separately. Connect from MCP. No secret headers, process commands or session tokens are imported. Check each URL for embedded secrets before saving it. |
 
-The scanner reads standard relative layouts and explicit in-folder JSON manifest paths. It supports a limited text subset of TOML and YAML. Outside the Pi patterns above it skips glob expansion. Dynamic file references, hooks, JS, Python, native binaries, external dependencies and foreign permission declarations are not executed. Code outside the supported Wasm interfaces needs a dedicated adapter. Imported agent instructions run with the chosen Mygent mode and model. They do not start another host agent. External licenses still apply.
+The scanner reads standard relative layouts and explicit in-folder JSON manifest paths. It supports a limited text subset of TOML and YAML. Outside the Pi patterns above it skips glob expansion. Dynamic file references, hooks, native binaries, external dependencies and foreign permission declarations are skipped. Code outside the supported script and Wasm interfaces needs a dedicated adapter. Imported agent instructions run with the chosen Mygent mode and model. They do not start another host agent. External licenses still apply.
 
 The scan is limited to 192 candidate files, 256 KiB each and 4 MiB in aggregate. Up to 128 templates can be reviewed, with installation subject to the kernel's 128-module limit including built-ins and browser storage quotas. Choose a smaller plugin folder for large monorepos.
 

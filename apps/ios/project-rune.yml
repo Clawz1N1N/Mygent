@@ -1,0 +1,11 @@
+include:
+  - project.yml
+targets:
+  Mygent:
+    settings:
+      base:
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MYGENT_RUNE"
+        SWIFT_OBJC_BRIDGING_HEADER: "$(SRCROOT)/RuneBridge.h"
+        MYGENT_RUNE_LIB_DIR: "$(SRCROOT)/Rune/$(PLATFORM_NAME)/$(CONFIGURATION)"
+        LIBRARY_SEARCH_PATHS: "$(inherited) $(MYGENT_RUNE_LIB_DIR)"
+        OTHER_LDFLAGS: "$(inherited) -lmygent_ui -lc++ -lz -framework Metal -framework MetalKit -framework CoreGraphics -framework CoreText -framework QuartzCore -framework Security -framework SystemConfiguration -framework WebKit"

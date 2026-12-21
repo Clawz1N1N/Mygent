@@ -2,7 +2,7 @@ import {mountRegistry} from './registry.js'
 import {attachLink,mountLive,peerLabel} from './live.js'
 import {cloudTargets,transfer,mountWorkspaceBackup,saveWorkspaceArchive,reviewWorkspaceArchive} from './cloud.js'
 import {installed,install,uninstall,github,inspect,digest} from './plugins.js'
-import {mountAgentImport,templateControls} from './agent-import.js'
+import {mountAgentImport,templateControls,reviewScript} from './agent-import.js'
 import {encrypt,decrypt,download,payload} from './backup.js'
 import {Peer} from './mesh.js'
 import {introducedPeers} from './introductions.js'
@@ -51,19 +51,25 @@ function backupLog(label){
   changed()
 }
 function packages(root){
-  const {box,field,button,report,finish}=section(root,'Plugins','Import a package from another agent, a single SKILL.md or Wasm ABI 1. Single-file GitHub imports require a raw.githubusercontent.com URL pinned to a commit.')
+  const {box,field,button,report,finish}=section(root,'Plugins','Import a package from another agent, a single SKILL.md or a JS, Python or Wasm text tool. Single-file GitHub imports require a raw.githubusercontent.com URL pinned to a commit.')
   box.dataset.hub='plugins'
   mountAgentImport(box,draw)
   addEventListener('mygent:plugin-installed',draw)
   const file=field('Package file','file')
-  file.accept='.md,.wasm'
+  file.accept='.md,.wasm,.py,.js,.mjs,.cjs'
   const url=field('Or GitHub URL','url')
+  const review=node(box,'div')
   async function add(source){
+    review.replaceChildren()
     const pkg=await inspect(source)
-    if(!confirm('Install or replace '+pkg.id+' ('+pkg.kind+')?\nSHA-256\n'+pkg.hash+'\n'+(pkg.description||'Isolated text module')))return
-    install(pkg)
-    draw()
-    report('Enter in chat /run '+pkg.id+' text')
+    const save=()=>{
+      install(pkg)
+      draw()
+      report('Enter in chat /run '+pkg.id+' text')
+    }
+    if(pkg.format)return reviewScript(review,pkg,save)
+    if(!confirm('Install or replace '+pkg.id+' ('+(pkg.runtime||pkg.kind)+')?\nSHA-256\n'+pkg.hash+'\n'+(pkg.description||'Isolated text module')))return
+    save()
   }
   button('From file',()=>add(file.files[0]))
   button('From GitHub',async()=>add(await github(url.value)))

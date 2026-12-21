@@ -21,6 +21,7 @@ pub struct Panel {
     frame: Option<Frame>,
     task: TextEdit,
     plan: Option<Vec<Value>>,
+    last_sent: Option<Vec<Value>>,
     status: String,
 }
 #[derive(Deserialize)]
@@ -269,6 +270,13 @@ impl Panel {
                 self.status = "Select a single window.".into()
             }
             Event::Frame(target, id, issued, data) => {
+                if self.target != target
+                    || data.as_ref().is_some_and(|(bytes, _)| {
+                        self.frame.as_ref().is_none_or(|f| f.jpeg.as_ref() != bytes)
+                    })
+                {
+                    self.last_sent = None;
+                }
                 self.target = target;
                 self.plan = None;
                 if let Some((bytes, im)) = data {
@@ -293,7 +301,10 @@ impl Panel {
                 }
             }
             Event::Plan(plan) => {
-                if plan.is_empty() {
+                self.plan = None;
+                if self.last_sent.as_ref() == Some(&plan) {
+                    self.status="Same plan and unchanged window. Review the result or choose a different action.".into()
+                } else if plan.is_empty() {
                     self.status = "No further actions proposed.".into()
                 } else {
                     self.status = "Review each action before applying the batch.".into();
@@ -351,7 +362,10 @@ impl State {
             return;
         }
         match local_batch(&p.task.text, f.width, f.height) {
-            Ok(plan) => p.apply(Event::Plan(plan)),
+            Ok(plan) => {
+                p.plan = Some(plan);
+                p.status = "Review your actions before applying.".into()
+            }
             Err(error) => p.status = error,
         }
     }
@@ -404,6 +418,7 @@ impl State {
             p.status = "Plan expired. Refresh the window.".into();
             return;
         }
+        p.last_sent = Some(plan.clone());
         let (session, target, id) = (
             p.session.clone(),
             p.target.clone(),
@@ -599,6 +614,19 @@ mod tests {
         let f = rt.state.control.frame.as_ref().unwrap();
         assert_eq!(f.id, "fresh");
         assert_eq!(f.jpeg.as_slice(), [1]);
+        let p = &mut rt.state.control;
+        let plan = actions(valid, 12, 2).unwrap();
+        p.last_sent = Some(plan.clone());
+        p.apply(Event::Frame(
+            "target".into(),
+            "again".into(),
+            Instant::now(),
+            None,
+        ));
+        p.apply(Event::Plan(plan.clone()));
+        assert!(p.plan.is_none() && p.status.contains("unchanged"));
+        p.apply(Event::Plan(vec![json!({"type":"key","key":"escape"})]));
+        assert!(p.plan.is_some());
         rt.state.control.close();
         assert!(rt.state.control.frame.is_none());
     }

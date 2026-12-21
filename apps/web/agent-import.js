@@ -29,6 +29,24 @@ function action(parent,label,fn,status){
   }
   return button
 }
+// Render the exact inspected bytes before presenting a separate install action.
+// The source file may already have changed by the time the user approves.
+export function reviewScript(parent,pkg,save){
+  parent.querySelector('[data-script-review]')?.remove()
+  const panel=element(parent,'div')
+  panel.dataset.scriptReview=pkg.id
+  const bytes=Uint8Array.from(atob(pkg.binary),c=>c.charCodeAt(0))
+  const title=pkg.id+' · '+pkg.runtime+' · source SHA-256 '+pkg.sourceHash
+  preview(panel,title,new TextDecoder().decode(bytes.subarray(19))).open=true
+  element(panel,'p','A run receives only the text you approve. Check the code and its origin. Never pass secrets to an untrusted tool.')
+  const status=element(panel,'output')
+  action(panel,'Install '+pkg.id,()=>{
+    if(!panel.isConnected||!confirm('Install or replace '+pkg.id+'?\nPackage SHA-256 '+pkg.hash))return
+    save()
+    panel.remove()
+  },status)
+  action(panel,'Discard',()=>panel.remove(),status)
+}
 function checkbox(parent,title){
   const label=element(parent,'label')
   const check=element(label,'input')
@@ -72,12 +90,12 @@ function review(root,scan,draw){
     for(const text of warnings)element(note,'p',text)
   }
   if(!items.length&&!servers.length&&!modules.length){
-    if(!tokenadeSource)element(root,'p','No portable instructions, compatible Wasm tools or MCP addresses were found.')
+    if(!tokenadeSource)element(root,'p','No portable instructions, compatible text tools or MCP addresses were found.')
     return
   }
   if(modules.length){
-    element(root,'h4','Mygent Wasm · '+modules.length)
-    element(root,'p','Isolated Mygent ABI 1 and WASI Preview 1 text filters. Up to 64 KiB per input or output. No file, network or environment access. Inspection never runs the module.')
+    element(root,'h4','Isolated tools · '+modules.length)
+    element(root,'p','QuickJS, MicroPython, Mygent ABI 1 and WASI Preview 1 text filters. Up to 64 KiB per input or output. No file, network or environment access. Inspection never runs the module.')
     for(const entry of modules){
       const row=element(root,'div')
       if(entry.manifest){
@@ -89,17 +107,22 @@ function review(root,scan,draw){
       action(row,'Inspect '+entry.path,async()=>{
         const file=await entry.read()
         if(file.size!==entry.size)throw Error('Source changed. Review again.')
-        const pkg=await inspect(new File([file],entry.manifest?entry.id+'.wasm':entry.path.split('/').at(-1)))
+        const name=entry.path.split('/').at(-1)
+        const pkg=await inspect(new File([file],entry.manifest?entry.id+'.'+name.split('.').at(-1):name))
         if(entry.manifest){
-          if(pkg.hash!==entry.sha256)throw Error('Wasm SHA-256 differs from the reviewed manifest. Installation blocked.')
+          if((name.endsWith('.wasm')?pkg.hash:pkg.sourceHash)!==entry.sha256)throw Error('Tool SHA-256 differs from the reviewed manifest. Installation blocked.')
           Object.assign(pkg,{manifest:entry.manifest,manifestHash:entry.manifestHash,description:entry.description})
         }
         if(!root.contains(row))return
         status.textContent=pkg.id+' · '+(pkg.runtime||'Mygent ABI 1')+' · '+entry.size+' bytes · SHA-256 '+pkg.hash
+        function save(){
+          installBatch([{...pkg,...origin,path:entry.path,sourceHash:pkg.sourceHash||pkg.hash}])
+          draw()
+          status.textContent='Installed. Use /run '+pkg.id+' text'
+        }
+        if(pkg.format)return reviewScript(row,pkg,save)
         if(!confirm('Install or replace '+pkg.id+' from '+source+'?\n'+entry.path+'\nSHA-256 '+pkg.hash))return
-        installBatch([{...pkg,...origin,path:entry.path,sourceHash:pkg.hash}])
-        draw()
-        status.textContent='Installed. Use /run '+pkg.id+' text'
+        save()
       },status)
     }
   }
@@ -172,13 +195,13 @@ export function mountAgentImport(box,draw){
   const schema=preview(panel,'Declare a text tool in a JSON plugin manifest',JSON.stringify({
     mygent:{abi:1,tools:[{id:'upper',path:'tools/upper.wasm',sha256:'abfc739d6c330f5daa14376e825d489e0baa6e52f779e114319786764741d9b9',description:'Convert ASCII letters to uppercase.'}]}
   },null,2))
-  element(schema,'p','Example for Mygent’s examples/upper.wasm. Paths are relative to the plugin root. Include the SHA-256 of your own ABI 1 file. Approve individual tools separately under General → Prompt extensions.')
+  element(schema,'p','Example for Mygent’s examples/upper.wasm. Paths are relative to the plugin root. Include the SHA-256 of your original Wasm, JS or Python file. Approve individual tools separately under General → Prompt extensions.')
   const picker=(title,directory)=>{
     const input=element(element(panel,'label',title),'input')
     input.type='file'
     input.multiple=true
     if(directory)input.setAttribute('webkitdirectory','')
-    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.wasm,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
+    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.wasm,.py,.js,.mjs,.cjs,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
     return input
   }
   const folder=picker('Plugin folder',true)

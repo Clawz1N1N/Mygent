@@ -28,14 +28,19 @@ def options(argv=None):
     parser.add_argument("--team", help="Apple developer team identifier for physical devices")
     parser.add_argument("--bundle-id", help="Unique bundle identifier for Mygent")
     parser.add_argument("--runner-only", action="store_true", help="Keep the installed Mygent version")
+    parser.add_argument("--attach", action="store_true", help="Pair a Mac to an existing signed USB device runner without building or launching apps")
     parser.add_argument("--mac-target", help="Start the paired Mac helper for this test bundle ID")
     parser.add_argument("--port", type=int, default=17347, choices=(17347, 17349, 17350),
                         help="Trusted local Mygent desktop port used with --mac-target")
     args = parser.parse_args(argv)
+    if args.attach:
+        if not args.mac_target or not args.device or args.team or args.bundle_id or args.runner_only:
+            parser.error("--attach needs only --device, --mac-target and an optional --port")
+        args.runner_only = True
     if args.device:
         if not re.fullmatch(DEVICE_ID, args.device):
             parser.error("Supply a hardware UDID from Xcode")
-        if not re.fullmatch(r"[A-Z0-9]{10}", args.team or "") or not args.bundle_id:
+        if not args.attach and (not re.fullmatch(r"[A-Z0-9]{10}", args.team or "") or not args.bundle_id):
             parser.error("A physical device requires --team and --bundle-id for signing")
     elif not re.fullmatch(SIMULATOR_ID, args.simulator) or args.team:
         parser.error("Use a simulator UUID without --team")
@@ -47,7 +52,7 @@ def options(argv=None):
     return args
 
 
-def stage(folder, bundle, runner):
+def stage(folder, bundle, runner, *, runner_only=False):
     # Edit a private copy. Each target needs an independent bundle identifier.
     pbx = runner / "project.pbxproj"
     data = pbx.read_text(encoding="utf8")
@@ -55,8 +60,11 @@ def stage(folder, bundle, runner):
     if data.count(key) != 6:
         raise ValueError("Review the pinned runner signing settings")
     pbx.write_text(data.replace(key, f"PRODUCT_BUNDLE_IDENTIFIER = {bundle}.wda;"), encoding="utf8")
-    home = folder / "ios"
-    home.mkdir()
+    if runner_only:
+        return folder
+    # Keep the same relative paths as the real project.yml.
+    home = folder / "apps" / "ios"
+    home.mkdir(parents=True)
     spec = (IOS / "project.yml").read_text(encoding="utf8")
     if spec.count("PRODUCT_BUNDLE_IDENTIFIER: local.mygent.app") != 2:
         raise ValueError("Check the application and Live Activity identifiers")
@@ -64,7 +72,12 @@ def stage(folder, bundle, runner):
                         f"PRODUCT_BUNDLE_IDENTIFIER: {bundle}")
     (home / "project.yml").write_text(spec, encoding="utf8")
     shutil.copytree(IOS / "Sources", home / "Sources")
-    shutil.copytree(IOS.parent / "web", folder / "web")
+    shutil.copytree(IOS / "GuestKit", home / "GuestKit",
+                    ignore=shutil.ignore_patterns(".build", ".swiftpm"))
+    shutil.copytree(IOS.parent / "web", home.parent / "web")
+    bridge = Path("tools/browser-extension/page.js")
+    (folder / bridge.parent).mkdir(parents=True)
+    shutil.copy2(IOS.parent.parent / bridge, folder / bridge)
     return home
 
 
@@ -111,13 +124,14 @@ def start(args, folder):
     if args.simulator or args.mac_target:
         with socket.socket() as check:
             check.bind(("127.0.0.1", 8100))
-    runner = prepare(folder / "WDA", automatic=True)
-    home = stage(folder, args.bundle_id, runner)
-    build, install, launch, test = commands(args, home, runner)
-    if not args.runner_only:
-        subprocess.run(["xcodegen", "generate", "--spec", "project.yml"], cwd=home, check=True)
-        subprocess.run(build, check=True)
-        subprocess.run(install, check=True)
+    if not args.attach:
+        runner = prepare(folder / "WDA", automatic=True)
+        home = stage(folder, args.bundle_id, runner, runner_only=args.runner_only)
+        build, install, launch, test = commands(args, home, runner)
+        if not args.runner_only:
+            subprocess.run(["xcodegen", "generate", "--spec", "project.yml"], cwd=home, check=True)
+            subprocess.run(build, check=True)
+            subprocess.run(install, check=True)
     children = []
 
     def spawn(cmd):
@@ -133,9 +147,10 @@ def start(args, folder):
             spawn(["iproxy", "-l", "127.0.0.1", "-u", args.device, "8100:8100"])
         if not args.runner_only:
             subprocess.run(launch, check=True)
-        spawn(test)
+        if not args.attach:
+            spawn(test)
         if args.simulator or args.mac_target:
-            for _ in range(240):
+            for _ in range(10 if args.attach else 240):
                 running()
                 if probe():
                     break
@@ -166,7 +181,7 @@ def main():
     args = options()
     if sys.platform != "darwin":
         raise SystemExit("Use macOS with Xcode and a trusted device or booted iOS simulator.")
-    tools = ["xcodebuild", "xcrun", "git"]
+    tools = [] if args.attach else ["xcodebuild", "xcrun", "git"]
     if not args.runner_only:
         tools.append("xcodegen")
     if args.mac_target:
@@ -180,7 +195,8 @@ def main():
         with tempfile.TemporaryDirectory(prefix="MygentLab-") as directory:
             start(args, Path(directory))
     except KeyboardInterrupt:
-        print("Local lab stopped. Check the device to confirm the runner exited.")
+        print("USB bridge stopped. The existing runner stays active on the device." if args.attach
+              else "Local lab stopped. Check the device to confirm the runner exited.")
     except (OSError, subprocess.CalledProcessError, RuntimeError, ValueError) as exc:
         raise SystemExit(f"Lab setup failed. Check Xcode signing, device trust and ports.\n{exc}") from exc
 

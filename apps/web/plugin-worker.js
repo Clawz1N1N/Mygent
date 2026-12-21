@@ -94,10 +94,17 @@ async function runWasi(module,input){
 self.onmessage=async({data:{binary,text,validate}})=>{
   try{
     const bytesIn=Uint8Array.from(atob(binary),c=>c.charCodeAt(0))
-    const module=await WebAssembly.compile(bytesIn)
-    const imports=WebAssembly.Module.imports(module)
     const bytes=new TextEncoder().encode(text)
     if(bytes.length>65536)throw Error('Ліміт входу 64 KiB')
+    const header=String.fromCharCode(...bytesIn.subarray(0,19))
+    const script=/^Mygent\.Script\.1\n(js|py)\n$/.exec(header)
+    if(script){
+      const {runScript}=await import('./plugin-script.js')
+      self.postMessage({value:await runScript(script[1],bytesIn.subarray(header.length),text,validate)})
+      return
+    }
+    const module=await WebAssembly.compile(bytesIn)
+    const imports=WebAssembly.Module.imports(module)
     if(imports.some(i=>i.module==='wasi_snapshot_preview1')){
       const command=await wasiModule(bytesIn,module,imports)
       self.postMessage({value:validate?'WASI Preview 1':await runWasi(command,bytes)})

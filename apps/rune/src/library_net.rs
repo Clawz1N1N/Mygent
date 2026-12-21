@@ -7,10 +7,7 @@ pub const SERVERS: [(&str, &str); 4] = [
     ("Context7", "https://mcp.context7.com/mcp"),
     ("DeepWiki", "https://mcp.deepwiki.com/mcp"),
 ];
-pub const SOURCES: [(&str, &str); 2] = [
-    ("obra/superpowers", "skills"),
-    ("anthropics/skills", "skills"),
-];
+pub const SOURCES: [&str; 2] = ["obra/superpowers", "anthropics/skills"];
 pub type Result<T> = std::result::Result<T, String>;
 const MAX: u64 = 1024 * 1024;
 type Reply = (String, String);
@@ -116,40 +113,140 @@ fn valid(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"_-.".contains(&c))
         && !matches!(name, "." | "..")
 }
+async fn github(url: &str) -> Result<String> {
+    request(url, None, "", "")
+        .await
+        .map(|(_, body)| body)
+        .map_err(|e| match e.as_str() {
+            "HTTP 403" | "HTTP 429" => {
+                "GitHub refused the request or its public rate limit was reached. Retry later."
+                    .into()
+            }
+            "HTTP 404" => {
+                "Repository or skill no longer available. Your saved copy is unchanged.".into()
+            }
+            _ => e,
+        })
+}
 async fn get_json(url: &str) -> Result<Value> {
-    let (_, body) = request(url, None, "", "").await?;
+    let body = github(url).await?;
     serde_json::from_str(&body).map_err(|_| "Invalid catalog response.".into())
 }
-pub async fn browse(index: usize) -> Result<(String, Vec<String>)> {
-    let (repo, path) = SOURCES[index];
-    let api = format!("https://api.github.com/repos/{repo}");
-    let commit = get_json(&format!("{api}/commits/HEAD")).await?;
-    let rev = commit["sha"]
-        .as_str()
-        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        .ok_or("Missing commit ID.")?;
-    let items = get_json(&format!("{api}/contents/{path}?ref={rev}")).await?;
-    let list = items
-        .as_array()
-        .ok_or("Invalid skill list.")?
-        .iter()
-        .filter(|v| v["type"] == "dir")
-        .filter_map(|v| v["name"].as_str().filter(|n| valid(n)).map(str::to_string))
-        .take(100)
-        .collect();
-    Ok((rev.to_string(), list))
+fn repo_ok(repo: &str) -> bool {
+    repo.split_once('/')
+        .is_some_and(|(owner, name)| valid(owner) && valid(name))
 }
-pub async fn preview(index: usize, rev: &str, name: &str) -> Result<String> {
-    if !valid(name) || rev.len() != 40 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+fn sha_ok(id: &str) -> bool {
+    id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn skill_path(path: &str) -> bool {
+    path.len() <= 512 && path.split('/').all(valid) && path.rsplit('/').next() == Some("SKILL.md")
+}
+
+pub struct Topic {
+    pub page: u64,
+    pub more: bool,
+    pub incomplete: bool,
+    pub repos: Vec<String>,
+}
+const PAGE: u64 = 20;
+fn topics(page: u64, data: &Value) -> Result<Topic> {
+    let total = data["total_count"]
+        .as_u64()
+        .ok_or("Missing repository count.")?;
+    let mut repos = Vec::new();
+    for item in data["items"]
+        .as_array()
+        .ok_or("Missing repository list.")?
+        .iter()
+        .take(PAGE as usize)
+    {
+        if let Some(name) = item["full_name"].as_str().filter(|s| repo_ok(s))
+            && item["private"] == false
+            && item["disabled"] != true
+            && item["topics"]
+                .as_array()
+                .is_some_and(|t| t.iter().any(|v| v == "mygent"))
+            && !repos.iter().any(|n: &String| n.eq_ignore_ascii_case(name))
+        {
+            repos.push(name.to_owned());
+        }
+    }
+    Ok(Topic {
+        page,
+        more: page * PAGE < total.min(1000),
+        incomplete: total > 1000 || data["incomplete_results"] == true,
+        repos,
+    })
+}
+pub async fn discover(page: u64) -> Result<Topic> {
+    if !(1..=1000 / PAGE).contains(&page) {
+        return Err("Invalid GitHub page.".into());
+    }
+    let url = format!(
+        "https://api.github.com/search/repositories?q=topic%3Amygent+is%3Apublic&sort=stars&per_page={PAGE}&page={page}"
+    );
+    topics(page, &get_json(&url).await?)
+}
+
+pub struct Catalog {
+    pub repo: String,
+    pub revision: String,
+    pub paths: Vec<String>,
+}
+fn paths(tree: &Value) -> Result<Vec<String>> {
+    if tree["truncated"] != false {
+        return Err("GitHub returned an incomplete repository tree.".into());
+    }
+    let mut files: Vec<_> = tree["tree"]
+        .as_array()
+        .ok_or("Invalid repository tree.")?
+        .iter()
+        .filter(|v| v["type"] == "blob" && (v["mode"] == "100644" || v["mode"] == "100755"))
+        .filter(|v| v["size"].as_u64().is_some_and(|n| (1..=65536).contains(&n)))
+        .filter_map(|v| {
+            v["path"]
+                .as_str()
+                .filter(|p| skill_path(p))
+                .map(str::to_owned)
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    if files.is_empty() {
+        return Err("No supported SKILL.md files up to 64 KiB in this repository.".into());
+    }
+    Ok(files)
+}
+pub async fn browse(repo: String) -> Result<Catalog> {
+    if !repo_ok(&repo) {
+        return Err("Invalid repository.".into());
+    }
+    let api = format!("https://api.github.com/repos/{repo}");
+    let commits = get_json(&format!("{api}/commits?per_page=1")).await?;
+    let commit = &commits[0];
+    let revision = commit["sha"]
+        .as_str()
+        .filter(|s| sha_ok(s))
+        .ok_or("Missing commit ID.")?;
+    let tree = commit["commit"]["tree"]["sha"]
+        .as_str()
+        .filter(|s| sha_ok(s))
+        .ok_or("Missing tree ID.")?;
+    let files = get_json(&format!("{api}/git/trees/{tree}?recursive=1")).await?;
+    Ok(Catalog {
+        repo,
+        revision: revision.into(),
+        paths: paths(&files)?,
+    })
+}
+pub async fn preview(repo: &str, rev: &str, path: &str) -> Result<String> {
+    if !repo_ok(repo) || !skill_path(path) || !sha_ok(rev) {
         return Err("Invalid source.".into());
     }
-    let (repo, path) = SOURCES[index];
-    let (_, text) = request(
-        &format!("https://raw.githubusercontent.com/{repo}/{rev}/{path}/{name}/SKILL.md"),
-        None,
-        "",
-        "",
-    )
+    let text = github(&format!(
+        "https://raw.githubusercontent.com/{repo}/{rev}/{path}"
+    ))
     .await?;
     if text.trim().is_empty() || text.len() > 65536 || text.contains('\0') {
         return Err("Expected a text skill up to 64 KiB.".into());
@@ -282,16 +379,48 @@ mod tests {
         let s = ": ping\r\n\r\ndata: {\"id\":4,\"jsonrpc\":\"2.0\",\r\ndata: \"result\":{\"ok\":true}}\r\n\r\n";
         assert_eq!(unpack(s, 4).unwrap()["ok"], true);
         for bad in ["..", "a/b", "a?b", "%2F", "..\u{202e}"] {
-            assert!(blocking(preview(0, &"a".repeat(40), bad)).is_err());
+            assert!(blocking(preview(SOURCES[0], &"a".repeat(40), bad)).is_err());
         }
+    }
+    #[test]
+    fn topic_discovery_filters_redirects_duplicates_and_non_topic_repos() {
+        let candidate = |repo: &str| json!({"full_name":repo,"topics":["mygent"],"private":false});
+        let response = json!({"items":[candidate("org/first"),candidate("Org/First"),candidate("x/.."),candidate("x/path?query"),candidate("x/first/name"),{"full_name":"other/repo","private":false,"topics":["wrong"]},{"full_name":"private/org","private":true,"topics":["mygent"]}],"total_count":21});
+        let first = topics(1, &response).unwrap();
+        assert_eq!(first.repos, ["org/first"]);
+        assert!(first.more);
+        assert!(!topics(2, &response).unwrap().more);
+        assert!(topics(1, &json!({"message":"rate limited"})).is_err());
+        assert!(blocking(discover(51)).is_err());
+    }
+    #[test]
+    fn skill_tree_excludes_symlinks_scripts_traversal_and_oversized_blobs() {
+        let item = |path: &str, mode: &str, size: u64| json!({"type":"blob","mode":mode,"path":path,"size":size});
+        let tree = json!({"truncated":false,"tree":[item("SKILL.md","100644",1),item("plugins/deep/skills/review/SKILL.md","100644",65536),item("skills/run/SKILL.md","120000",1),item("tools/index.js","100644",100),item("../SKILL.md","100644",1),item("big/SKILL.md","100644",65537)]});
+        assert_eq!(
+            paths(&tree).unwrap(),
+            ["SKILL.md", "plugins/deep/skills/review/SKILL.md"]
+        );
+        assert!(paths(&json!({"truncated":true,"tree":tree["tree"]})).is_err());
+        assert!(blocking(preview("example/skill", "HEAD", "SKILL.md")).is_err());
+    }
+    #[test]
+    #[ignore = "Reads public GitHub topic results."]
+    fn live_topic_search() {
+        let topic = blocking(discover(1)).unwrap();
+        println!(
+            "{} public repositories on the first page",
+            topic.repos.len()
+        );
     }
     #[test]
     #[ignore = "Reads public GitHub skill sources. No account required."]
     fn public_skill_sources() {
         for (i, name) in ["systematic-debugging", "skill-creator"].iter().enumerate() {
-            let (rev, names) = blocking(browse(i)).unwrap();
-            assert!(names.iter().any(|n| n == name));
-            let text = blocking(preview(i, &rev, name)).unwrap();
+            let list = blocking(browse(SOURCES[i].into())).unwrap();
+            let path = format!("skills/{name}/SKILL.md");
+            assert!(list.paths.contains(&path));
+            let text = blocking(preview(&list.repo, &list.revision, &path)).unwrap();
             assert!(text.contains(name) && text.len() > 1000);
         }
     }

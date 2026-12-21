@@ -56,8 +56,9 @@ before execution. The coordinator receives outcomes only. The guest
 controller never opens imported executable files. The IPA library and
 the separately signed XCTest runner have independent roles.
 
-## Embedded WebDriverAgent components
+## Local and external tests
 
-The Mygent application target includes Objective-C sources from [Appium WebDriverAgent at revision 532b093](https://github.com/appium/appium-ios/tree/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/WebDriverAgentLib). The local bridge uses FBCommandStatus and FBHTTPStatusCodes for per-step responses and NSString+FBXMLSafeString for the linked scene XML. The framework header import uses a local path. See [WebDriverAgent license](WebDriverAgent-LICENSE.txt) and [HTTP status codes license](Apache-2.0.txt).
-
-The local batch report includes only registered identifiers, enabled/selected state and scene-relative rectangles. It excludes field values and other windows. The local command dispatcher runs against linked UIKit controllers. Apple's XCTest automation session is still required for independent installed apps.
+A linked scene uses GuestKit directly through the linkedGuest route. The native
+driver returns ordered outcomes and elapsed times for local batches. It does
+not contact a test server. For an independent application, use the signed
+[WebDriverAgent runner](../../docs/ios-lab.md) instead.
