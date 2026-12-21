@@ -1,0 +1,555 @@
+//! In-process text tools. Only the two bundled interpreters may call the
+//! emulator shims. Uploaded Wasm receives either one memory or text pipes.
+use std::sync::OnceLock;
+use wasmi::{
+    Caller, Config, Engine, Error, Extern, ExternType, Instance, Linker, Memory, MemoryType,
+    Module, Nullable, Store, StoreLimits, StoreLimitsBuilder, Val,
+};
+const LIMIT: usize = 65536;
+type Res<T> = Result<T, Error>;
+fn err(s: &str) -> Error {
+    Error::new(s.to_owned())
+}
+struct Host {
+    limits: StoreLimits,
+    input: Vec<u8>,
+    pos: usize,
+    output: Vec<u8>,
+    stderr: usize,
+    closed: [bool; 3],
+    depth: u8,
+}
+fn word(memory: Memory, store: impl wasmi::AsContext, at: usize) -> Res<usize> {
+    let mut buf = [0; 4];
+    memory.read(store, at, &mut buf)?;
+    Ok(u32::from_le_bytes(buf) as usize)
+}
+fn ret(out: &mut [Val], n: i32) -> Res<()> {
+    if let Some(v) = out.first_mut() {
+        *v = Val::I32(n)
+    }
+    Ok(())
+}
+fn import(
+    mut c: Caller<Host>,
+    name: &str,
+    args: &[Val],
+    out: &mut [Val],
+    trusted: bool,
+) -> Res<()> {
+    let arg = |i: usize| {
+        args.get(i)
+            .and_then(Val::i32)
+            .map(|x| x as u32 as usize)
+            .ok_or_else(|| err("Invalid argument"))
+    };
+    let m = c
+        .get_export("memory")
+        .and_then(Extern::into_memory)
+        .ok_or_else(|| err("Missing memory"))?;
+    match name {
+        "fd_write" | "fd_read" => {
+            let read = name == "fd_read";
+            let (fd, ptr, n, at) = (arg(0)?, arg(1)?, arg(2)?, arg(3)?);
+            if fd >= 3 || read != (fd == 0) || c.data().closed[fd] || trusted && fd != 1 {
+                return ret(out, 8);
+            }
+            if n > 1024 {
+                return Err(err("Too many buffers"));
+            }
+            let mut size = 0usize;
+            for i in 0..n {
+                let p = word(m, &c, ptr + i * 8)?;
+                let len = word(m, &c, ptr + i * 8 + 4)?;
+                if read {
+                    let start = c.data().pos;
+                    let amount = len.min(c.data().input.len() - start);
+                    let bytes = c.data().input[start..start + amount].to_vec();
+                    m.write(&mut c, p, &bytes)?;
+                    c.data_mut().pos += amount;
+                    size += amount;
+                    if amount < len {
+                        break;
+                    }
+                } else {
+                    if len > LIMIT - c.data().output.len() - c.data().stderr {
+                        return Err(err("Output exceeds 64 KiB"));
+                    }
+                    if fd == 1 {
+                        let mut bytes = vec![0; len];
+                        m.read(&c, p, &mut bytes)?;
+                        c.data_mut().output.extend(bytes);
+                    } else {
+                        c.data_mut().stderr += len
+                    }
+                    size += len;
+                }
+            }
+            m.write(&mut c, at, &(size as u32).to_le_bytes())?;
+            return ret(out, 0);
+        }
+        "fd_close" if !trusted => {
+            let fd = arg(0)?;
+            if fd >= 3 || c.data().closed[fd] {
+                return ret(out, 8);
+            }
+            c.data_mut().closed[fd] = true;
+            return ret(out, 0);
+        }
+        "fd_seek" if !trusted => return ret(out, 70),
+        "fd_fdstat_get" if !trusted => {
+            let fd = arg(0)?;
+            if fd >= 3 || c.data().closed[fd] {
+                return ret(out, 8);
+            }
+            let mut buf = [0; 24];
+            buf[0] = 2;
+            buf[8] = if fd == 0 { 2 } else { 64 };
+            m.write(&mut c, arg(1)?, &buf)?;
+            return ret(out, 0);
+        }
+        "proc_exit" if !trusted => return Err(Error::i32_exit(arg(0)? as i32)),
+        _ if !trusted => return Err(err("No host access")),
+        "host_interrupt" | "host_get_timezone_offset" | "mp_js_ticks_ms" | "mp_js_time_ms" => {
+            return ret(out, 0);
+        }
+        "clock_time_get" => {
+            m.write(&mut c, arg(2)?, &[0; 8])?;
+            return ret(out, 0);
+        }
+        "random_get" | "mp_js_random_u32" => {
+            let mut bytes = vec![
+                0;
+                if name == "random_get" {
+                    arg(1)?.min(LIMIT)
+                } else {
+                    4
+                }
+            ];
+            getrandom::fill(&mut bytes).map_err(|_| err("Random source unavailable"))?;
+            if name == "random_get" {
+                if bytes.len() != arg(1)? {
+                    return ret(out, 28);
+                }
+                m.write(&mut c, arg(0)?, &bytes)?;
+                return ret(out, 0);
+            }
+            return ret(out, i32::from_le_bytes(bytes.try_into().unwrap()));
+        }
+        n if n.starts_with("__syscall_") => return ret(out, -2),
+        "_emscripten_throw_longjmp" => return Err(Error::i32_exit(-1)),
+        n if n.starts_with("invoke_") => {
+            // Emscripten's indirect calls use the guest's own function table.
+            // Restore the guest stack only on the bundled port's longjmp signal.
+            let export = |name: &str| {
+                c.get_export(name)
+                    .and_then(Extern::into_func)
+                    .ok_or_else(|| err("Missing guest helper"))
+            };
+            let get = export("emscripten_stack_get_current")?.typed::<(), i32>(&c)?;
+            let restore = export("_emscripten_stack_restore")?.typed::<i32, ()>(&c)?;
+            let set = export("setThrew")?.typed::<(i32, i32), ()>(&c)?;
+            let sp = get.call(&mut c, ())?;
+            if c.data().depth >= 32 {
+                return Err(err("Too many nested calls"));
+            }
+            let table = c
+                .get_export("__indirect_function_table")
+                .and_then(Extern::into_table)
+                .ok_or_else(|| err("Missing table"))?;
+            let f = table
+                .get(&c, arg(0)? as u64)
+                .ok_or_else(|| err("Missing callee"))?;
+            let Some(Nullable::Val(f)) = f.as_func() else {
+                return Err(err("Invalid call"));
+            };
+            c.data_mut().depth += 1;
+            let result = f.call(&mut c, &args[1..], out);
+            c.data_mut().depth -= 1;
+            if result
+                .as_ref()
+                .is_err_and(|e| e.i32_exit_status() == Some(-1))
+            {
+                restore.call(&mut c, sp)?;
+                set.call(&mut c, (1, 0))?;
+                return ret(out, 0);
+            }
+            return result;
+        }
+        _ => {}
+    }
+    Err(err(&format!("Unavailable runtime import {name}")))
+}
+struct Vm {
+    store: Store<Host>,
+    instance: Instance,
+    memory: Memory,
+}
+impl Vm {
+    fn call(&mut self, name: &str, args: &[i32]) -> Res<i32> {
+        let f = self
+            .instance
+            .get_func(&self.store, name)
+            .ok_or_else(|| err("Missing entry point"))?;
+        let ty = f.ty(&self.store);
+        let mut result: Vec<_> = ty
+            .results()
+            .iter()
+            .copied()
+            .map(Val::default_for_ty)
+            .collect();
+        let params: Vec<_> = args.iter().copied().map(Val::I32).collect();
+        f.call(&mut self.store, &params, &mut result)?;
+        Ok(result.first().and_then(Val::i32).unwrap_or_default())
+    }
+    fn put(&mut self, alloc: &str, s: &str) -> Res<i32> {
+        let ptr = self.call(alloc, &[s.len() as i32 + 1])?;
+        if ptr <= 0 {
+            return Err(err("Out of memory"));
+        }
+        self.memory
+            .write(&mut self.store, ptr as usize, s.as_bytes())?;
+        self.memory
+            .write(&mut self.store, ptr as usize + s.len(), &[0])?;
+        Ok(ptr)
+    }
+    fn string(&self, at: i32, len: usize) -> Res<String> {
+        if len > LIMIT {
+            return Err(err("Output exceeds 64 KiB"));
+        }
+        let mut bytes = vec![0; len];
+        self.memory.read(&self.store, at as usize, &mut bytes)?;
+        String::from_utf8(bytes).map_err(|_| err("Invalid UTF-8 output"))
+    }
+    fn py_exec(&mut self, code: &str) -> Res<()> {
+        let ptr = self.put("malloc", code)?;
+        let out = self.call("malloc", &[12])?;
+        self.call("mp_js_do_exec", &[ptr, code.len() as i32, out])?;
+        if word(self.memory, &self.store, out as usize)? != 1 {
+            return Err(err("Invalid Python or unsupported operation"));
+        }
+        Ok(())
+    }
+    fn python(&mut self, src: &str, input: &str, validate: bool) -> Res<String> {
+        self.call("__wasm_call_ctors", &[])?;
+        self.call("mp_js_init", &[2048, 2 * 1024 * 1024])?;
+        self.call("proxy_c_init", &[])?;
+        if validate {
+            self.py_exec(&format!(
+                "compile({},'plugin.py','exec')",
+                serde_json::json!(src)
+            ))?;
+            return Ok("MicroPython".into());
+        }
+        self.py_exec(src)?;
+        self.call("fflush", &[0])?;
+        self.store.data_mut().output.clear();
+        self.py_exec(&format!("fn=globals().get('transform') or globals().get('run') or globals().get('main')\nresult=fn({})\nif not isinstance(result,str): raise TypeError()\nprint(result,end='')",serde_json::json!(input)))?;
+        self.call("fflush", &[0])?;
+        self.output()
+    }
+    fn output(&mut self) -> Res<String> {
+        String::from_utf8(std::mem::take(&mut self.store.data_mut().output))
+            .map_err(|_| err("Output is not UTF-8"))
+    }
+
+    fn js(&mut self, src: &str, input: &str, validate: bool) -> Res<String> {
+        let adapter = include_str!("../../web/plugin-adapter.js")
+            .split_once('`')
+            .unwrap()
+            .1
+            .trim_end()
+            .trim_end_matches('`');
+        let mut code = adapter.to_owned();
+        for line in src.lines() {
+            let mut line = line.trim_start();
+            if line.starts_with("import")
+                && matches!(
+                    line.replace([' ', '\t', ';', '"'], "")
+                        .replace('\'', "")
+                        .as_str(),
+                    "import{tool}from@opencode-ai/plugin"
+                )
+            {
+                continue;
+            }
+            if let Some(body) = line.strip_prefix("export default ") {
+                code.push_str("module.exports = ");
+                line = body
+            } else if let Some(body) = line.strip_prefix("export ") {
+                line = body
+            }
+            code.push_str(line);
+            code.push('\n')
+        }
+        code.push_str(&format!(";(()=>{{const p=module.exports,fn=typeof transform==='function'?transform:typeof run==='function'?run:typeof p==='function'?p:p.transform||p.run;const arg={};if(typeof fn==='function')return fn(arg);const t=typeof execute==='function'?{{execute}}:p;return t.execute(JSON.parse(arg))}})()",serde_json::json!(input)));
+        self.call("_initialize", &[])?;
+        if self.call("qjs_init", &[])? != 0 {
+            return Err(err("JS initialization failed"));
+        }
+        self.call("qjs_set_memory_limit", &[8 * 1024 * 1024])?;
+        let p = self.put("wasm_malloc", &code)?;
+        let filename = self.put("wasm_malloc", "plugin.js")?;
+        let mut result = self.call(
+            "qjs_eval",
+            &[
+                p,
+                code.len() as i32,
+                filename,
+                if validate { 32 } else { 0 },
+            ],
+        )?;
+        if self.call("qjs_is_exception", &[result])? != 0 {
+            return Err(err("Invalid JavaScript or unsupported tool"));
+        }
+        if validate {
+            return Ok("QuickJS".into());
+        }
+        if self.call("qjs_is_promise", &[result])? != 0 {
+            for _ in 0..1024 {
+                if self.call("qjs_promise_state", &[result])? != 0
+                    || self.call("qjs_execute_pending_job", &[])? <= 0
+                {
+                    break;
+                }
+            }
+            if self.call("qjs_promise_state", &[result])? != 1 {
+                return Err(err("Unresolved promise"));
+            }
+            result = self.call("qjs_promise_result", &[result])?
+        }
+        if self.call("qjs_is_string", &[result])? == 0 {
+            return Err(err("Expected a string result"));
+        }
+        let size = self.call("wasm_malloc", &[4])?;
+        let value = self.call("qjs_get_string_len", &[result, size])?;
+        if value == 0 {
+            return Err(err("Invalid result"));
+        }
+        self.string(value, word(self.memory, &self.store, size as usize)?)
+    }
+}
+const JS: &[u8] = include_bytes!("../../web/plugin-quickjs.wasm");
+const PY: &[u8] = include_bytes!("../../web/plugin-micropython.wasm");
+pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<String> {
+    if bytes.is_empty() || bytes.len() > 131072 || input.len() > LIMIT {
+        return Err(err("Tool or input too large"));
+    }
+    static ENGINE: OnceLock<Engine> = OnceLock::new();
+    static QUICK: OnceLock<Module> = OnceLock::new();
+    static MICRO: OnceLock<Module> = OnceLock::new();
+    let engine = ENGINE.get_or_init(|| Engine::new(Config::default().consume_fuel(true)));
+    let raw;
+    let (module, src) = match kind {
+        "js" | "py" => {
+            let src = std::str::from_utf8(bytes).map_err(|_| err("Expected UTF-8 source"))?;
+            if src.trim().is_empty() || src.contains('\0') {
+                return Err(err("Bad source"));
+            }
+            let (slot, binary) = if kind == "js" {
+                (&QUICK, JS)
+            } else {
+                (&MICRO, PY)
+            };
+            if slot.get().is_none() {
+                let _ = slot.set(Module::new(engine, binary)?);
+            }
+            (slot.get().unwrap(), src)
+        }
+        "wasm" => {
+            raw = Module::new(engine, bytes)?;
+            (&raw, "")
+        }
+        _ => return Err(err("Unknown format")),
+    };
+    let trusted = kind != "wasm";
+    let mut linker = Linker::<Host>::new(engine);
+    let limits = StoreLimitsBuilder::new()
+        .memories(1)
+        .memory_size(if trusted { 32 << 20 } else { 2 << 20 })
+        .tables(1)
+        .table_elements(16384)
+        .build();
+    let mut store = Store::new(
+        engine,
+        Host {
+            limits,
+            input: input.as_bytes().to_vec(),
+            pos: 0,
+            output: vec![],
+            stderr: 0,
+            closed: [false; 3],
+            depth: 0,
+        },
+    );
+    store.limiter(|h| &mut h.limits);
+    store.set_fuel(25_000_000)?;
+    let mut abi = None;
+    let mut wasi = false;
+    for imp in module.imports() {
+        let name = imp.name().to_owned();
+        if !trusted && imp.module() == "env" && name == "memory" && !wasi && abi.is_none() {
+            let memory = Memory::new(&mut store, MemoryType::new(32, Some(32)))?;
+            linker
+                .define("env", "memory", memory)
+                .map_err(|_| err("Memory import"))?;
+            abi = Some(memory);
+            continue;
+        }
+        if !trusted {
+            if abi.is_some()
+                || imp.module() != "wasi_snapshot_preview1"
+                || !matches!(
+                    name.as_str(),
+                    "fd_read" | "fd_write" | "fd_close" | "fd_seek" | "fd_fdstat_get" | "proc_exit"
+                )
+            {
+                return Err(err("Unsupported Wasm import"));
+            }
+            wasi = true;
+        }
+        let ExternType::Func(ty) = imp.ty() else {
+            return Err(err("Unexpected import"));
+        };
+        if !trusted {
+            use wasmi::ValType::{I32, I64};
+            let params: &[_] = match name.as_str() {
+                "fd_read" | "fd_write" => &[I32; 4],
+                "fd_fdstat_get" => &[I32; 2],
+                "fd_seek" => &[I32, I64, I32, I32],
+                _ => &[I32],
+            };
+            let results: &[_] = if name == "proc_exit" { &[] } else { &[I32] };
+            if ty.params() != params || ty.results() != results {
+                return Err(err("Wrong WASI signature"));
+            }
+        }
+        linker
+            .func_new(imp.module(), imp.name(), ty.clone(), move |c, args, out| {
+                import(c, &name, args, out, trusted)
+            })
+            .map_err(|_| err("Unexpected import"))?;
+    }
+    if !trusted {
+        use wasmi::ValType::I32;
+        let valid = if wasi {
+            matches!(module.get_export("_start"),Some(ExternType::Func(t)) if t.params().is_empty()&&t.results().is_empty())
+                && matches!(module.get_export("memory"), Some(ExternType::Memory(_)))
+        } else {
+            abi.is_some()
+                && matches!(module.get_export("transform"),Some(ExternType::Func(t)) if t.params()==[I32]&&t.results()==[I32])
+        };
+        if !valid {
+            return Err(err("Unsupported Wasm entry point"));
+        }
+        if validate {
+            return Ok(if wasi {
+                "WASI Preview 1"
+            } else {
+                "Mygent Wasm"
+            }
+            .into());
+        }
+    }
+    let instance = linker.instantiate_and_start(&mut store, module)?;
+    let memory = abi
+        .or_else(|| instance.get_memory(&store, "memory"))
+        .ok_or_else(|| err("Missing memory"))?;
+    let mut vm = Vm {
+        store,
+        instance,
+        memory,
+    };
+    match kind {
+        "js" => vm.js(src, input, validate),
+        "py" => vm.python(src, input, validate),
+        _ if wasi => {
+            if let Err(e) = vm.call("_start", &[])
+                && e.i32_exit_status() != Some(0)
+            {
+                return Err(e);
+            }
+            vm.output()
+        }
+        _ => {
+            memory.write(&mut vm.store, 31 * LIMIT, input.as_bytes())?;
+            let len = vm.call("transform", &[input.len() as i32])?;
+            vm.string((31 * LIMIT) as i32, len as usize)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn wasm_v1() {
+        let bytes = include_bytes!("../../../examples/upper.wasm");
+        assert_eq!(execute("wasm", bytes, "Mygent", false).unwrap(), "MYGENT");
+        assert!(execute("wasm", bytes, &"x".repeat(65537), false).is_err());
+    }
+    #[test]
+    #[ignore = "Downloads two hash-pinned public Node.js WASI fixtures"]
+    fn public_wasi() {
+        use sha2::{Digest, Sha256};
+        for (name, hash) in [
+            (
+                "stdin",
+                "bdc4289d9a8107fc097de413a2db8aa9e868ec23a83b418d319f9314dac751ba",
+            ),
+            (
+                "write_file",
+                "8ee01582ac48ad637b09186754c1667b823bcd2ef9d4c40205b7a7c5095e8504",
+            ),
+        ] {
+            let url = format!(
+                "https://raw.githubusercontent.com/nodejs/node/a24a9e0336ce688e73e94e570c47c229e99eaf27/test/wasi/wasm/{name}.wasm"
+            );
+            let bytes = ureq::get(url)
+                .call()
+                .unwrap()
+                .body_mut()
+                .with_config()
+                .limit(131072)
+                .read_to_vec()
+                .unwrap();
+            assert_eq!(format!("{:x}", Sha256::digest(&bytes)), hash);
+            if name == "stdin" {
+                assert_eq!(
+                    execute("wasm", &bytes, "Привіт!\nsecond", false).unwrap(),
+                    "Привіт!\n"
+                );
+            } else {
+                assert!(execute("wasm", &bytes, "", true).is_err());
+            }
+        }
+    }
+    #[test]
+    fn scripts() {
+        let input = "ласка\n'\"👋";
+        for (kind, src) in [
+            ("js", "module.exports=s=>s+'!'"),
+            ("py", "def transform(s):\n return s+'!'"),
+        ] {
+            execute(kind, src.as_bytes(), "", true).unwrap();
+            assert_eq!(
+                execute(kind, src.as_bytes(), input, false).unwrap(),
+                format!("{input}!")
+            );
+        }
+        let tool = br#"import { tool } from "@opencode-ai/plugin"
+export default tool({ args:{n:tool.schema.number()}, async execute({n}){return String(n+1)} })"#;
+        assert_eq!(execute("js", tool, r#"{"n":7}"#, false).unwrap(), "8");
+        assert!(execute("js", tool, r#"{"n":"x"}"#, false).is_err());
+    }
+    #[test]
+    fn isolation() {
+        for (kind, src) in [
+            ("js", "export default ()=>fetch('https://example.invalid')"),
+            ("py", "def main(x):\n return open('secrets').read()"),
+            ("js", "function run(){while(true){}}"),
+            ("py", "def run(x):\n while True: pass"),
+        ] {
+            assert!(execute(kind, src.as_bytes(), "", false).is_err());
+        }
+    }
+}

@@ -37,8 +37,22 @@ test('Rune web bridge pairs two isolated clients and transfers a chat only after
     await b.evaluate(()=>api.transmit('', 'Tablet'))
     await a.waitForFunction(()=>events.name==='Tablet')
     assert.equal(await a.evaluate(()=>'in' in events),false)
+    for(const p of [a,b])await p.waitForFunction(()=>'sync-support' in events)
+    const deltas=[{data:'α'.repeat(512000)},{data:'β'.repeat(1024000)}]
+    await Promise.all([a,b].map((p,i)=>p.evaluate(data=>api.synchronize(JSON.stringify(data)),deltas[i])))
+    for(const [p,delta] of [[b,deltas[0]],[a,deltas[1]]]){
+      await p.waitForFunction(()=>events.sync)
+      assert.equal(await p.evaluate(data=>JSON.parse(events.sync).data===data,delta.data),true)
+      assert.equal(await p.evaluate(()=>'in' in events),false)
+    }
     const archive={version:1,chats:[{title:'Note',updated:1,messages:[{role:'user',content:'Зразок'.repeat(8000)}]}]}
-    await a.evaluate(data=>api.transmit(JSON.stringify(data)),archive)
+    await b.evaluate(()=>{delete events.sync})
+    await a.evaluate(data=>Promise.all([
+      api.transmit(JSON.stringify(data)), api.synchronize('{"ack":7}'), api.transmit('', 'Desktop')
+    ]),archive)
+    await b.waitForFunction(()=>events.name==='Desktop' && events.sync)
+    assert.deepEqual(await b.evaluate(()=>JSON.parse(events.sync)),{ack:7})
+    assert.equal(await b.evaluate(()=>'closed' in events),false)
     await b.waitForFunction(()=>events.in)
     assert.deepEqual(await b.evaluate(()=>JSON.parse(events.in)),archive)
     for(const p of [a,b])await p.evaluate(()=>api.disconnect())

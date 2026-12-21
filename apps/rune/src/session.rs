@@ -6,6 +6,8 @@ use std::cell::RefCell;
 #[derive(Serialize, Deserialize)]
 pub struct Session {
     #[serde(default)]
+    pub book: super::memory::Book,
+    #[serde(default)]
     pub browser: super::browser::Preferences,
     pub chats: Vec<Chat>,
     pub active: usize,
@@ -18,6 +20,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            book: Default::default(),
             browser: Default::default(),
             chats: vec![Chat::default()],
             active: 0,
@@ -131,7 +134,7 @@ impl State {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
-        let data = serde_json::json!({"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
+        let data = serde_json::json!({"book":self.book,"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
         if self
             .store
             .sessions
@@ -141,7 +144,8 @@ impl State {
             self.store.failed.set(true);
             return;
         }
-        self.store.draft(self.active, &self.edit.text)
+        self.store.draft(self.active, &self.edit.text);
+        self.sync_after_save();
     }
     pub fn delete_chat(&mut self, index: usize) {
         if self.chats.iter().any(|c| c.pending) || index >= self.chats.len() {
@@ -149,6 +153,7 @@ impl State {
         }
         self.chats[self.active].draft = self.edit.text.clone();
         self.library.close();
+        self.note_editor = Default::default();
         self.chats.remove(index);
         if self.chats.is_empty() {
             self.chats.push(Chat::default())
@@ -179,42 +184,79 @@ fn base() -> &'static str {
             .join("\n\n")
     })
 }
+#[cfg(test)]
 pub fn context(chat: &Chat, limit: usize) -> Result<Vec<Message>, String> {
+    with_tools(chat, "", "", limit)
+}
+pub fn with_tools(
+    chat: &Chat,
+    notes: &str,
+    tools: &str,
+    limit: usize,
+) -> Result<Vec<Message>, String> {
     let mut system = base().to_owned();
     system.push_str("\nThis conversation has text input and output. No file, browser or device actions are exposed here.");
-    super::library::instructions(&chat.skills, &mut system);
+    let Some(current) = chat.messages.last() else {
+        return Err("Empty request".into());
+    };
+    system.push_str(tools);
+    super::library::instructions(&chat.skills, &mut system, &current.content);
     if !chat.instructions.trim().is_empty() {
         system.push_str("\nUser preferences for this conversation (no permission changes)\n");
         system.push_str(&chat.instructions)
     }
-    let Some(current) = chat.messages.last() else {
-        return Err("Empty request".into());
-    };
-    let mut used = system.len() + current.content.len() + 100;
+    let mut used = system.len() + notes.len() + current.content.len() + 100;
     if used > limit {
         return Err(
             "The request exceeds this input window. Shorten it or select a larger window.".into(),
         );
     }
-    let mut first = chat.messages.len() - 1;
-    while first >= 2 {
-        let pair = &chat.messages[first - 2..first];
-        let cost = pair[0].content.len() + pair[1].content.len() + 80;
-        if used + cost > limit {
+    // Reserve space for the opening exchange only if the full request would
+    // overflow. Never move old user text or tool results to the system role.
+    let history = &chat.messages[..chat.messages.len() - 1];
+    let cost = |m: &Message| m.content.len() + 40;
+    let truncated = history.iter().map(cost).sum::<usize>() > limit - used;
+    let mut opening = Vec::new();
+    if truncated {
+        let note = "\nEarlier turns are omitted. The first exchange may be excerpted. Current corrections take precedence. Recover missing details before acting.";
+        if used + note.len() > limit {
+            return Err("Insufficient room for history notice. Shorten the request.".into());
+        }
+        system.push_str(note);
+        used += note.len();
+        if history.len() >= 2 && limit - used >= 1024 {
+            let per = ((limit - used) / 6).min(1536);
+            for msg in &history[..2] {
+                let mut saved = msg.clone();
+                if saved.content.len() > per {
+                    let end = saved.content.floor_char_boundary(per - 20);
+                    saved.content.truncate(end);
+                    saved.content.push_str(" [excerpt]");
+                }
+                used += cost(&saved);
+                opening.push(saved);
+            }
+        }
+    }
+    let mut first = history.len();
+    while first >= opening.len() + 2 {
+        let pair = history[first - 2..first].iter().map(cost).sum::<usize>();
+        if used + pair > limit {
             break;
         }
-        used += cost;
-        first -= 2
-    }
-    if first > 0 {
-        system.push_str("\nEarlier turns are omitted. Ask for missing details if needed.")
+        used += pair;
+        first -= 2;
     }
     let mut out = vec![Message {
         role: "system".into(),
         content: system,
     }];
     let mut seen = std::collections::HashMap::new();
-    for (i, msg) in chat.messages[first..].iter().enumerate() {
+    for (i, msg) in opening
+        .iter()
+        .chain(chat.messages[first..].iter())
+        .enumerate()
+    {
         if chat.savings && msg.role == "assistant" && msg.content.len() >= 256 {
             if let Some(n) = seen.get(&msg.content) {
                 out.push(Message {
@@ -228,6 +270,9 @@ pub fn context(chat: &Chat, limit: usize) -> Result<Vec<Message>, String> {
             seen.insert(&msg.content, i + 1);
         }
         out.push(msg.clone())
+    }
+    if !notes.is_empty() {
+        out.last_mut().unwrap().content.insert_str(0, notes);
     }
     Ok(out)
 }
@@ -259,6 +304,32 @@ mod tests {
         s.chats[1].pending = false;
         s.delete_chat(0);
         assert_eq!(s.active, 0);
+    }
+    #[test]
+    fn compact_preserves_goal_roles_recent_corrections_and_limit() {
+        let mut c = Chat::default();
+        for (role, content) in [
+            ("user", "Original requirement"),
+            ("assistant", "Initial plan"),
+            ("user", "large"),
+            ("assistant", &"深".repeat(100_000)),
+            ("user", "Updated constraint"),
+            ("assistant", "New plan"),
+            ("user", "continue"),
+        ] {
+            c.messages.push(Message {
+                role: role.into(),
+                content: content.into(),
+            })
+        }
+        let out = context(&c, 9000).unwrap();
+        assert_eq!(out.len(), 6);
+        assert_eq!(out[1].role, "user");
+        assert_eq!(out[1].content, "Original requirement");
+        assert_eq!(out[3].content, "Updated constraint");
+        assert!(!out[0].content.contains("Original requirement"));
+        assert!(out.iter().map(|m| m.content.len() + 40).sum::<usize>() <= 9000);
+        assert_eq!(out.last().unwrap().content, "continue");
     }
     #[test]
     fn long_context_keeps_whole_turns_and_user_text() {

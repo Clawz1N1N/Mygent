@@ -5,23 +5,21 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.InputType;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.webkit.*;
 import android.widget.*;
-import java.net.URI;
+import static local.mygent.app.RuneRoute.safe;
 
 /** A personal HTTPS view. No native message bridge, file chooser, or device permissions. */
 public final class RuneBrowser extends Activity {
     private WebView web;
     private static boolean isolated;
-
-    static boolean safe(String url) {
-        if (url == null || url.length() > 4096) return false;
-        try {
-            URI uri = URI.create(url);
-            return "https".equals(uri.getScheme()) && uri.getHost() != null && uri.getUserInfo() == null;
-        } catch (IllegalArgumentException e) { return false; }
-    }
+    private LinearLayout findBar;
+    private EditText query;
+    private TextView count;
 
     private void action(LinearLayout row, String label, Runnable run) {
         Button b = new Button(this);
@@ -31,6 +29,74 @@ public final class RuneBrowser extends Activity {
         b.setMinimumWidth(0);
         b.setOnClickListener(v -> run.run());
         row.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+    }
+
+    private void find() {
+        String value = query.getText().toString();
+        if (value.isEmpty()) {
+            web.clearMatches();
+            count.setText("");
+        } else web.findAllAsync(value);
+    }
+
+    private void dismissFind() {
+        findBar.setVisibility(View.GONE);
+        web.clearMatches();
+        query.clearFocus();
+        getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(query.getWindowToken(), 0);
+    }
+
+    private void addSearch(LinearLayout root) {
+        findBar = new LinearLayout(this);
+        findBar.setOrientation(LinearLayout.VERTICAL);
+        findBar.setVisibility(View.GONE);
+        LinearLayout top = new LinearLayout(this);
+        query = new EditText(this);
+        query.setSingleLine(true);
+        query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        query.setHint("Find on page");
+        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setOnEditorActionListener((field, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            find();
+            return true;
+        });
+        top.addView(query, new LinearLayout.LayoutParams(0, -2, 1));
+        count = new TextView(this);
+        count.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        top.addView(count);
+        findBar.addView(top);
+        LinearLayout controls = new LinearLayout(this);
+        action(controls, "Search", this::find);
+        action(controls, "Previous", () -> web.findNext(false));
+        action(controls, "Next", () -> web.findNext(true));
+        action(controls, "Done", this::dismissFind);
+        findBar.addView(controls);
+        root.addView(findBar);
+        web.setFindListener((i, n, done) -> {
+            if (done) count.setText(n == 0 ? "No results" : (i + 1) + " / " + n);
+        });
+    }
+
+    private void address() {
+        EditText url = new EditText(this);
+        url.setSingleLine(true);
+        url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        url.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        url.setText(web.getUrl());
+        url.selectAll();
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this)
+                .setTitle("HTTPS address").setView(url)
+                .setNegativeButton("Cancel", null).setPositiveButton("Go", null).show();
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String target = url.getText().toString().trim();
+            if (!target.contains(":")) target = "https://" + target;
+            if (!safe(target)) { url.setError("Use an HTTPS URL without credentials."); return; }
+            dialog.dismiss();
+            web.loadUrl(target);
+        });
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -43,6 +109,8 @@ public final class RuneBrowser extends Activity {
         LinearLayout row = new LinearLayout(this);
         TextView origin = new TextView(this);
         origin.setPadding(16, 12, 16, 12);
+        origin.setOnClickListener(v -> address());
+        origin.setTooltipText("Edit address");
         origin.setText(Uri.parse(start).getHost());
         if (!isolated) {
             WebView.setDataDirectorySuffix("sites");
@@ -66,12 +134,24 @@ public final class RuneBrowser extends Activity {
             @Override public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
                 if (!safe(url)) { v.stopLoading(); finish(); return; }
                 origin.setText(Uri.parse(url).getAuthority());
+                if (findBar.getVisibility() == View.VISIBLE) dismissFind();
+            }
+            @Override public void onPageFinished(WebView v, String url) {
+                if (safe(v.getUrl())) origin.setText(Uri.parse(v.getUrl()).getAuthority());
             }
         });
         action(row, "Back", () -> { if (web.canGoBack()) web.goBack(); else finish(); });
         action(row, "Next", () -> { if (web.canGoForward()) web.goForward(); });
         action(row, "Reload", web::reload);
-        action(row, "External", () -> {
+        action(row, "Find", () -> {
+            findBar.setVisibility(View.VISIBLE);
+            query.requestFocus();
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                    .showSoftInput(query, 0);
+        });
+        LinearLayout location = new LinearLayout(this);
+        location.addView(origin, new LinearLayout.LayoutParams(0, -2, 2));
+        action(location, "External", () -> {
             String url = web.getUrl();
             if (!safe(url)) return;
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
@@ -81,10 +161,28 @@ public final class RuneBrowser extends Activity {
         });
         action(row, "Close", this::finish);
         root.addView(row);
-        root.addView(origin);
+        root.addView(location);
+        addSearch(root);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
+        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+                    if (findBar.getVisibility() == View.VISIBLE) dismissFind();
+                    else if (web.canGoBack()) web.goBack();
+                    else finish();
+                });
         if (state == null || web.restoreState(state) == null) web.loadUrl(start);
+        else if (safe(web.getUrl())) origin.setText(Uri.parse(web.getUrl()).getAuthority());
+    }
+
+    @Override protected void onPause() {
+        if (web != null) web.onPause();
+        super.onPause();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (web != null) web.onResume();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {

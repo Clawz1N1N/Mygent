@@ -1,0 +1,697 @@
+//! Session-scoped replication. Never deserialize wire data into executable settings.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::collections::HashSet;
+
+type Fingerprint = [u8; 32];
+#[derive(Default, Serialize, Deserialize, Clone, Copy)]
+#[serde(deny_unknown_fields)]
+struct Selection {
+    generation: u32,
+    chats: bool,
+    browser: bool,
+    #[serde(default)]
+    scripts: bool,
+    #[serde(default)]
+    memory: bool,
+}
+#[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Display {
+    dark: bool,
+    engine: usize,
+    always: bool,
+}
+impl Display {
+    fn read(s: &State) -> Self {
+        Self {
+            dark: s.dark,
+            engine: s.browser.prefs.engine,
+            always: s.browser.prefs.always,
+        }
+    }
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Settings {
+    revision: u64,
+    display: Display,
+    bookmarks: Vec<String>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", deny_unknown_fields)]
+enum Packet {
+    Select {
+        scope: Selection,
+    },
+    Changes {
+        from: u32,
+        to: u32,
+        seq: u64,
+        chats: Vec<Record>,
+        #[serde(default)]
+        scripts: Vec<scripts::Shared>,
+        #[serde(default)]
+        notes: Vec<memory::Note>,
+        browser: Option<Settings>,
+    },
+    Saved {
+        seq: u64,
+    },
+}
+#[derive(Default)]
+pub(super) struct Mirror {
+    pub available: bool,
+    pub inviter: bool,
+    local: Selection,
+    remote: Selection,
+    sent: u64,
+    received: u64,
+    pending: Option<u64>,
+    known: HashSet<Fingerprint>,
+    notes: HashSet<memory::Note>,
+    tools: HashSet<(String, String)>,
+    links: HashSet<String>,
+    display: Option<Display>,
+    revision: u64,
+    branches: usize,
+    skipped: usize,
+}
+impl Mirror {
+    fn chats(&self) -> bool {
+        self.local.chats && self.remote.chats
+    }
+    fn memory(&self) -> bool {
+        self.local.memory && self.remote.memory
+    }
+    fn scripts(&self) -> bool {
+        self.local.scripts && self.remote.scripts
+    }
+    fn browser(&self) -> bool {
+        self.local.browser && self.remote.browser
+    }
+    fn reset(&mut self) {
+        self.pending = None;
+        self.skipped = 0;
+        self.known.clear();
+        self.tools.clear();
+        self.notes.clear();
+        self.links.clear();
+        self.display = None;
+        self.revision = 0;
+    }
+}
+fn digest(project: &str, messages: &[Message]) -> Fingerprint {
+    let mut h = Sha256::new();
+    for field in std::iter::once(project).chain(messages.iter().map(|m| m.content.as_str())) {
+        h.update((field.len() as u64).to_be_bytes());
+        h.update(field.as_bytes());
+    }
+    h.finalize().into()
+}
+fn prefix(a: &Chat, b: &Chat) -> bool {
+    a.project == b.project
+        && a.messages.len() <= b.messages.len()
+        && a.messages
+            .iter()
+            .zip(&b.messages)
+            .all(|(x, y)| x.role == y.role && x.content == y.content)
+}
+// Only add turns to an unambiguous common history. Keep branches independent
+// when a local reply is running or two devices worked from the same turn.
+fn merge(chats: &mut Vec<Chat>, incoming: Chat) -> bool {
+    let mut matches = None;
+    let mut fork = false;
+    for (i, c) in chats.iter().enumerate() {
+        if c.messages.len() < 2 || c.project != incoming.project {
+            continue;
+        }
+        if prefix(&incoming, c) {
+            return false;
+        }
+        if c.messages[..2]
+            .iter()
+            .zip(&incoming.messages)
+            .all(|(x, y)| x.content == y.content)
+        {
+            fork = true;
+            if !c.pending
+                && prefix(c, &incoming)
+                && matches.is_none_or(|(_, n)| n < c.messages.len())
+            {
+                matches = Some((i, c.messages.len()));
+            }
+        }
+    }
+    if let Some((index, count)) = matches {
+        let current = &mut chats[index];
+        current.authors.resize(count / 2, "Local".into());
+        current
+            .authors
+            .resize(incoming.messages.len() / 2, "Synced".into());
+        current
+            .messages
+            .extend(incoming.messages.into_iter().skip(count));
+        return false;
+    }
+    chats.push(incoming);
+    fork
+}
+
+impl State {
+    pub(crate) fn sync_after_save(&mut self) {
+        if !self.devices.ready
+            || !self.devices.mirror.available
+            || self.devices.mirror.pending.is_some()
+        {
+            return;
+        }
+        let display = Display::read(self);
+        let d = &mut self.devices;
+        let m = &mut d.mirror;
+        let mut budget = MAX - 1024;
+        let browser = if m.browser() {
+            let changed = m.display.as_ref() != Some(&display);
+            if changed {
+                m.display = Some(display.clone());
+                m.revision += 1;
+            }
+            let bookmarks: Vec<_> = self
+                .browser
+                .prefs
+                .bookmarks
+                .iter()
+                .filter(|v| m.links.insert((*v).clone()))
+                .cloned()
+                .collect();
+            if changed || !bookmarks.is_empty() {
+                let settings = Settings {
+                    revision: m.revision,
+                    display,
+                    bookmarks,
+                };
+                budget -= serde_json::to_vec(&settings).unwrap().len();
+                Some(settings)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let scripts = if m.scripts() {
+            let list = self.scripts.exports(&mut m.tools);
+            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
+            list
+        } else {
+            vec![]
+        };
+        let notes = if m.memory() {
+            let list = self.book.exports(&mut m.notes);
+            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
+            list
+        } else {
+            vec![]
+        };
+        let mut chats = Vec::new();
+        if m.chats() {
+            for c in &self.chats {
+                if c.pending || c.messages.is_empty() {
+                    continue;
+                }
+                let id = digest(&c.project, &c.messages);
+                if m.known.contains(&id) {
+                    continue;
+                }
+                if m.known.len() >= 16384 {
+                    self.sync_error("Session limit reached. Reconnect to sync again.");
+                    return;
+                }
+                let record = Record {
+                    title: String::new(),
+                    updated: 0,
+                    project: c.project.clone(),
+                    messages: c.messages.clone(),
+                };
+                let size = serde_json::to_vec(&record).unwrap().len() + 1;
+                if size > MAX - 1024 || !valid_record(&record) {
+                    m.skipped += 1;
+                    m.known.insert(id);
+                    continue;
+                }
+                if chats.len() >= 500 || size > budget {
+                    break;
+                }
+                budget -= size;
+                m.known.insert(id);
+                chats.push(record)
+            }
+        }
+        if chats.is_empty() && browser.is_none() && scripts.is_empty() && notes.is_empty() {
+            return;
+        }
+        m.sent += 1;
+        m.pending = Some(m.sent);
+        let packet = Packet::Changes {
+            from: m.local.generation,
+            to: m.remote.generation,
+            seq: m.sent,
+            chats,
+            scripts,
+            notes,
+            browser,
+        };
+        self.send_sync(packet);
+    }
+    fn sync_error(&mut self, text: &str) {
+        self.devices.end();
+        self.devices.status = text.into();
+    }
+    fn send_sync(&mut self, packet: Packet) {
+        let bytes = serde_json::to_vec(&packet).unwrap();
+        if bytes.len() >= MAX || !self.devices.enqueue(Command::Sync(bytes)) {
+            self.sync_error("Sync interrupted. Pair again to reconcile local changes.")
+        }
+    }
+    fn toggle_sync(&mut self, browser: bool) {
+        self.toggle_scope(if browser { "browser" } else { "chats" })
+    }
+    fn toggle_scope(&mut self, scope: &str) {
+        if !self.devices.ready || !self.devices.mirror.available {
+            return;
+        }
+        if self.store.failed.get() {
+            self.sync_error("Local storage unavailable. Fix it before syncing.");
+            return;
+        }
+        let m = &mut self.devices.mirror;
+        m.local.generation += 1;
+        if scope == "memory" {
+            m.local.memory ^= true
+        } else if scope == "scripts" {
+            m.local.scripts ^= true
+        } else if scope == "browser" {
+            m.local.browser ^= true
+        } else {
+            m.local.chats ^= true
+        }
+        m.reset();
+        let scope = m.local;
+        self.send_sync(Packet::Select { scope });
+        self.sync_after_save();
+    }
+    pub(super) fn peer_event(&mut self, event: Event) {
+        let Event::Sync(bytes) = event else {
+            self.devices.event(event);
+            return;
+        };
+        if !self.devices.ready || !self.devices.mirror.available {
+            return;
+        }
+        if bytes.len() >= MAX
+            || serde_json::from_slice(&bytes)
+                .ok()
+                .is_none_or(|packet| self.apply_packet(packet).is_err())
+        {
+            self.sync_error("Sync paused. Invalid data or local storage unavailable.")
+        }
+    }
+}
+
+impl State {
+    fn apply_packet(&mut self, packet: Packet) -> Result<(), ()> {
+        let m = &mut self.devices.mirror;
+        match packet {
+            Packet::Select { scope } => {
+                if scope.generation <= m.remote.generation {
+                    return Ok(());
+                }
+                m.remote = scope;
+                m.reset();
+                self.sync_after_save();
+            }
+            Packet::Saved { seq } => {
+                if m.pending == Some(seq) {
+                    m.pending = None;
+                    self.sync_after_save();
+                }
+            }
+            Packet::Changes {
+                from,
+                to,
+                seq,
+                chats,
+                scripts,
+                notes,
+                browser,
+            } => {
+                if from != m.remote.generation || to != m.local.generation || seq <= m.received {
+                    return Ok(());
+                }
+                if (chats.is_empty() && browser.is_none() && scripts.is_empty() && notes.is_empty())
+                    || !notes.is_empty() && !m.memory()
+                    || !scripts.is_empty() && !m.scripts()
+                    || !chats.is_empty() && !m.chats()
+                    || browser.is_some() && !m.browser()
+                    || chats.len() > 500
+                    || self.store.failed.get()
+                    || m.known.len() + chats.len() > 16384
+                {
+                    return Err(());
+                }
+                let incoming = checked_chats(chats).map_err(|_| ())?;
+                if let Some(settings) = &browser {
+                    if settings.revision == 0
+                        || settings.revision > 1_000_000_000
+                        || settings.display.engine >= browser::ENGINES.len()
+                        || settings.bookmarks.len() > 128
+                        || settings
+                            .bookmarks
+                            .iter()
+                            .any(|url| browser::checked(url).is_none())
+                    {
+                        return Err(());
+                    }
+                    let fresh: HashSet<_> = settings
+                        .bookmarks
+                        .iter()
+                        .filter(|u| !m.links.contains(*u))
+                        .collect();
+                    if m.links.len() + fresh.len() > 4096 {
+                        return Err(());
+                    }
+                }
+                let received = self.book.stage(notes)?;
+                if !scripts.is_empty() {
+                    self.scripts.stage(scripts)?
+                }
+                self.book.receive(received);
+                if let Some(settings) = browser {
+                    // The inviter wins concurrent edits. Later local changes
+                    // advance the revision on either side without wall clocks.
+                    if settings.revision > m.revision
+                        || settings.revision == m.revision && !m.inviter
+                    {
+                        m.revision = settings.revision;
+                        self.dark = settings.display.dark;
+                        self.browser.prefs.engine = settings.display.engine;
+                        self.browser.prefs.always = settings.display.always;
+                        m.display = Some(settings.display);
+                    }
+                    for url in settings.bookmarks {
+                        m.links.insert(url.clone());
+                        if self.browser.prefs.bookmarks.contains(&url) {
+                            continue;
+                        }
+                        if self.browser.prefs.bookmarks.len() < 128 {
+                            self.browser.prefs.bookmarks.push(url)
+                        } else {
+                            m.skipped += 1
+                        }
+                    }
+                }
+                for chat in incoming {
+                    let id = digest(&chat.project, &chat.messages);
+                    if m.known.insert(id) && merge(&mut self.chats, chat) {
+                        m.branches += 1
+                    }
+                }
+                m.received = seq;
+                self.save();
+                if self.store.failed.get() {
+                    return Err(());
+                }
+                if self.devices.ready {
+                    self.send_sync(Packet::Saved { seq })
+                }
+            }
+        }
+        Ok(())
+    }
+}
+pub(super) fn view(s: &State) -> El {
+    let m = &s.devices.mirror;
+    let label = |v: &str| text(v.to_owned()).wrap().color(tok::theme(s.dark).text);
+    let mut body=col().w_full().gap(8.)
+        .child(label("Automatic sync · this connection only"))
+        .child(label("Enable matching options on both devices. Completed chats include project names and private messages. Browser sync shares full saved URLs, search engine, bookmark bar and theme. Deletions stay local."))
+        .child(button("sync-chats",if m.local.chats{"Stop chat sync"}else{"Sync all chats"},m.local.chats,s.dark,|s|s.toggle_sync(false)))
+        .child(button("sync-browser",if m.local.browser{"Stop browser sync"}else{"Sync bookmarks & appearance"},m.local.browser,s.dark,|s|s.toggle_sync(true)));
+    body=body.child(label("Script sync shares installed source files, including any private text inside them. Incoming files require review and separate activation."))
+        .child(button("sync-tools",if m.local.scripts{"Stop script sync"}else{"Share installed scripts"},m.local.scripts,s.dark,|s|s.toggle_scope("scripts")));
+    body=body.child(label("Share all saved profile and project notes. Private chat notes stay here. Review incoming notes in Memory before use."))
+        .child(button("sync-memory",if m.local.memory{"Stop memory sync"}else{"Share profile & project notes"},m.local.memory,s.dark,|s|s.toggle_scope("memory")));
+    if s.book.waiting() > 0 {
+        body = body.child(button(
+            "received-notes",
+            &format!("Review {} incoming notes", s.book.waiting()),
+            false,
+            s.dark,
+            |s| {
+                s.devices.open = false;
+                s.history = false;
+                s.settings = false;
+                s.note_editor.open = true;
+            },
+        ));
+    }
+    if s.scripts.waiting() > 0 {
+        body = body.child(button(
+            "received-scripts",
+            &format!("Review {} received tools", s.scripts.waiting()),
+            false,
+            s.dark,
+            |s| {
+                s.devices.open = false;
+                s.open_scripts()
+            },
+        ));
+    }
+    for (what, local, remote) in [
+        ("Memory", m.local.memory, m.remote.memory),
+        ("Scripts", m.local.scripts, m.remote.scripts),
+        ("Chats", m.local.chats, m.remote.chats),
+        ("Browser", m.local.browser, m.remote.browser),
+    ] {
+        let status = match (local, remote) {
+            (true, true) => "Active",
+            (true, false) => "Waiting for the other device",
+            (false, true) => "Requested by the other device",
+            _ => continue,
+        };
+        body = body.child(label(&format!("{what} · {status}")))
+    }
+    if m.chats() || m.browser() || m.scripts() || m.memory() {
+        body = body.child(label(if m.pending.is_some() {
+            "Waiting for save confirmation…"
+        } else {
+            "Watching for saved changes"
+        }));
+        if m.branches > 0 {
+            body = body.child(label(&format!(
+                "{} conflicting histories kept separately.",
+                m.branches
+            )))
+        }
+        if m.skipped > 0 {
+            body = body.child(label(&format!(
+                "{} items skipped due to format or size limits.",
+                m.skipped
+            )))
+        }
+    }
+    body
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::sync::mpsc::{self, Receiver};
+    fn turn(chat: &mut Chat, text: &str) {
+        for role in ["user", "assistant"] {
+            chat.messages.push(Message {
+                role: role.into(),
+                content: text.into(),
+            })
+        }
+        chat.authors.push("Personal model".into());
+    }
+    fn connected(s: &mut State, leader: bool) -> Receiver<Command> {
+        let (tx, rx) = mpsc::sync_channel(8);
+        s.devices.tx = Some(tx);
+        s.devices.ready = true;
+        s.devices.mirror.inviter = leader;
+        s.peer_event(Event::SupportsSync);
+        rx
+    }
+    fn drain(a: &mut State, b: &mut State, ar: &Receiver<Command>, br: &Receiver<Command>) {
+        for _ in 0..32 {
+            let mut progress = false;
+            if let Ok(Command::Sync(data)) = ar.try_recv() {
+                b.peer_event(Event::Sync(data));
+                progress = true;
+            }
+            if let Ok(Command::Sync(data)) = br.try_recv() {
+                a.peer_event(Event::Sync(data));
+                progress = true;
+            }
+            assert!(a.devices.ready && b.devices.ready);
+            if !progress {
+                assert!(a.devices.mirror.pending.is_none() && b.devices.mirror.pending.is_none());
+                return;
+            }
+        }
+        panic!("unexpected sync echo")
+    }
+    #[test]
+    fn staged_scripts_need_separate_consent_and_never_auto_enable() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        a.scripts.fixture();
+        assert!(!a.scripts.rules().is_empty());
+        a.toggle_scope("scripts");
+        b.toggle_sync(false);
+        drain(a, b, &ar, &br);
+        assert_eq!(b.scripts.waiting(), 0);
+        b.toggle_scope("scripts");
+        drain(a, b, &ar, &br);
+        assert_eq!(b.scripts.waiting(), 1);
+        assert!(b.scripts.rules().is_empty());
+        b.save();
+        a.save();
+        drain(a, b, &ar, &br);
+        assert_eq!(a.scripts.waiting(), 0);
+        assert_eq!(b.scripts.waiting(), 1);
+    }
+    #[test]
+    fn both_opt_in_before_changes_and_pending_drafts_are_private() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        a.devices.open = true;
+        a.edit = TextEdit::new("private draft");
+        a.chats[0].project = "shared".into();
+        a.chats[0].instructions = "private instructions".into();
+        a.browser.prefs.bookmarks = vec!["https://example.test/private".into()];
+        turn(&mut a.chats[0], "hello");
+        a.toggle_sync(false);
+        drain(a, b, &ar, &br);
+        assert!(b.chats[0].messages.is_empty() && b.chats.len() == 1);
+        b.toggle_sync(false);
+        drain(a, b, &ar, &br);
+        assert_eq!(b.chats.len(), 2);
+        assert_eq!(b.chats[1].project, "shared");
+        assert!(b.chats[1].instructions.is_empty() && b.chats[1].draft.is_empty());
+        assert!(b.browser.prefs.bookmarks.is_empty());
+        turn(&mut b.chats[1], "new");
+        b.save();
+        drain(a, b, &ar, &br);
+        assert_eq!(a.chats.len(), 1);
+        assert_eq!(a.chats[0].messages.len(), 4);
+        assert_eq!(a.chats[0].draft, "private draft");
+        assert_eq!(a.edit.text, "private draft");
+        // Each writer completes a different branch before delivery.
+        turn(&mut b.chats[1], "second");
+        turn(&mut a.chats[0], "first");
+        a.save();
+        b.save();
+        drain(a, b, &ar, &br);
+        assert_eq!((a.chats.len(), b.chats.len()), (2, 3));
+        assert_eq!(a.devices.mirror.branches, 1);
+        assert_eq!(b.devices.mirror.branches, 1);
+        a.chats[0].pending = true;
+        turn(&mut a.chats[0], "not finished");
+        a.save();
+        assert!(ar.try_recv().is_err());
+        a.chats[0].pending = false;
+        a.save();
+        let Command::Sync(bytes) = ar.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(!String::from_utf8_lossy(&bytes).contains("private"));
+        b.toggle_sync(false);
+        b.peer_event(Event::Sync(bytes));
+        assert!(!b.chats.iter().any(|c| c.messages.len() > 6));
+        drain(a, b, &ar, &br);
+        x.frame(0.);
+        assert!(x.find("sync-chats").is_some());
+    }
+    #[test]
+    fn memory_review_is_local_and_independent() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        a.book = serde_json::from_str(r#"{"notes":[{"project":null,"text":"shared"}],"inbox":[]}"#)
+            .unwrap();
+        a.chats[0].notes.push("private".into());
+        a.toggle_scope("memory");
+        b.toggle_scope("chats");
+        drain(a, b, &ar, &br);
+        assert_eq!(b.book.waiting(), 0);
+        b.toggle_scope("memory");
+        drain(a, b, &ar, &br);
+        assert_eq!(b.book.waiting(), 1);
+        b.chats[0].recall = true;
+        assert!(b.book.context(&b.chats[0]).is_empty());
+        let stored = b.store.restore().book;
+        assert_eq!(stored.waiting(), 1);
+        assert!(!serde_json::to_string(&stored).unwrap().contains("private"));
+    }
+    #[test]
+    fn browser_sync_is_independent_and_concurrent_edits_converge() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        turn(&mut a.chats[0], "sensitive");
+        a.dark = false;
+        b.dark = true;
+        a.browser.prefs.bookmarks = vec!["https://first.test/".into()];
+        b.browser.prefs.bookmarks = vec!["https://second.test/".into()];
+        a.toggle_sync(true);
+        b.toggle_sync(true);
+        drain(a, b, &ar, &br);
+        assert!(!a.dark && !b.dark);
+        assert!(b.chats[0].messages.is_empty() && b.chats.len() == 1);
+        assert_eq!(
+            (
+                a.browser.prefs.bookmarks.len(),
+                b.browser.prefs.bookmarks.len()
+            ),
+            (2, 2)
+        );
+        b.browser.prefs.always = true;
+        b.save();
+        drain(a, b, &ar, &br);
+        assert!(a.browser.prefs.always);
+        a.browser.prefs.engine = 1;
+        b.browser.prefs.engine = 2;
+        a.save();
+        b.save();
+        drain(a, b, &ar, &br);
+        assert_eq!((a.browser.prefs.engine, b.browser.prefs.engine), (1, 1));
+        let invalid = Packet::Changes {
+            from: 1,
+            to: 1,
+            seq: 5,
+            chats: vec![],
+            scripts: vec![],
+            notes: vec![],
+            browser: Some(Settings {
+                revision: 9,
+                display: Display::read(a),
+                bookmarks: vec!["javascript:void(0)".into()],
+            }),
+        };
+        b.peer_event(Event::Sync(serde_json::to_vec(&invalid).unwrap()));
+        assert!(!b.devices.ready);
+        assert_eq!(b.browser.prefs.bookmarks.len(), 2);
+    }
+}

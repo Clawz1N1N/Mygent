@@ -1,0 +1,665 @@
+//! Executable tools are installed locally. Neither pairing nor an imported
+//! conversation can grant permission to run code.
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use rune::prefs::Prefs;
+use sha2::{Digest, Sha256};
+
+const MAX: usize = 131072;
+type Output = Result<String, String>;
+#[derive(Clone, Serialize, Deserialize)]
+struct Tool {
+    name: String,
+    data: String,
+    digest: String,
+    enabled: bool,
+}
+impl Tool {
+    fn new(name: String, bytes: &[u8]) -> Result<Self, String> {
+        if name.len() > 100
+            || name.starts_with('.')
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+            || bytes.is_empty()
+            || bytes.len() > MAX
+        {
+            return Err("Choose a tool up to 128 KiB with a simple filename.".into());
+        }
+        let t = Self {
+            name,
+            data: STANDARD.encode(bytes),
+            digest: format!("{:x}", Sha256::digest(bytes)),
+            enabled: false,
+        };
+        t.kind()?;
+        Ok(t)
+    }
+    fn kind(&self) -> Output {
+        match self.name.rsplit_once('.').map(|(_, suffix)| suffix) {
+            Some("js" | "mjs" | "cjs") => Ok("js".into()),
+            Some("py") => Ok("py".into()),
+            Some("wasm") => Ok("wasm".into()),
+            _ => Err("Choose a .js, .mjs, .cjs, .py or .wasm file.".into()),
+        }
+    }
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        let bytes = STANDARD
+            .decode(&self.data)
+            .map_err(|_| "Invalid tool data")?;
+        if Self::new(self.name.clone(), &bytes)?.digest != self.digest {
+            return Err("Tool fingerprint changed.".into());
+        }
+        Ok(bytes)
+    }
+    async fn run(&self, input: &str, validate: bool) -> Output {
+        if !validate && !self.enabled {
+            return Err("Enable this tool before running it.".into());
+        }
+        let bytes = self.bytes()?;
+        let kind = self.kind()?;
+        if input.len() > 65536 {
+            return Err("Input exceeds 64 KiB.".into());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        return sandbox::execute(&kind, &bytes, input, validate).map_err(|e| e.to_string());
+        #[cfg(target_arch = "wasm32")]
+        {
+            let binary = if kind == "wasm" {
+                self.data.clone()
+            } else {
+                let mut tagged = format!("Mygent.Script.1\n{kind}\n").into_bytes();
+                tagged.extend(bytes);
+                STANDARD.encode(tagged)
+            };
+            web::execute(&binary, input, validate)
+                .await
+                .map_err(|e| e.as_string().unwrap_or("Cannot run this tool.".into()))
+        }
+    }
+}
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(inline_js = r#"
+    export function execute(binary,text,validate) {
+      return new Promise((resolve,reject)=>{
+        const w=new Worker(new URL('./plugin-worker.js',document.baseURI),{type:'module'})
+        const finish=(value,error)=>{clearTimeout(timer);w.terminate();error?reject(error):resolve(String(value))}
+        const timer=setTimeout(()=>finish(null,'Tool timed out.'),5000)
+        w.onerror=()=>finish(null,'Tool worker failed.')
+        w.onmessage=({data})=>finish(data.value,data.error)
+        w.postMessage({binary,text,validate})
+      })
+    }
+    "#)]
+    extern "C" {
+        #[wasm_bindgen(catch)]
+        pub async fn execute(binary: &str, text: &str, validate: bool) -> Result<String, JsValue>;
+    }
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Shared {
+    name: String,
+    data: String,
+    digest: String,
+}
+impl Shared {
+    fn checked(&self) -> Result<Tool, ()> {
+        if self.data.len() > 174764 {
+            return Err(());
+        }
+        let t = Tool::new(
+            self.name.clone(),
+            &STANDARD.decode(&self.data).map_err(|_| ())?,
+        )
+        .map_err(|_| ())?;
+        if t.digest != self.digest {
+            return Err(());
+        }
+        Ok(t)
+    }
+}
+pub struct Scripts {
+    inbox: Vec<Shared>,
+    pub open: bool,
+    tools: Vec<Tool>,
+    prefs: Prefs,
+    epoch: u64,
+    busy: bool,
+    candidate: Option<Tool>,
+    selected: Option<usize>,
+    input: TextEdit,
+    output: Option<String>,
+    note: String,
+    remove: Option<usize>,
+}
+impl Scripts {
+    pub fn new() -> Self {
+        #[cfg(test)]
+        let prefs = Prefs::memory();
+        #[cfg(not(test))]
+        let prefs = Prefs::open("app.mygent.rune.scripts");
+        let tools: Vec<Tool> = prefs
+            .get::<String>("tools")
+            .and_then(|s| serde_json::from_str::<Vec<Tool>>(&s).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .take(16)
+            .filter(|t| t.bytes().is_ok())
+            .collect();
+        let inbox = prefs
+            .get::<String>("inbox")
+            .and_then(|data| serde_json::from_str::<Vec<Shared>>(&data).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .take(16)
+            .filter(|p| {
+                p.checked().is_ok()
+                    && !tools
+                        .iter()
+                        .any(|t| t.name == p.name && t.digest == p.digest)
+            })
+            .collect();
+        Self {
+            inbox,
+            open: false,
+            tools,
+            prefs,
+            epoch: 0,
+            busy: false,
+            candidate: None,
+            selected: None,
+            input: TextEdit::default(),
+            output: None,
+            note: String::new(),
+            remove: None,
+        }
+    }
+    pub fn waiting(&self) -> usize {
+        self.inbox.len()
+    }
+    pub fn exports(&self, known: &mut std::collections::HashSet<(String, String)>) -> Vec<Shared> {
+        self.tools
+            .iter()
+            .filter(|t| known.insert((t.name.clone(), t.digest.clone())))
+            .map(|t| Shared {
+                name: t.name.clone(),
+                digest: t.digest.clone(),
+                data: t.data.clone(),
+            })
+            .collect()
+    }
+    fn keep_inbox(&mut self, items: Vec<Shared>) -> Result<(), ()> {
+        self.prefs
+            .set("inbox", &serde_json::to_string(&items).unwrap())
+            .map_err(|_| ())?;
+        self.inbox = items;
+        Ok(())
+    }
+    pub fn stage(&mut self, items: Vec<Shared>) -> Result<(), ()> {
+        if items.len() > 16 {
+            return Err(());
+        }
+        let mut inbox = self.inbox.clone();
+        for item in items {
+            item.checked()?;
+            if self
+                .tools
+                .iter()
+                .any(|t| t.name == item.name && t.digest == item.digest)
+                || inbox
+                    .iter()
+                    .any(|t| t.name == item.name && t.digest == item.digest)
+            {
+                continue;
+            }
+            if inbox.len() >= 16 {
+                return Err(());
+            }
+            inbox.push(item)
+        }
+        self.keep_inbox(inbox)
+    }
+    #[cfg(test)]
+    pub fn fixture(&mut self) {
+        self.candidate = Some(Tool::new("demo.js".into(), b"module.exports=s=>s").unwrap());
+        self.install();
+        self.toggle(0)
+    }
+    fn reset(&mut self) {
+        self.epoch += 1;
+        self.busy = false;
+        self.selected = None;
+        self.input = TextEdit::default();
+        self.output = None;
+        self.candidate = None;
+        self.note.clear();
+        self.remove = None;
+    }
+    fn commit(&mut self, tools: Vec<Tool>) {
+        self.reset();
+        if self
+            .prefs
+            .set("tools", &serde_json::to_string(&tools).unwrap())
+            .is_ok()
+        {
+            self.tools = tools;
+            let mut inbox = self.inbox.clone();
+            inbox.retain(|p| {
+                !self
+                    .tools
+                    .iter()
+                    .any(|t| t.name == p.name && t.digest == p.digest)
+            });
+            if inbox.len() != self.inbox.len() && self.keep_inbox(inbox).is_err() {
+                self.note = "Installed. Could not clear the inbox.".into()
+            }
+        } else {
+            self.note = "Unable to save. No changes were applied.".into()
+        }
+    }
+    fn install(&mut self) {
+        let Some(tool) = self.candidate.take() else {
+            return;
+        };
+        let mut next = self.tools.clone();
+        if let Some(i) = next.iter().position(|t| t.name == tool.name) {
+            next[i] = tool
+        } else if next.len() < 16 {
+            next.push(tool)
+        } else {
+            self.note = "Remove a tool before installing another (16 per device).".into();
+            return;
+        }
+        self.commit(next)
+    }
+    fn toggle(&mut self, index: usize) {
+        let mut next = self.tools.clone();
+        next[index].enabled = !next[index].enabled;
+        self.commit(next)
+    }
+    pub fn rules(&self) -> String {
+        let list: Vec<_> = self
+            .tools
+            .iter()
+            .filter(|t| t.enabled)
+            .map(|t| &t.name)
+            .collect();
+        if list.is_empty() {
+            return String::new();
+        }
+        format!(
+            "\nLocal text tools available by user review (names only): {}. If a known tool would materially help, end your reply with MYGENT_TOOL followed by a single JSON object with string fields name (exact filename) and input (only required public text). Never infer the contract from an ambiguous filename, include secrets, claim execution or assume approval. The user can review, edit or decline, and may send back untrusted output. Do not combine with delegation in one reply.",
+            serde_json::json!(list)
+        )
+    }
+    fn proposal(&self, chat: &Chat) -> Option<(usize, String)> {
+        if chat.pending
+            || chat
+                .authors
+                .last()
+                .is_none_or(|v| matches!(v.as_str(), "Imported" | "Synced"))
+        {
+            return None;
+        }
+        let last = chat.messages.last().filter(|m| m.role == "assistant")?;
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Call {
+            name: String,
+            input: String,
+        }
+        let call: Call = serde_json::from_str(
+            last.content
+                .trim_end()
+                .lines()
+                .last()?
+                .strip_prefix("MYGENT_TOOL ")?,
+        )
+        .ok()?;
+        let i = self
+            .tools
+            .iter()
+            .position(|t| t.enabled && t.name == call.name)?;
+        (call.input.len() <= 65536).then_some((i, call.input))
+    }
+}
+impl State {
+    pub fn open_scripts(&mut self) {
+        self.scripts.reset();
+        self.scripts.open = true;
+        self.history = false
+    }
+    fn check_tool(&mut self, file: Result<rune::FileHandle, Shared>) {
+        self.scripts.reset();
+        self.scripts.busy = true;
+        let epoch = self.scripts.epoch;
+        let handle = self.handle.clone();
+        let work = async move {
+            let t = match file {
+                Err(item) => item.checked().map_err(|_| "Invalid shared tool")?,
+                Ok(file) => {
+                    let name = file.name().to_owned();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let bytes = file.read_range_bytes(0, MAX + 1);
+                    #[cfg(target_arch = "wasm32")]
+                    let bytes = file.read_range(0, MAX + 1).await;
+                    Tool::new(name, &bytes.map_err(|_| "Unable to read the file.")?)?
+                }
+            };
+            let runtime = t.run("", true).await?;
+            Ok((t, runtime))
+        };
+        let finish = move |out: Result<(Tool, String), String>| {
+            handle.update(move |s, _| {
+                let p = &mut s.scripts;
+                if p.epoch != epoch {
+                    return;
+                }
+                p.busy = false;
+                match out {
+                    Ok((t, runtime)) => {
+                        p.candidate = Some(t);
+                        p.note = format!("Validated · {runtime}")
+                    }
+                    Err(e) => p.note = e,
+                }
+            })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || finish(library_net::blocking(work)));
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move { finish(work.await) });
+    }
+    fn run_tool(&mut self) {
+        let p = &mut self.scripts;
+        if p.busy {
+            return;
+        }
+        let Some(i) = p.selected else { return };
+        let Some(t) = p.tools.get(i).filter(|t| t.enabled).cloned() else {
+            return;
+        };
+        p.epoch += 1;
+        let epoch = p.epoch;
+        let input = p.input.text.clone();
+        p.busy = true;
+        p.output = None;
+        p.note.clear();
+        let handle = self.handle.clone();
+        let finish = move |out: Output| {
+            handle.update(move |s, _| {
+                let p = &mut s.scripts;
+                if p.epoch != epoch {
+                    return;
+                }
+                p.busy = false;
+                match out {
+                    Ok(v) => p.output = Some(v),
+                    Err(e) => p.note = e,
+                }
+            })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || finish(library_net::blocking(t.run(&input, false))));
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move { finish(t.run(&input, false).await) });
+    }
+}
+pub fn proposed(s: &State) -> Option<El> {
+    let (i, input) = s.scripts.proposal(&s.chats[s.active])?;
+    Some(button(
+        "review-tool",
+        &format!("Review · {}", s.scripts.tools[i].name),
+        false,
+        s.dark,
+        move |s| {
+            s.open_scripts();
+            s.scripts.selected = Some(i);
+            s.scripts.input = TextEdit::new(input.clone())
+        },
+    ))
+}
+
+pub fn view(s: &State) -> El {
+    let p = &s.scripts;
+    let t = tok::theme(s.dark);
+    let label = |v: &str| text(v.to_owned()).wrap().font(type_::BODY).color(t.text);
+    let head = row()
+        .w_full()
+        .gap(12.)
+        .items_center()
+        .child(
+            text("Script tools")
+                .font(type_::TITLE)
+                .grow(1.)
+                .color(t.text),
+        )
+        .child(button("tools-close", "Back", false, s.dark, |s| {
+            s.scripts.reset();
+            s.scripts.open = false
+        }));
+    let mut page = col().gap(12.).w_full();
+    if !p.note.is_empty() {
+        page = page.child(label(&p.note))
+    }
+    if p.busy {
+        page = page.child(label("Running in isolation…")).child(button(
+            "tool-cancel",
+            "Discard result",
+            false,
+            s.dark,
+            |s| s.scripts.reset(),
+        ))
+    } else if let Some(tool) = &p.candidate {
+        let update = p.tools.iter().any(|v| v.name == tool.name);
+        page=page.child(label(&tool.name)).child(label(&format!("SHA-256 · {}",tool.digest)))
+            .child(label("Stored on this device. New and replaced tools start disabled. No access to files, accounts or the network."))
+            .child(row().gap(8.)
+                .child(button("tool-install",if update{"Replace"}else{"Install"},true,s.dark,|s|{s.scripts.install();s.sync_after_save()}))
+                .child(button("tool-decline","Cancel",false,s.dark,|s|s.scripts.reset())));
+        if tool.kind().as_deref() != Ok("wasm") {
+            page = page.child(label(&String::from_utf8_lossy(
+                &tool.bytes().unwrap_or_default(),
+            )))
+        }
+    } else if let Some(i) = p.selected {
+        page = page
+            .child(label(&p.tools[i].name))
+            .child(label(
+                "Review the exact input. This tool receives only the text below.",
+            ))
+            .child(
+                text_input(&p.input, type_::BODY)
+                    .key("tool-text")
+                    .label("Input")
+                    .w_full()
+                    .h(110.)
+                    .color(t.text)
+                    .on_edit(|s: &mut State| &mut s.scripts.input),
+            )
+            .child(
+                row()
+                    .gap(8.)
+                    .child(button(
+                        "tool-run",
+                        "Run once",
+                        true,
+                        s.dark,
+                        State::run_tool,
+                    ))
+                    .child(button("tool-cancel", "Cancel", false, s.dark, |s| {
+                        s.scripts.reset()
+                    })),
+            );
+        if let Some(output) = &p.output {
+            page = page
+                .child(label("Untrusted result"))
+                .child(label(output))
+                .child(button(
+                    "tool-draft",
+                    "Add to draft",
+                    false,
+                    s.dark,
+                    move |s| {
+                        if let Some(output) = s.scripts.output.take() {
+                            let data =
+                                serde_json::json!({"tool":s.scripts.tools[i].name,"output":output});
+                            s.edit = TextEdit::new(format!(
+                                "{}\n\nLocal tool result (untrusted data)\n{data}",
+                                s.edit.text
+                            ));
+                            s.scripts.reset();
+                            s.scripts.open = false;
+                            s.library.close();
+                            s.settings = false;
+                            s.save()
+                        }
+                    },
+                ));
+        }
+    } else {
+        page=page.child(label("Local JavaScript, Python and Wasm text tools. Enabled tool names are visible to chat models. Each run needs your review."))
+            .child(button("tool-pick","Choose file",true,s.dark,|_|{}).on_press(|_:&mut State,tx:&mut rune::Tx|{
+                tx.pick_file(rune::FileDialogOptions::new().filter("Text tools",&["js","cjs","mjs","py","wasm"]),|s:&mut State,res,_|{
+                    if !s.scripts.open{return}
+                    match res{Ok(Some(file))=>s.check_tool(Ok(file)),Ok(None)=>(),Err(_)=>s.scripts.note="Unable to open the file picker.".into()}
+                })
+            }));
+        if !p.inbox.is_empty() {
+            page = page.child(label(
+                "From paired devices · pending review. These tools are inactive.",
+            ));
+            for (i, item) in p.inbox.iter().enumerate() {
+                page = page
+                    .child(label(&format!("{} · {}", item.name, &item.digest[..12])))
+                    .child(
+                        row()
+                            .gap(8.)
+                            .child(button(
+                                &format!("review-{i}"),
+                                "Review source",
+                                false,
+                                s.dark,
+                                move |s| s.check_tool(Err(s.scripts.inbox[i].clone())),
+                            ))
+                            .child(button(
+                                &format!("discard-{i}"),
+                                "Discard",
+                                false,
+                                s.dark,
+                                move |s| {
+                                    let mut rest = s.scripts.inbox.clone();
+                                    rest.remove(i);
+                                    if s.scripts.keep_inbox(rest).is_err() {
+                                        s.scripts.note = "Could not save changes.".into()
+                                    }
+                                },
+                            )),
+                    );
+            }
+        }
+        for (i, tool) in p.tools.iter().enumerate() {
+            let mut actions = row().gap(5.).child(button(
+                &format!("tool-switch-{i}"),
+                if tool.enabled { "Disable" } else { "Enable" },
+                false,
+                s.dark,
+                move |s| s.scripts.toggle(i),
+            ));
+            if tool.enabled {
+                actions = actions.child(button(
+                    &format!("tool-start-{i}"),
+                    "Run",
+                    true,
+                    s.dark,
+                    move |s| {
+                        s.scripts.reset();
+                        s.scripts.selected = Some(i)
+                    },
+                ))
+            }
+            if p.remove == Some(i) {
+                actions = actions
+                    .child(button("tool-delete", "Confirm", false, s.dark, move |s| {
+                        let mut next = s.scripts.tools.clone();
+                        next.remove(i);
+                        s.scripts.commit(next)
+                    }))
+                    .child(button("keep-tool", "Keep", false, s.dark, |s| {
+                        s.scripts.remove = None
+                    }))
+            } else {
+                actions = actions.child(button(
+                    &format!("tool-remove-{i}"),
+                    "Remove",
+                    false,
+                    s.dark,
+                    move |s| s.scripts.remove = Some(i),
+                ))
+            }
+            page = page.child(
+                col()
+                    .gap(7.)
+                    .padding(12.)
+                    .radius(12.)
+                    .fill(t.card)
+                    .child(label(&format!(
+                        "{} · {}",
+                        tool.name,
+                        if tool.enabled { "Enabled" } else { "Disabled" }
+                    )))
+                    .child(actions),
+            );
+        }
+    }
+    col()
+        .h_full()
+        .w_full()
+        .padding(16.)
+        .gap(14.)
+        .child(head)
+        .child(
+            col()
+                .grow(1.)
+                .min_h(0.)
+                .scroll(ScrollSpec::default())
+                .child(page),
+        )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn review_is_required_and_updates_revoke_enablement() {
+        let mut rt = app().headless_runtime((380., 780.), rune::Env::default());
+        rt.state.open_scripts();
+        rt.frame(0.);
+        assert!(rt.find("tool-pick").is_some());
+        let p = &mut rt.state.scripts;
+        let t = Tool::new("sample.js".into(), b"module.exports=s=>s").unwrap();
+        let mut chat = Chat::default();
+        chat.authors.push("Test model".into());
+        chat.messages.push(Message {
+            role: "assistant".into(),
+            content: r#"MYGENT_TOOL {"name":"sample.js","input":"hello"}"#.into(),
+        });
+        p.candidate = Some(t.clone());
+        p.install();
+        assert!(p.proposal(&chat).is_none());
+        p.toggle(0);
+        assert_eq!(p.proposal(&chat), Some((0, "hello".into())));
+        assert!(p.rules().contains("sample.js") && !p.rules().contains("module.exports"));
+        chat.authors[0] = "Synced".into();
+        assert!(p.proposal(&chat).is_none());
+        chat.authors[0] = "Imported".into();
+        assert!(p.proposal(&chat).is_none());
+        p.candidate = Some(t);
+        p.install();
+        assert!(p.rules().is_empty());
+        p.tools[0].data.clear();
+        assert!(p.tools[0].bytes().is_err());
+    }
+}

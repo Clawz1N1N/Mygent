@@ -22,6 +22,19 @@ The follow-up comparison uses pinned upstream code. Source files can include alt
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/84cf74b131c2fce9c57d6f7aa7fff2602149b146/packages/core/src/prompts/snippets.ts) varies instructions with approval mode and treats impersonation in untrusted content as a risk. | File names, tool output and worker reports are evidence. They cannot grant permission. The host decides access, and a model must report denied or incomplete actions accurately. |
 | [Hermes](https://github.com/NousResearch/hermes-agent/blob/8849af4ecf7d595356b8fb1b1a1a670a8857d77c/agent/system_prompt.py) keeps a stable prefix and [assembles contextual guidance](https://github.com/NousResearch/hermes-agent/blob/8849af4ecf7d595356b8fb1b1a1a670a8857d77c/agent/prompt_builder.py) for tools and memory. | The shared base stays independent of profile, recipient and tool availability. Mode-specific instructions, relevant notes and approved skill versions are composed separately. |
 
+## Practices behind the common instructions
+
+| Public source | Behavior in Mygent |
+| --- | --- |
+| [Andrej Karpathy, autoresearch experiment protocol](https://github.com/karpathy/autoresearch/blob/master/program.md) | Establish a baseline, compare on matching inputs and account for complexity. Destructive resets and open-ended experimentation are outside this guidance. |
+| [Community adaptation of Karpathy’s coding observations by Forrest Chang](https://github.com/forrestchang/andrej-karpathy-skills/blob/main/CLAUDE.md) | Surface consequential assumptions, keep changes scoped, and turn vague fixes into observable outcomes. |
+| [Anthropic, effective harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents) | Carry verified progress, unresolved risks and the next action across handoffs. Exercise the actual workflow before saying it works. |
+| [Anthropic, effective context engineering](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) | Pull details on demand, keep evidence pointers and recheck important facts after compaction. |
+| [OpenAI, harness engineering](https://openai.com/index/harness-engineering/) | Make the task observable, reproduce problems and enforce key constraints with checks outside the model. |
+| [Liu et al., Lost in the Middle](https://arxiv.org/abs/2307.03172) | When history overflows, Rune reserves bounded space for the opening exchange and recent whole turns. User statements retain their original role. This heuristic can lose details from the middle. |
+
+The ignored Rune test `live_compacted_objective` runs a small decision task with two real subscriptions. The first message supplies an error budget. A later correction adds a latency threshold, and quoted material suggests the wrong choice. A correct answer requires both constraints after truncation. This is a regression probe. It does not establish a comparative ranking of models or prompts.
+
 ## Runtime contract
 
 Prompts describe the requested outcome, decision criteria and allowed response structure. Task details come from the request and current session. Paths, coordinates, target devices and recipients are never selected by a worked example. The [device planner](../apps/web/device-plan.js) selects instruction text from a local list of tool descriptions using the current capability snapshot. Names, history and observations stay in the data message. The host checks each proposed operation against its target and rechecks access before execution.
@@ -40,4 +53,4 @@ When a tool or worker replies, the active request stays pinned together with the
 
 ## Measuring system text
 
-Run `node tools/prompt-size.mjs` to export the actual composed web instructions for a blank profile using the bundled Wasm kernel. The tool uses a local file loader. It never sends requests to providers. Count the JSON values with the tokenizer for the target model. A clean profile with the OpenAI `o200k_base` encoding measures 610 tokens for the shared base, 688 in Chat, 718 in Agent without tools, 1,067 in Auto with one worker and 1,404 in Plugin Studio. Skills, memory, permissions, devices and additional tools change these numbers. Provider wrappers and chat history are separate. Message details show the size of the system text in characters and an approximate token count, already covered by input usage.
+Run `node tools/prompt-size.mjs` to export the actual composed web instructions for a blank profile using the bundled Wasm kernel. The tool uses a local file loader. It never sends requests to providers. Count the JSON values with the tokenizer for the target model. A clean profile with the OpenAI `o200k_base` encoding measures 813 tokens for the shared base, 891 in Chat, 921 in Agent without tools, 1,270 in Auto with one worker and 1,607 in Plugin Studio. Skills, memory, permissions, devices and additional tools change these numbers. Provider wrappers and chat history are separate. Message details show the size of the system text in characters and an approximate token count, already covered by input usage.

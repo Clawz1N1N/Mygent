@@ -146,7 +146,7 @@ public final class TestActionService extends AccessibilityService {
                 && (info.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) == 0;
     }
 
-    static void choose(MainActivity owner, String id, String op, String text, String after) {
+    static void choose(Activity owner, String id, String op, String text, String after) {
         TestActionService service = current;
         if (service == null || service.onCheck != null) return;
         cancel();
@@ -161,7 +161,7 @@ public final class TestActionService extends AccessibilityService {
         service.pick(owner, id, op, text, after, null);
     }
 
-    static void choosePlan(MainActivity owner, String script) {
+    static void choosePlan(Activity owner, String script) {
         TestActionService service = current;
         if (service == null || service.onCheck != null) return;
         cancel();
@@ -173,7 +173,7 @@ public final class TestActionService extends AccessibilityService {
         }
     }
 
-    private void pick(MainActivity owner, String id, String op, String text, String after, FreefallPlan batch) {
+    private void pick(Activity owner, String id, String op, String text, String after, FreefallPlan batch) {
         TestActionService service = this;
         Consumer<String> session = onCheck;
         PackageManager pm = owner.getPackageManager();
@@ -196,7 +196,7 @@ public final class TestActionService extends AccessibilityService {
                     if (service != current || owner.isFinishing() || owner.isDestroyed() || onCheck != session) return;
                     if (session != null) {
                         checkDialog = null;
-                        if (!owner.visibleForRun()) { cancelCheck(); return; }
+                        if (!(owner instanceof MainActivity main) || !main.visibleForRun()) { cancelCheck(); return; }
                     }
                     String name = packages[index];
                     try {
@@ -228,6 +228,7 @@ public final class TestActionService extends AccessibilityService {
                 }).setOnCancelListener(dialog -> {
                     if (session != null && session == onCheck) cancelCheck();
                 }).show();
+        picker.getListView().setFilterTouchesWhenObscured(true);
         if (session != null) checkDialog = picker;
     }
 

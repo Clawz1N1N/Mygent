@@ -23,6 +23,7 @@ const NAME: &str = "peer.mygent.invalid";
 const LIFE: Duration = Duration::from_secs(300);
 const PREFIX: &str = "mygent-tls1.";
 // Older Rune peers do not negotiate ALPN. They continue to receive only chat archives.
+const WITH_SYNC: &[u8] = b"mygent-sync-v1";
 const WITH_NAMES: &[u8] = b"mygent-names-v1";
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     let mut provider = aws_lc_rs::default_provider();
@@ -71,7 +72,7 @@ fn accept(
         .with_protocol_versions(&[&TLS13])?
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], identity.into())?;
-    cfg.alpn_protocols = vec![WITH_NAMES.to_vec()];
+    cfg.alpn_protocols = vec![WITH_SYNC.to_vec(), WITH_NAMES.to_vec()];
     listener.set_nonblocking(true)?;
     report(Event::Offer(invite(addr, cert.as_ref())));
     let start = Instant::now();
@@ -97,7 +98,7 @@ fn connect(code: &str) -> Result<(TcpStream, Connection)> {
         .with_protocol_versions(&[&TLS13])?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    cfg.alpn_protocols = vec![WITH_NAMES.to_vec()];
+    cfg.alpn_protocols = vec![WITH_SYNC.to_vec(), WITH_NAMES.to_vec()];
     let client = ClientConnection::new(cfg.into(), NAME.try_into()?)?;
     Ok((
         TcpStream::connect_timeout(&addr, Duration::from_secs(7))?,
@@ -121,7 +122,8 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
     while tls.is_handshaking() {
         tls.complete_io(&mut socket)?;
     }
-    let names = tls.alpn_protocol() == Some(WITH_NAMES);
+    let sync = tls.alpn_protocol() == Some(WITH_SYNC);
+    let names = sync || tls.alpn_protocol() == Some(WITH_NAMES);
     let bytes = tls.export_keying_material([0u8; 12], b"EXPORTER-Mygent-Pair-v1", None)?;
     let code = bytes
         .chunks_exact(2)
@@ -129,46 +131,100 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
         .collect::<Vec<_>>()
         .join(" ");
     report(Event::Compare(code));
+    if sync {
+        report(Event::SupportsSync)
+    }
     socket.set_read_timeout(Some(Duration::from_millis(200)))?;
     let began = Instant::now();
     let mut local = false;
     let mut remote = false;
     let mut pending = Vec::new();
     let mut buffer = [0; 16384];
+    // Both devices may start large transfers together. Drain both directions
+    // during writes so neither TCP send buffer blocks the peer's reader.
+    let mut outbound: Option<(Vec<u8>, usize, bool)> = None;
+    let mut progress = Instant::now();
     loop {
         if !(local && remote) && began.elapsed() >= LIFE {
             return Err("confirmation expired".into());
         }
-        match commands.try_recv() {
-            Ok(Command::Confirm) if !local => {
-                write(&mut tls, &mut socket, &[])?;
-                local = true;
-                if remote {
-                    report(Event::Ready { names })
+        if outbound.is_none() {
+            let mut ack_pending = false;
+            let (mut payload, manual) = match commands.try_recv() {
+                Ok(Command::Confirm) if !local => {
+                    local = true;
+                    ack_pending = true;
+                    if remote {
+                        report(Event::Ready { names })
+                    }
+                    (Vec::new(), false)
                 }
+                Ok(Command::Name(name)) if local && remote && names && super::valid_name(&name) => {
+                    (format!("\u{1}{name}").into_bytes(), false)
+                }
+                Ok(Command::Send(data))
+                    if local && remote && data.len() <= MAX && !data.is_empty() =>
+                {
+                    (data, true)
+                }
+                Ok(Command::Sync(mut data)) if local && remote && sync && data.len() < MAX => {
+                    data.insert(0, 2);
+                    (data, false)
+                }
+                Err(TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Empty) => (Vec::new(), false),
+                _ => return Err("Invalid command".into()),
+            };
+            if !payload.is_empty() || ack_pending {
+                payload.splice(0..0, (payload.len() as u32).to_be_bytes());
+                outbound = Some((payload, 0, manual));
+                progress = Instant::now();
+                socket.set_nonblocking(true)?;
             }
-            Ok(Command::Name(name)) if local && remote && names && super::valid_name(&name) => {
-                write(&mut tls, &mut socket, format!("\u{1}{name}").as_bytes())?;
-            }
-            Ok(Command::Send(data)) if local && remote && data.len() <= MAX && !data.is_empty() => {
-                write(&mut tls, &mut socket, &data)?;
-                report(Event::Sent)
-            }
-            Err(TryRecvError::Disconnected) => return Ok(()),
-            _ => {}
         }
-        match tls.complete_io(&mut socket) {
-            Ok((0, 0)) => return Ok(()),
+        let mut stalled = false;
+        if let Some((data, pos, manual)) = &mut outbound {
+            if !tls.wants_write() && *pos < data.len() {
+                let end = (*pos + 16384).min(data.len());
+                tls.writer().write_all(&data[*pos..end])?;
+                *pos = end;
+            }
+            match tls.write_tls(&mut socket) {
+                Ok(0) => return Err("Closed while sending".into()),
+                Ok(_) => progress = Instant::now(),
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if progress.elapsed() > Duration::from_secs(10) {
+                        return Err("Transfer stalled".into());
+                    }
+                    stalled = true
+                }
+                Err(e) => return Err(e.into()),
+            }
+            if *pos == data.len() && !tls.wants_write() {
+                if *manual {
+                    report(Event::Sent)
+                }
+                outbound = None;
+                socket.set_nonblocking(false)?;
+            }
+        }
+        match tls.read_tls(&mut socket) {
+            Ok(0) => return Ok(()),
+            Ok(_) => {
+                tls.process_new_packets()?;
+            }
             Err(e)
                 if matches!(
                     e.kind(),
                     io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
                 ) =>
             {
+                if stalled {
+                    thread::sleep(Duration::from_millis(5));
+                }
                 continue;
             }
             Err(e) => return Err(e.into()),
-            _ => {}
         }
         loop {
             match tls.reader().read(&mut buffer) {
@@ -193,6 +249,8 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
                     if local {
                         report(Event::Ready { names })
                     }
+                } else if sync && pending[4] == 2 {
+                    report(Event::Sync(pending[5..4 + len].to_vec()));
                 } else if names && pending[4] == 1 {
                     if len <= 161
                         && let Ok(name) = std::str::from_utf8(&pending[5..4 + len])
@@ -207,17 +265,4 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
             }
         }
     }
-}
-fn write(tls: &mut Connection, socket: &mut TcpStream, bytes: &[u8]) -> Result<()> {
-    // Flush bounded pieces so rustls never needs to buffer an entire workspace.
-    for block in std::iter::once(&(bytes.len() as u32).to_be_bytes()[..]).chain(bytes.chunks(16384))
-    {
-        tls.writer().write_all(block)?;
-        while tls.wants_write() {
-            if tls.write_tls(socket)? == 0 {
-                return Err("closed".into());
-            }
-        }
-    }
-    Ok(())
 }

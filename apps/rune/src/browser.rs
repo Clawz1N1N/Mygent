@@ -11,7 +11,7 @@ use super::*;
 use rune::native_view::NativeView;
 use url::Url;
 
-const ENGINES: [(&str, &str); 3] = [
+pub(crate) const ENGINES: [(&str, &str); 3] = [
     ("DuckDuckGo", "https://duckduckgo.com/"),
     ("Google", "https://www.google.com/search"),
     ("Bing", "https://www.bing.com/search"),
@@ -19,9 +19,9 @@ const ENGINES: [(&str, &str); 3] = [
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
-    bookmarks: Vec<String>,
-    engine: usize,
-    always: bool,
+    pub(crate) bookmarks: Vec<String>,
+    pub(crate) engine: usize,
+    pub(crate) always: bool,
 }
 #[derive(Default)]
 pub struct Browser {
@@ -69,7 +69,7 @@ struct Tab {
     loaded: bool,
     slot: NativeView,
 }
-fn checked(raw: &str) -> Option<Url> {
+pub(crate) fn checked(raw: &str) -> Option<Url> {
     if raw.len() > 4096 || raw.chars().any(|c| c.is_control() || c == '\\') {
         return None;
     }

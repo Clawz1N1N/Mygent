@@ -1,5 +1,15 @@
 //! Only caller-selected, fixed public origins. Never forward the model's headers or chat.
 use serde_json::{Value, json};
+#[path = "portable.rs"]
+pub mod portable;
+use portable::kind;
+fn limit(url: &str) -> u64 {
+    if url.starts_with("https://api.github.com/repos/") && url.contains("/git/trees/") {
+        8 * MAX
+    } else {
+        MAX
+    }
+}
 
 pub const SERVERS: [(&str, &str); 4] = [
     ("Microsoft Learn", "https://learn.microsoft.com/api/mcp"),
@@ -50,7 +60,7 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
     let body = response
         .body_mut()
         .with_config()
-        .limit(MAX)
+        .limit(limit(url))
         .read_to_string()
         .map_err(|_| "Invalid or oversized response.")?;
     Ok((id, body))
@@ -89,7 +99,7 @@ extern "C" {
 #[cfg(target_arch = "wasm32")]
 async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Result<Reply> {
     let body = body.map(|b| b.to_string()).unwrap_or_default();
-    let response = library_request(url, &body, sid, version, MAX as u32)
+    let response = library_request(url, &body, sid, version, limit(url) as u32)
         .await
         .map_err(|_| "Request blocked or unavailable. Check CORS and connection.")?;
     serde_json::from_str(&response).map_err(|_| "Invalid response.".into())
@@ -139,10 +149,14 @@ fn repo_ok(repo: &str) -> bool {
 fn sha_ok(id: &str) -> bool {
     id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn skill_path(path: &str) -> bool {
-    path.len() <= 512 && path.split('/').all(valid) && path.rsplit('/').next() == Some("SKILL.md")
+pub fn repository(value: &str) -> Result<String> {
+    let raw = value.trim().trim_end_matches('/');
+    let raw = raw.strip_prefix("https://github.com/").unwrap_or(raw);
+    let raw = raw.strip_suffix(".git").unwrap_or(raw);
+    repo_ok(raw)
+        .then(|| raw.to_owned())
+        .ok_or_else(|| "Enter owner/repository or a public GitHub repository URL.".into())
 }
-
 pub struct Topic {
     pub page: u64,
     pub more: bool,
@@ -207,14 +221,16 @@ fn paths(tree: &Value) -> Result<Vec<String>> {
         .filter_map(|v| {
             v["path"]
                 .as_str()
-                .filter(|p| skill_path(p))
+                .filter(|p| kind(p).is_some())
                 .map(str::to_owned)
         })
         .collect();
     files.sort();
     files.dedup();
     if files.is_empty() {
-        return Err("No supported SKILL.md files up to 64 KiB in this repository.".into());
+        return Err(
+            "No portable instructions or manifests up to 64 KiB in this repository.".into(),
+        );
     }
     Ok(files)
 }
@@ -241,7 +257,7 @@ pub async fn browse(repo: String) -> Result<Catalog> {
     })
 }
 pub async fn preview(repo: &str, rev: &str, path: &str) -> Result<String> {
-    if !repo_ok(repo) || !skill_path(path) || !sha_ok(rev) {
+    if !repo_ok(repo) || kind(path).is_none() || !sha_ok(rev) {
         return Err("Invalid source.".into());
     }
     let text = github(&format!(
@@ -249,7 +265,7 @@ pub async fn preview(repo: &str, rev: &str, path: &str) -> Result<String> {
     ))
     .await?;
     if text.trim().is_empty() || text.len() > 65536 || text.contains('\0') {
-        return Err("Expected a text skill up to 64 KiB.".into());
+        return Err("Expected a text file up to 64 KiB.".into());
     }
     Ok(text)
 }

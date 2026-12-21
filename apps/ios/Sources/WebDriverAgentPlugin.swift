@@ -28,6 +28,12 @@ final class WebDriverAgentPlugin {
     private var checkID: String?
     private var cancelReview: (() -> Void)?
 
+    /// Only the owning native screen may cancel without an external check ID.
+    func cancelLocal() {
+        work?.cancel()
+        cancelReview?()
+    }
+
     func handle(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
         guard fields["scene"] == nil else {
             reply(nil, "Choose a linked scene in the local inspector.")
@@ -35,8 +41,7 @@ final class WebDriverAgentPlugin {
         }
         if fields["action"] as? String == "cancelCheck" {
             if let id = fields["checkId"] as? String, id == checkID {
-                work?.cancel()
-                cancelReview?()
+                cancelLocal()
             }
             reply(["ok": true], nil)
             return

@@ -1,6 +1,8 @@
 //! User-reviewed chat transfer. Transport payloads never deserialize into live client state.
 use super::*;
 use rune::prefs::Prefs;
+#[path = "peer_sync.rs"]
+mod sync;
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "peer_tls.rs"]
 mod tls;
@@ -52,21 +54,26 @@ fn decode(data: &[u8]) -> Result<Vec<Chat>, String> {
     if archive.version != 1 || !(1..=500).contains(&archive.chats.len()) {
         return Err(bad.into());
     }
-    archive
-        .chats
+    checked_chats(archive.chats)
+}
+fn valid_record(c: &Record) -> bool {
+    let n = c.messages.len();
+    !(c.project.len() > 256
+        || c.project.chars().any(char::is_control)
+        || n == 0
+        || n > 20000
+        || n % 2 != 0
+        || c.messages.iter().enumerate().any(|(i, m)| {
+            m.content.len() > 2_000_000 || m.role != if i % 2 == 0 { "user" } else { "assistant" }
+        }))
+}
+fn checked_chats(chats: Vec<Record>) -> Result<Vec<Chat>, String> {
+    let bad = "Invalid conversation. Only complete text turns can be imported.";
+    chats
         .into_iter()
         .map(|c| {
             let n = c.messages.len();
-            if c.project.len() > 256
-                || c.project.chars().any(char::is_control)
-                || n == 0
-                || n > 20000
-                || n % 2 != 0
-                || c.messages.iter().enumerate().any(|(i, m)| {
-                    m.content.len() > 2_000_000
-                        || m.role != if i % 2 == 0 { "user" } else { "assistant" }
-                })
-            {
+            if !valid_record(&c) {
                 return Err(bad.into());
             }
             Ok(Chat {
@@ -90,8 +97,11 @@ enum Command {
     Confirm,
     Name(String),
     Send(Vec<u8>),
+    Sync(Vec<u8>),
 }
 enum Event {
+    Sync(Vec<u8>),
+    SupportsSync,
     Offer(String),
     Compare(String),
     Ready { names: bool },
@@ -141,6 +151,7 @@ impl Default for Identity {
 pub struct Devices {
     pub open: bool,
     identity: Identity,
+    mirror: sync::Mirror,
     remote: String,
     names: bool,
     running: bool,
@@ -176,6 +187,7 @@ impl Devices {
         self.approved = false;
         self.running = false;
         self.names = false;
+        self.mirror = Default::default();
         self.remote.clear();
         self.incoming.clear();
         self.status.clear();
@@ -202,6 +214,8 @@ impl Devices {
     }
     fn event(&mut self, event: Event) {
         match event {
+            Event::SupportsSync => self.mirror.available = true,
+            Event::Sync(_) => {} // Handled by State::peer_event before dispatch.
             Event::Offer(text) => {
                 self.offer = TextEdit::new(text);
                 self.status = "Send this code privately. Keep both devices open.".into()
@@ -253,12 +267,17 @@ impl Devices {
         }
     }
     fn send(&mut self, cmd: Command) {
+        self.enqueue(cmd);
+    }
+    fn enqueue(&mut self, cmd: Command) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.tx.as_ref().is_none_or(|t| t.try_send(cmd).is_err()) {
-            self.status = "Cannot send yet. Check the connection.".into()
+            self.status = "Cannot send yet. Check the connection.".into();
+            return false;
         }
         #[cfg(target_arch = "wasm32")]
         web::send(cmd);
+        true
     }
 }
 impl State {
@@ -283,8 +302,9 @@ impl State {
         };
         p.end();
         p.running = true;
+        p.mirror.inviter = !join;
         p.status = "Opening direct connection…".into();
-        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
         p.tx = Some(tx);
         let epoch = p.epoch;
         let handle = self.handle.clone();
@@ -292,7 +312,7 @@ impl State {
             let report = move |event| {
                 handle.update(move |s, _| {
                     if epoch == s.devices.epoch {
-                        s.devices.event(event)
+                        s.peer_event(event)
                     }
                 });
             };
@@ -438,6 +458,9 @@ pub fn view(s: &State) -> El {
         }
     }
     if d.ready {
+        if d.mirror.available {
+            content = content.child(sync::view(s));
+        }
         content=content.child(label("Share completed messages only. Review chats for private content. Drafts, settings, model files and credentials stay here."));
         for (scope, title) in ["Send current chat", "Send project chats", "Send all chats"]
             .iter()
@@ -545,6 +568,9 @@ mod tests {
             panic!()
         };
         assert_eq!(x, y);
+        for endpoint in [&ar, &br] {
+            assert!(matches!(next(endpoint), Event::SupportsSync));
+        }
         a.send(Command::Confirm).unwrap();
         assert!(br.recv_timeout(Duration::from_millis(300)).is_err());
         b.send(Command::Confirm).unwrap();
@@ -578,6 +604,16 @@ mod tests {
         right.event(next(&br));
         assert_eq!(right.remote, "Laptop");
         assert!(left.incoming.is_empty() && right.incoming.is_empty());
+        // Simultaneous transfers must make progress past the TCP buffer limit.
+        a.send(Command::Sync(vec![6; 3_900_000])).unwrap();
+        b.send(Command::Sync(vec![7; 3_900_000])).unwrap();
+        for (endpoint, value) in [(&ar, 7), (&br, 6)] {
+            let Event::Sync(bytes) = next(endpoint) else {
+                panic!()
+            };
+            assert_eq!(bytes.len(), 3_900_000);
+            assert!(bytes.iter().all(|b| *b == value));
+        }
         for (send, rx, peer) in [(&a, &ar, &br), (&b, &br, &ar)] {
             let bytes = "Запит ".repeat(48000).into_bytes();
             send.send(Command::Send(bytes.clone())).unwrap();

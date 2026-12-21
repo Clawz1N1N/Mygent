@@ -126,6 +126,7 @@ def rune_inputs(tmp, root):
     host.append(launcher)
     ET.SubElement(host, "meta-data", {a+"name": "dev.rune.lib_name", a+"value": "mygent_ui"})
     ET.SubElement(app, "activity", {a+"name": ".RuneBrowser", a+"exported": "false", a+"process": ":sites"})
+    ET.SubElement(app, "activity", {a+"name": ".RuneTests", a+"exported": "false"})
     out = tmp / "AndroidManifest.xml"
     tree.write(out, encoding="utf-8", xml_declaration=True)
     return out, jars, libs

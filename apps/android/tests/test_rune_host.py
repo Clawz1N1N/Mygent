@@ -5,6 +5,10 @@ from unittest import TestCase
 from zipfile import ZipFile
 from xml.etree.ElementTree import parse
 import runpy
+import shutil
+import subprocess
+import re
+from unittest import skipUnless
 
 android = Path(__file__).resolve().parents[1]
 inputs = runpy.run_path(str(android / "build.py"))["rune_inputs"]
@@ -12,6 +16,35 @@ ns = "{http://schemas.android.com/apk/res/android}"
 
 
 class Host(TestCase):
+    @skipUnless(shutil.which("jshell"), "Requires JDK 17 or later")
+    def test_rune_outbound_routes(self):
+        sources = android.parent / "rune/src"
+        code = (sources / "lib.rs").read_text(encoding="utf8")
+        urls = set(re.findall(r'open_url_redacted\("(https://mygent\.invalid/[^"]+)"\)', code))
+        self.assertEqual(urls, {"https://mygent.invalid/workspace", "https://mygent.invalid/tests"})
+        self.assertIn("https://mygent.invalid/view#{}", (sources / "browser.rs").read_text(encoding="utf8"))
+        route = (android / "rune/RuneRoute.java").read_text(encoding="utf8").split("\n", 1)[1]
+        checks = """
+        void verify() {
+            String base = "https://mygent.invalid/";
+            if (RuneRoute.parse(base+"workspace").target()!=RuneRoute.Target.WORKSPACE) throw new AssertionError();
+            if (RuneRoute.parse(base+"tests").target()!=RuneRoute.Target.TESTS) throw new AssertionError();
+            String page = "https://example.test/a%20b?q=1#heading";
+            if (!page.equals(RuneRoute.parse(base+"view#"+page).page())) throw new AssertionError();
+            if (RuneRoute.parse(page).target()!=RuneRoute.Target.EXTERNAL) throw new AssertionError();
+            for (String bad : List.of("tests?run=1","workspace#open","view#javascript:1","view#file:///local",
+                "view#http://example.test","view#https://user:pwd@example.test", "view#https://example.test/"+"a".repeat(4096))) {
+                if (RuneRoute.parse(base+bad).target()!=RuneRoute.Target.DROP) throw new AssertionError();
+            }
+            System.out.println("ROUTES_OK");
+        }
+        verify();
+        /exit
+        """
+        result = subprocess.run([shutil.which("jshell"), "-s", "-"], input=route + checks,
+                                text=True, capture_output=True, timeout=30, check=True)
+        self.assertIn("ROUTES_OK", result.stdout, result.stderr + result.stdout)
+
     def test_default_manifest_unchanged(self):
         self.assertEqual(inputs(None, None), (android / "AndroidManifest.xml", [], {}))
 
@@ -41,5 +74,7 @@ class Host(TestCase):
             self.assertIsNone(screens[".MainActivity"].find("intent-filter"))
             self.assertEqual(screens[".RuneBrowser"].get(ns+"exported"), "false")
             self.assertEqual(screens[".RuneBrowser"].get(ns+"process"), ":sites")
+            self.assertEqual(screens[".RuneTests"].get(ns+"exported"), "false")
+            self.assertIsNone(screens[".RuneTests"].find("intent-filter"))
             self.assertEqual(app.get(ns+"usesCleartextTraffic"), "false")
             self.assertEqual(len(app.findall("service")), len(parse(android/"AndroidManifest.xml").findall("application/service")))
