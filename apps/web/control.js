@@ -5,6 +5,7 @@ import {describe,localBatch,visualPlan,instructions,validateActions} from './con
 import {generate} from './providers.js'
 
 const desktop=()=>document.documentElement.hasAttribute('data-control-host')&&location.hostname==='127.0.0.1'
+const portal=()=>document.documentElement.hasAttribute('data-control-portal')
 const browser=()=>document.documentElement.hasAttribute('data-mygent-tab')
 const localOnly='On device · manual commands'
 const paused='Stopped. Frame cleared.'
@@ -15,7 +16,9 @@ async function api(op,data,signal){
     headers:{'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},signal,keepalive:op==='stop'})
   if(!r.ok)throw Error((await r.json().catch(()=>null))?.error||'Could not connect to the window')
   if(op!=='frame')return r.json()
-  return {blob:await r.blob(),id:r.headers.get('X-Frame-Id')}
+  const id=r.headers.get('X-Frame-Id')
+  if(!id)throw Error('Missing frame identifier. Refresh the frame.')
+  return r.status===204?{id,unchanged:true}:{blob:await r.blob(),id}
 }
 function extension(op,data,signal){
   return new Promise((resolve,reject)=>{
@@ -77,6 +80,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   const targets=add(bar,'select')
   targets.setAttribute('aria-label','Available windows')
   const refresh=button(bar,'Refresh frame',capture)
+  const follow=button(bar,'Live preview',()=>{if(live)freeze();else watch();paint()})
   const file=add(bar,'input')
   file.type='file';file.accept='image/png,image/jpeg,image/webp';file.hidden=true
   file.onchange=async()=>{try{await openFile(file.files[0])}catch(e){status.textContent=message(e)}finally{file.value=''}}
@@ -125,14 +129,36 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   const ledger=[]
   let stream,session,frame,actions=[],active,timer,recognition,controller,epoch=0,expiresAt,frameTimer
   const video=document.createElement('video')
+  let live=false,callback
   video.muted=true;video.playsInline=true
+  function freeze(){
+    if(!live)return
+    live=false
+    video.cancelVideoFrameCallback(callback)
+    status.textContent='Preview paused. Review this frame before planning.'
+  }
+  function watch(){
+    if(!stream||active||actions.length)return
+    live=true
+    status.textContent='Live preview · on device only'
+    function next(){
+      if(!live)return
+      try{
+        show(video,null,performance.now())
+        const text=frame.width+' × '+frame.height+' · live preview'
+        if(coordinates.textContent!==text)coordinates.textContent=text
+        callback=video.requestVideoFrameCallback(next)
+      }catch(e){freeze();status.textContent=message(e);paint()}
+    }
+    next()
+  }
   function mode(){
     return desktop()?'desktop':browser()?'tab':navigator.mediaDevices?.getDisplayMedia?'share':'file'
   }
   function paint(){
     const type=mode()
     start.hidden=type==='file'||!!session||!!stream||!!frame
-    start.textContent=type==='desktop'?'Choose window':type==='tab'?'Connect tab':'Share screen'
+    start.textContent=type==='desktop'?'Choose window':type==='tab'?'Connect tab':portal()?'Share window':'Share screen'
     start.disabled=!!active
     targets.hidden=!session||controller!==api
     targets.disabled=!!frame||!!active
@@ -140,9 +166,13 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
     intro.hidden=!!frame;wrap.hidden=!frame
     tip.textContent=type==='desktop'?'Allow one window for five minutes. Review and confirm each batch of actions before it runs.':
       type==='tab'?'Click the Mygent extension icon in the target tab, then return here to connect.':
+      portal()?'Wayland · choose a window or tab in the system picker for local preview and planning. Desktop input is unavailable.':
       'Use a screenshot or screen share to plan actions. To run them, connect the Mygent extension or start node tools/control-host.mjs on your computer.'
     end.disabled=!(frame||session||stream||active||recognition)
-    refresh.hidden=!(session||stream);refresh.disabled=!!active
+    follow.hidden=!stream||!video.requestVideoFrameCallback
+    follow.disabled=!!active||!!actions.length
+    follow.textContent=live?'Pause preview':'Live preview'
+    refresh.hidden=!(session||stream)||live;refresh.disabled=!!active
     plan.disabled=!!active||!frame
     hear.disabled=!!active
     goal.readOnly=!!active
@@ -170,6 +200,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
     else coordinates.textContent=''
   }
   function stop(){
+    freeze()
     if(active)endActivity(active.activityId)
     epoch++
     active?.abort();active=null
@@ -208,14 +239,26 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
         targets.replaceChildren(...result.targets.map(t=>new Option(t.title,t.id)))
         status.textContent='Check the target and select Refresh frame. Start a new session to change windows.'
       }else{
-        const incoming=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:3,max:5}},audio:false})
+        const incoming=await navigator.mediaDevices.getDisplayMedia({
+          video:{displaySurface:'window',frameRate:{ideal:5,max:8}},audio:false,
+          selfBrowserSurface:'exclude',surfaceSwitching:'exclude',...(portal()?{monitorTypeSurfaces:'exclude'}:{})
+        })
         if(signal.aborted){incoming.getTracks().forEach(t=>t.stop());return}
+        const track=incoming.getVideoTracks()[0]
+        if(!track||portal()&&!['window','browser'].includes(track.getSettings().displaySurface)){
+          incoming.getTracks().forEach(t=>t.stop())
+          throw Error('Choose a single window or browser tab.')
+        }
         stream=incoming
-        stream.getVideoTracks()[0].onended=stop
+        track.onended=stop
         video.srcObject=stream
-        await video.play();check()
+        try{await video.play();check();show(video,null,performance.now())}
+        catch(e){
+          incoming.getTracks().forEach(t=>t.stop())
+          if(stream===incoming){stream=undefined;video.srcObject=null}
+          throw e
+        }
         timer=setTimeout(stop,300000)
-        show(video,null,performance.now())
       }
     })
     if(controller===extension&&session&&!frame)await capture()
@@ -224,13 +267,20 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
     const w=src.videoWidth||src.naturalWidth,h=src.videoHeight||src.naturalHeight
     if(!w||!h||w*h>40e6)throw Error('Unknown frame size')
     const ratio=Math.min(1,maxWidth/Math.max(w,h))
-    canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio)
+    const width=Math.max(1,Math.round(w*ratio)),height=Math.max(1,Math.round(h*ratio))
+    if(canvas.width!==width)canvas.width=width
+    if(canvas.height!==height)canvas.height=height
     canvas.getContext('2d').drawImage(src,0,0,canvas.width,canvas.height)
-    frame={width:canvas.width,height:canvas.height,w,h,id,elapsed:Math.round(performance.now()-began)}
+    if(live&&frame?.w===w&&frame.h===h)return
+    frame={width:canvas.width,height:canvas.height,w,h}
+    renew(id,began)
+    if(!live)status.textContent='Frame ready. Remove private information before sharing with a model.'
+  }
+  function renew(id,began){
+    frame={...frame,id,elapsed:Math.round(performance.now()-began),expired:false}
     clearTimeout(frameTimer)
     if(session)frameTimer=setTimeout(()=>{if(frame){frame.expired=true;paint()}},Math.max(0,29000-frame.elapsed))
     actions=[];summary.textContent=''
-    status.textContent='Frame ready. Remove private information before sharing with a model.'
   }
   async function openFile(input){
     if(!input||session||stream)return
@@ -242,8 +292,16 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   async function grab(signal,check){
     const began=performance.now()
     if(stream){show(video,null,began);return}
-    const result=await controller('frame',{session,target:targets.value},signal)
+    const previous=controller===api?frame?.id:undefined
+    if(frame)frame.expired=true
+    const result=await controller('frame',{session,target:targets.value,...(previous?{previous}:{})},signal)
     check()
+    if(result.unchanged){
+      if(!previous||result.id===previous)throw Error('Refresh the frame.')
+      renew(result.id,began)
+      status.textContent='No visible change. Frame refreshed.'
+      return true
+    }
     const blob=result.blob||imageBlob(result.url)
     const img=await bitmap(blob)
     check();show(img,result.id,began)
@@ -251,6 +309,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   function capture(){return task('If the target stays in the background, switch to it within three seconds.',grab)}
   async function propose(){
     if(!goal.value.trim()||!frame)return
+    if(live){freeze();paint()}
     const staged=localBatch(goal.value,frame)
     if(staged?.length){
       actions=staged;summary.textContent='Manual actions'
@@ -282,10 +341,10 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
       check()
       const elapsed=Math.round(performance.now()-started)
       actions=[];goal.value=''
-      await new Promise(r=>setTimeout(r,controller===extension?550:100))
+      if(controller===extension)await new Promise(r=>setTimeout(r,550))
       check()
-      await grab(signal,check)
-      status.textContent='Actions sent · '+mapped.length+' in '+elapsed+' ms. Check the new frame.'
+      const unchanged=await grab(signal,check)
+      status.textContent='Actions sent · '+mapped.length+' in '+elapsed+' ms. '+(unchanged?'No visible change. Verify the target before continuing.':'Check the new frame.')
     })
   }
   async function dictate(){
@@ -299,6 +358,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   }
   canvas.onclick=e=>{
     if(!frame||active||actions.length>=8)return
+    freeze()
     const {x,y}=point(canvas,e)
     actions=validateActions([...actions,{type:'click',x,y}],frame);paint()
   }

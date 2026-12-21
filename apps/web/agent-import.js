@@ -77,7 +77,7 @@ function review(root,scan,draw){
   }
   if(modules.length){
     element(root,'h4','Mygent Wasm · '+modules.length)
-    element(root,'p','Only isolated ABI 1 text transforms are supported. Validation checks the binary without running it.')
+    element(root,'p','Isolated Mygent ABI 1 and WASI Preview 1 text filters. Up to 64 KiB per input or output. No file, network or environment access. Inspection never runs the module.')
     for(const entry of modules){
       const row=element(root,'div')
       if(entry.manifest){
@@ -95,7 +95,7 @@ function review(root,scan,draw){
           Object.assign(pkg,{manifest:entry.manifest,manifestHash:entry.manifestHash,description:entry.description})
         }
         if(!root.contains(row))return
-        status.textContent=pkg.id+' · '+entry.size+' bytes · SHA-256 '+pkg.hash
+        status.textContent=pkg.id+' · '+(pkg.runtime||'Mygent ABI 1')+' · '+entry.size+' bytes · SHA-256 '+pkg.hash
         if(!confirm('Install or replace '+pkg.id+' from '+source+'?\n'+entry.path+'\nSHA-256 '+pkg.hash))return
         installBatch([{...pkg,...origin,path:entry.path,sourceHash:pkg.hash}])
         draw()
@@ -137,7 +137,7 @@ function review(root,scan,draw){
       for(const {item} of chosen){
         const parsed=await inspect(new File([item.normalized],'SKILL.md'))
         if(parsed.id!==item.id||parsed.body!==item.body)throw Error('Template changed during conversion. Review the source.')
-        modules.push({...parsed,format:item.kind,...origin,path:item.path,sourceHash:item.sourceHash})
+        modules.push({...parsed,format:item.kind,dialect:item.dialect,...origin,path:item.path,sourceHash:item.sourceHash})
       }
       const current=installed()
       const replacing=modules.filter(m=>current.some(p=>p.id===m.id)).map(m=>m.id)
@@ -168,7 +168,7 @@ function review(root,scan,draw){
 export function mountAgentImport(box,draw){
   const panel=element(box,'details')
   element(panel,'summary','Import from other agents')
-  element(panel,'p','Read skills, commands, agent instructions, rules and MCP addresses from Claude Code, Codex, OpenCode, Kilo Code, Continue, Cline, Hermes and other packages. No scripts or install hooks run.')
+  element(panel,'p','Read skills, commands, agent instructions, rules and MCP addresses from Claude Code, Codex, Pi, Kiro, Amazon Q, OpenCode, Kilo Code, Continue, Cline, Hermes and other packages. No scripts or install hooks run.')
   const schema=preview(panel,'Declare a text tool in a JSON plugin manifest',JSON.stringify({
     mygent:{abi:1,tools:[{id:'upper',path:'tools/upper.wasm',sha256:'abfc739d6c330f5daa14376e825d489e0baa6e52f779e114319786764741d9b9',description:'Convert ASCII letters to uppercase.'}]}
   },null,2))

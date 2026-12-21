@@ -1,0 +1,50 @@
+package local.mygent.app;
+
+public final class FreefallPlanTest {
+    static void check(boolean ok) { if (!ok) throw new AssertionError(); }
+    static void invalid(String input) {
+        try { new FreefallPlan(input); throw new AssertionError(input); }
+        catch (IllegalArgumentException expected) {}
+    }
+    static void stopped(FreefallPlan plan) {
+        try { plan.step(); throw new AssertionError(); }
+        catch (IllegalStateException expected) {}
+        try { plan.begin(0); throw new AssertionError(); }
+        catch (IllegalStateException expected) {}
+    }
+    public static void main(String[] args) {
+        for (String text : new String[]{null, "", "tap ok", "tap a\ntap b\nenabled c", "enabled a\ntap b",
+                "tap a\nenabled A:b", "tap a\ntext b", "tap x\n\nenabled y", "enabled a\n".repeat(7),
+                "enabled a\nenabled " + "a".repeat(81)}) invalid(text);
+        String script = "tap save\nenabled toggle\ntap toggle\nchecked toggle";
+        FreefallPlan plan = new FreefallPlan(script.replace("\n", "\r\n"));
+        check(plan.review().equals("\n"+script));
+        plan.begin(0);
+        check(plan.observe(true, 1) == 16);
+        check(plan.step().observes());
+        check(plan.observe(false,17) == 16);
+        check(plan.observe(false,33) == 32);
+        check(plan.observe(true,49) == 16);
+        check(plan.progress().equals("3/4 · tap toggle"));
+        check(plan.observe(true,65) == 16);
+        check(plan.observe(true,81) == 0);
+        check(plan.times().equals("1 / 48 / 16 / 16"));
+        stopped(plan);
+        plan = new FreefallPlan(script);
+        plan.begin(10);
+        check(plan.observe(false, 11) == -1);
+        stopped(plan);
+        plan = new FreefallPlan(script);
+        plan.begin(0);
+        check(plan.observe(true, 0) > 0);
+        long now = 16;
+        while (now < 2500) {
+            int delay = plan.observe(false, now);
+            check(delay > 0 && delay <= 128 && plan.step().id().equals("toggle"));
+            now += delay;
+        }
+        check(now == 2500 && plan.observe(false, now) == -1);
+        stopped(plan);
+        System.out.println("FreefallPlan OK");
+    }
+}

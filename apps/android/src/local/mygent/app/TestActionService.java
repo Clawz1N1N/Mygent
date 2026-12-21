@@ -29,7 +29,7 @@ import java.util.TreeSet;
 import java.util.function.Consumer;
 
 /**
- * One approved action against a resource ID in a locally selected debug build.
+ * One reviewed test against named resources in a locally selected debug build.
  * Only Android can bind this service. No node text, screenshots or package
  * inventory ever cross the WebView bridge. Nothing is queued across restarts.
  */
@@ -38,7 +38,10 @@ public final class TestActionService extends AccessibilityService {
     private static volatile String result = "No test action requested.";
     private final Handler main = new Handler(Looper.getMainLooper());
     private String target, resource, operation, sample, expected;
-    private static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
+    private static final List<String> assertions = FreefallPlan.assertions;
+    private FreefallPlan plan;
+    private Runnable pendingRead;
+    private long readAt;
     private int targetUid;
     private long expires;
     private LinearLayout banner;
@@ -98,7 +101,7 @@ public final class TestActionService extends AccessibilityService {
                 if (!owner.visibleForRun()) { cancelCheck(); return; }
                 service.checkDialog.dismiss();
                 service.checkDialog = null;
-                try { service.pick(owner, name, assertions.get(state.getSelectedItemPosition()), "", ""); }
+                try { service.pick(owner, name, assertions.get(state.getSelectedItemPosition()), "", "", null); }
                 catch (RuntimeException unavailable) { service.finishAction("Check unavailable."); }
             });
         } catch (RuntimeException unavailable) {
@@ -108,7 +111,7 @@ public final class TestActionService extends AccessibilityService {
 
     @Override protected void onServiceConnected() {
         current = this;
-        finishAction("Ready for one reviewed test action.");
+        finishAction("Ready for a reviewed test.");
         MainActivity owner = PeerService.owner.get();
         if (owner != null) owner.checkAvailabilityChanged();
     }
@@ -121,9 +124,16 @@ public final class TestActionService extends AccessibilityService {
         super.onDestroy();
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (target == null || banner != null || !target.equals(event.getPackageName())) return;
+        if (target == null || !target.equals(event.getPackageName())) return;
         try {
             if (expired()) { finishAction("Test expired."); return; }
+            if (banner != null) {
+                // Coalesce bursts without starving a pending lookup. Events can
+                // wake a read, never a mutation.
+                if (pendingRead != null && readAt > SystemClock.uptimeMillis() + 16)
+                    scheduleRead(pendingRead, 16);
+                return;
+            }
             showBanner();
         } catch (RuntimeException failure) {
             finishAction("Unable to show the test confirmation.");
@@ -148,10 +158,22 @@ public final class TestActionService extends AccessibilityService {
             result = "Enter a valid view ID and short sample text.";
             return;
         }
-        service.pick(owner, id, op, text, after);
+        service.pick(owner, id, op, text, after, null);
     }
 
-    private void pick(MainActivity owner, String id, String op, String text, String after) {
+    static void choosePlan(MainActivity owner, String script) {
+        TestActionService service = current;
+        if (service == null || service.onCheck != null) return;
+        cancel();
+        try {
+            FreefallPlan plan = new FreefallPlan(script);
+            service.pick(owner, plan.step().id(), plan.step().operation(), "", "", plan);
+        } catch (IllegalArgumentException error) {
+            result = "Invalid test steps. Follow every action with a check.";
+        }
+    }
+
+    private void pick(MainActivity owner, String id, String op, String text, String after, FreefallPlan batch) {
         TestActionService service = this;
         Consumer<String> session = onCheck;
         PackageManager pm = owner.getPackageManager();
@@ -187,6 +209,7 @@ public final class TestActionService extends AccessibilityService {
                         }
                         if (session == null) cancel();
                         service.target = name;
+                        service.plan = batch;
                         service.targetUid = app.uid;
                         service.operation = op;
                         service.sample = op.equals("text") ? text : "";
@@ -211,6 +234,11 @@ public final class TestActionService extends AccessibilityService {
     private void restrictTo(String name) {
         AccessibilityServiceInfo info = getServiceInfo();
         info.packageNames = new String[]{name};
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+        if (plan != null || (expected != null && !expected.isEmpty()))
+            info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED |
+                    AccessibilityEvent.TYPE_VIEW_SCROLLED | AccessibilityEvent.TYPE_VIEW_CLICKED;
+        info.notificationTimeout = info.eventTypes == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ? 80 : 16;
         setServiceInfo(info);
     }
 
@@ -227,10 +255,14 @@ public final class TestActionService extends AccessibilityService {
         bar.setPadding(gap, gap, gap, gap);
         TextView description = new TextView(this);
         description.setTextColor(Color.WHITE);
-        description.setText("Mygent test · " + (onCheck == null ? operation : "check visible and " + operation) + "\n" + resource +
+        description.setText(plan != null ? "Mygent · " + target + "\nRun once? Actions may change data." + plan.review() :
+                "Mygent test · " + (onCheck == null ? operation : "check visible and " + operation) + "\n" + resource +
                 (sample.isEmpty() ? "" : "\nReplace with “" + sample + "”") +
                 (expected.isEmpty() ? "" : "\nThen verify visible and enabled · " + expected));
-        bar.addView(description);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(description);
+        int cap = getResources().getDisplayMetrics().heightPixels / 3;
+        bar.addView(scroll, LinearLayout.LayoutParams.MATCH_PARENT, plan == null ? LinearLayout.LayoutParams.WRAP_CONTENT : cap);
         LinearLayout actions = new LinearLayout(this);
         bar.addView(actions);
         Button stop = new Button(this);
@@ -245,8 +277,15 @@ public final class TestActionService extends AccessibilityService {
         // Avoid consuming the tap that opened the target app.
         main.postDelayed(() -> run.setEnabled(true), 700);
         run.setOnClickListener(v -> {
-            if (bar != banner) return;
+            if (bar != banner || !run.isEnabled()) return;
             run.setEnabled(false);
+            if (plan != null) {
+                plan.begin(SystemClock.elapsedRealtime());
+                scroll.getLayoutParams().height = LinearLayout.LayoutParams.WRAP_CONTENT;
+                scroll.requestLayout();
+                advance(bar, description);
+                return;
+            }
             boolean ok = false;
             try { ok = perform(); }
             catch (RuntimeException | PackageManager.NameNotFoundException ignored) { }
@@ -263,7 +302,7 @@ public final class TestActionService extends AccessibilityService {
                 expected = sample = "";
                 operation = "assert";
                 description.setText("Mygent · Checking " + resource);
-                verifyResult(bar, Math.min(expires, SystemClock.elapsedRealtime() + 5000));
+                verifyResult(bar, Math.min(expires, SystemClock.elapsedRealtime() + 5000), 16);
             } else if (ok && operation.equals("assert")) finishAction("PASS · One visible enabled control.");
             else finishAction(ok ? "The view accepted the action. Check the result in the test app."
                         : "Action declined. Check foreground app, view ID, action support and expiry.");
@@ -279,7 +318,41 @@ public final class TestActionService extends AccessibilityService {
         banner = bar;
     }
 
-    private void verifyResult(LinearLayout bar, long until) {
+    private void scheduleRead(Runnable read, int delay) {
+        if (pendingRead != null) main.removeCallbacks(pendingRead);
+        pendingRead = read;
+        readAt = SystemClock.uptimeMillis() + delay;
+        main.postAtTime(read, readAt);
+    }
+
+    private void advance(LinearLayout bar, TextView description) {
+        pendingRead = null;
+        if (bar != banner || plan == null) return;
+        try {
+            FreefallPlan.Step step = plan.step();
+            String progress = plan.progress();
+            description.setText("Mygent · " + progress);
+            resource = target + ":id/" + step.id();
+            operation = step.operation();
+            boolean ok = perform();
+            if (expired()) { finishAction("Test expired."); return; }
+            int delay = plan.observe(ok, SystemClock.elapsedRealtime());
+            if (delay <= 0) {
+                String summary = (ok ? "PASS" : "FAIL") + " · " + progress + " · " + plan.times() + " ms";
+                finishAction(summary);
+                android.widget.Toast.makeText(this, summary, android.widget.Toast.LENGTH_SHORT).show();
+            } else if (plan.step().observes()) {
+                scheduleRead(() -> advance(bar, description), delay);
+            } else {
+                main.postDelayed(() -> advance(bar, description), delay);
+            }
+        } catch (RuntimeException | PackageManager.NameNotFoundException error) {
+            finishAction("Test stopped. Check the foreground, package and control. Inspect before retrying.");
+        }
+    }
+
+    private void verifyResult(LinearLayout bar, long until, int interval) {
+        pendingRead = null;
         if (bar != banner) return;
         boolean pass = false;
         try {
@@ -294,7 +367,7 @@ public final class TestActionService extends AccessibilityService {
             return;
         }
         if (!pass && SystemClock.elapsedRealtime() < until) {
-            main.postDelayed(() -> verifyResult(bar, until), 300);
+            scheduleRead(() -> verifyResult(bar, until, Math.min(interval * 2, 128)), interval);
             return;
         }
         String summary = pass ? "PASS · Expected control visible and enabled." :
@@ -306,19 +379,27 @@ public final class TestActionService extends AccessibilityService {
     private boolean perform() throws PackageManager.NameNotFoundException {
         if (expired()) return false;
         ApplicationInfo app = getPackageManager().getApplicationInfo(target, 0);
-        if (app.uid != targetUid || (app.flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0 ||
-                (app.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0)
+        if (app.uid != targetUid || !app.enabled || (app.flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0 ||
+                (app.flags & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0) {
+            if (plan != null) throw new IllegalStateException();
             return false;
+        }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null || !target.equals(root.getPackageName())) return false;
+        if (root == null || !target.equals(root.getPackageName())) {
+            if (plan != null) throw new IllegalStateException();
+            return false;
+        }
         List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(resource);
+        if (plan != null && found.size() > 1) throw new IllegalStateException();
         if (found.size() != 1) return false;
         AccessibilityNodeInfo node = found.get(0);
-        if (!node.refresh() || !node.isVisibleToUser() ||
-                !target.equals(node.getPackageName()) || !resource.equals(node.getViewIdResourceName()) ||
-                node.getWindowId() != root.getWindowId() || node.isPassword() || node.isAccessibilityDataSensitive())
+        if (!node.refresh() || !node.isVisibleToUser()) return false;
+        if (!target.equals(node.getPackageName()) || !resource.equals(node.getViewIdResourceName()) ||
+                node.getWindowId() != root.getWindowId() || node.isPassword() || node.isAccessibilityDataSensitive()) {
+            if (plan != null) throw new IllegalStateException();
             return false;
-        if (onCheck != null || "assert".equals(operation)) {
+        }
+        if (onCheck != null || "assert".equals(operation) || assertions.contains(operation)) {
             AccessibilityNodeInfo active = getRootInActiveWindow();
             boolean matches = switch (operation) {
                 case "assert", "enabled" -> node.isEnabled();
@@ -328,8 +409,10 @@ public final class TestActionService extends AccessibilityService {
                 case "selected" -> node.isSelected();
                 default -> false;
             };
-            return matches && !expired() && active != null &&
-                    active.getWindowId() == root.getWindowId() && target.equals(active.getPackageName());
+            boolean bound = !expired() && active != null && active.getWindowId() == root.getWindowId()
+                    && target.equals(active.getPackageName());
+            if (plan != null && !bound) throw new IllegalStateException();
+            return matches && bound;
         }
         if (!node.isEnabled()) return false;
         int action;
@@ -367,6 +450,8 @@ public final class TestActionService extends AccessibilityService {
             checkDialog = null;
         }
         main.removeCallbacksAndMessages(null);
+        pendingRead = null;
+        plan = null;
         result = message;
         target = resource = operation = sample = expected = null;
         if (banner != null) {

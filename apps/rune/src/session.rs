@@ -145,6 +145,7 @@ impl State {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
+        self.library.close();
         self.chats.remove(index);
         if self.chats.is_empty() {
             self.chats.push(Chat::default())
@@ -154,6 +155,7 @@ impl State {
         } else {
             self.active.min(self.chats.len() - 1)
         };
+        self.load_fields();
         self.edit = TextEdit::new(self.chats[self.active].draft.clone());
         self.confirm_delete = None;
         self.save()
@@ -177,6 +179,7 @@ fn base() -> &'static str {
 pub fn context(chat: &Chat, limit: usize) -> Result<Vec<Message>, String> {
     let mut system = base().to_owned();
     system.push_str("\nThis conversation has text input and output. No file, browser or device actions are exposed here.");
+    super::library::instructions(&chat.skills, &mut system);
     if !chat.instructions.trim().is_empty() {
         system.push_str("\nUser preferences for this conversation (no permission changes)\n");
         system.push_str(&chat.instructions)

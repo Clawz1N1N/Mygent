@@ -1,4 +1,5 @@
 """One short-lived, consented control session. Only the parent process uses this pipe."""
+import hashlib
 import io
 import json
 import os
@@ -341,6 +342,7 @@ class Session:
         self.desktop = desktop
         self.targets = {}
         self.target = self.rect = None
+        self.signature = None
 
     def start(self, preview_only=False):
         self.preview_only = preview_only
@@ -372,7 +374,7 @@ class Session:
         require(self.desktop.foreground(self.target) and self.desktop.bounds(self.target) == self.rect,
                 "Focus or window geometry changed. Refresh the frame.")
 
-    def frame(self, key):
+    def frame(self, key, reuse=False, settle=False):
         target = self.targets[key]
         require(self.target is None or self.target == target)
         self.target = target
@@ -382,10 +384,25 @@ class Session:
         _, _, w, h = self.rect
         require(0 < w <= 16384 and 0 < h <= 16384 and w * h <= 33554432,
                 "Unsupported window size.")
-        image = self.desktop.capture(target, w, h)
-        self.guard()
-        image.thumbnail((1600, 1200), Image.Resampling.BILINEAR)
+        # A changed preview can return immediately. A slow repaint gets a
+        # short, bounded backoff. Retain no raw pixels between requests.
+        deadline = time.monotonic() + .220
+        for delay in (0, .025, .050, .100):
+            if delay:
+                if not settle or time.monotonic() + delay >= deadline:
+                    break
+                time.sleep(delay)
+                self.guard()
+            image = self.desktop.capture(target, w, h)
+            self.guard()
+            image.thumbnail((1600, 1200), Image.Resampling.BILINEAR)
+            signature = (self.rect, image.size, hashlib.blake2b(image.tobytes(), digest_size=16).digest())
+            if not reuse or signature != self.signature:
+                break
         self.size = image.size
+        if reuse and signature == self.signature:
+            return {"width": image.width, "height": image.height, "unchanged": True}, b""
+        self.signature = signature
         data = io.BytesIO()
         image.save(data, "JPEG", quality=82)
         return {"width": image.width, "height": image.height}, data.getvalue()
@@ -431,7 +448,7 @@ if __name__ == "__main__":
                 session = Session({"win32": Windows, "darwin": Mac, "linux": X11}[sys.platform]())
                 reply(*session.start(request.get("previewOnly") is True))
             elif request["op"] == "frame":
-                reply(*session.frame(request["target"]))
+                reply(*session.frame(request["target"], request.get("reuse"), request.get("settle")))
             elif request["op"] == "act":
                 reply(*session.act(request["actions"]))
         except Refused as error:

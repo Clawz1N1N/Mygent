@@ -1,6 +1,29 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
+import {observeTab} from '../apps/web/control-core.js'
+
+test('Adaptive browser capture ignores control ID churn, follows new content and stops on revoked grants',async()=>{
+  const origin='https://test.invalid',controller=new AbortController(),{signal}=controller
+  let captures=0
+  async function capture(){
+    const id=String(++captures)
+    return {origin,granted:true,text:captures<3?'Home':'Welcome',controls:[{id,kind:'click',label:'Open'}]}
+  }
+  const first=await observeTab(origin,null,signal,capture)
+  assert.equal(captures,1)
+  const next=await observeTab(origin,first.signature,signal,capture)
+  assert.equal(captures,3)
+  assert.equal(next.view.controls[0].id,'3')
+  assert.deepEqual(next.controls,[{index:1,kind:'click',label:'Open'}])
+  for(const override of [{paused:true},{granted:false},{origin:'https://other.invalid'}]){
+    await assert.rejects(observeTab(origin,null,signal,async()=>({...next.view,...override})),/Site changed/)
+  }
+  const pending=observeTab(origin,next.signature,signal,capture)
+  setTimeout(()=>controller.abort(),10)
+  await assert.rejects(pending,{name:'AbortError'})
+  assert.equal(captures,4)
+})
 
 const url=process.env.MYGENT_TEST_URL
 test('Browser requires site grant, supports sign-in pause and reviews a fresh control before clicking',{skip:!url,timeout:60000},async t=>{
@@ -13,7 +36,7 @@ test('Browser requires site grant, supports sign-in pause and reviews a fresh co
   await page.route('https://worker.invalid/**',async r=>{
     if(r.request().method()==='GET')return r.fulfill({json:{data:[]}})
     sent.push(r.request().postDataJSON())
-    const action=sent.length===1?{action:'click',index:1}:{action:'done',answer:'Read the manual'}
+    const action=sent.length===2?{action:'done',answer:'Read the manual'}:{action:'click',index:1}
     await r.fulfill({json:{choices:[{message:{content:JSON.stringify(action)}}]}})
   })
   await page.goto(url)
@@ -65,5 +88,11 @@ test('Browser requires site grant, supports sign-in pause and reviews a fresh co
   assert.equal(await page.evaluate(()=>window.actions.filter(x=>x==='click').length),1)
   assert.match(JSON.stringify(sent[1]),/manual/)
   assert.doesNotMatch(JSON.stringify(sent),/control-1/)
+  await click('Run task')
+  await panel.locator('pre').waitFor()
+  await click('Allow once')
+  await panel.locator('li').filter({hasText:'Repeated action stopped'}).waitFor()
+  assert.equal(sent.length,4)
+  assert.equal(await page.evaluate(()=>window.actions.filter(x=>x==='click').length),2)
   await click('Close tab')
 })

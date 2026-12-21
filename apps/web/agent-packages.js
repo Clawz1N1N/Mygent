@@ -38,6 +38,7 @@ async function gitJson(url){
 }
 
 export const examples=[
+  ['Pi · Remove unnecessary edits','badlogic/pi-mono','fff9c0621a431511fe4aff4dc1fd6ea6c68904c2','.pi/prompts','deslop.md'],
   ['Claude Code · Code review','anthropics/claude-plugins-official','03ee161f621d745fa84a4b88e935cebdbf446fd3','plugins/code-review','commands/code-review.md'],
   ['Codex · Build macOS apps','openai/plugins','b81fd9eb0c96f5cfa06cab4479560bdec4c52592','plugins/build-macos-apps','skills/test-triage/SKILL.md'],
   ['OpenCode · Spellcheck','anomalyco/opencode','3d7a012f4bf829704bd9c6fac94761f75eaf8691','.opencode','command/spellcheck.md'],
@@ -158,6 +159,30 @@ function safeMcp(raw){
   }catch{}
 }
 
+// Pi packages distribute prompt templates as files, folders or Markdown
+// globs. Apply exclusions before opening any candidate file.
+function piPrompts(paths,warn){
+  if(!Array.isArray(paths)||paths.length>128){
+    warn('Invalid Pi prompts list. Select up to 128 paths.')
+    return ()=>false
+  }
+  const include=[],exclude=[]
+  for(const item of paths){
+    const rel=typeof item==='string'?item.replace(/^!?(?:\.\/)?/,'').replace(/\/$/,''):''
+    const glob=/(?:^|\/)(\*\*\/)?\*\.md$/.exec(rel)
+    const folder=glob?rel.slice(0,glob.index):rel
+    if(!safe(rel)||excluded.test(rel)||/[*[\]]/.test(folder)){
+      warn('Unsupported Pi pattern. Select prompt files directly.')
+      return ()=>false
+    }
+    const prefix=folder?folder+'/':''
+    const group=item.startsWith('!')?exclude:include
+    group.push(path=>glob?path.startsWith(prefix)&&(glob[1]||!path.slice(prefix.length).includes('/')):
+      path===folder||path.startsWith(prefix))
+  }
+  return path=>include.some(match=>match(path))&&!exclude.some(match=>match(path))
+}
+
 // Resolve conventional layouts and explicit relative paths inside the chosen
 // tree. Multiple manifests in one package share the same files.
 export async function scanPackage({name,source,entries,repository,subfolder}){
@@ -210,12 +235,62 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
     const description=(typeof data.description==='string'&&data.description||kind+' · '+path).slice(0,600)
     const normalized='---\nname: '+id+'\ndescription: '+JSON.stringify(description)+'\n---\n'+body
     if(encoder.encode(normalized).length>262144){warn('Normalized text exceeds 256 KiB · '+path);return}
-    items.push({id,kind,title:title.slice(0,128),description,body,path,source,sourceHash:raw.hash,normalized})
+    const pi=kind==='command'&&(piCommands?.(path)||/(?:^|\/)\.pi\/(?:agent\/)?prompts\//i.test(path)||/\/\.pi\/(?:agent\/)?prompts\/?$/.test(repository||''))
+    items.push({id,kind,title:title.slice(0,128),description,body,path,source,sourceHash:raw.hash,normalized,...(pi?{dialect:'pi'}:{})})
   }
   // Foreign manifests may opt in to Mygent's text ABI. Never interpret a
   // provider's native commands. Fetch code only after the user inspects it.
   const tools=new Map(),declaredRoots=new Set()
+  const referenced=new Set()
+  let piCommands
   for(const path of available.keys()){
+    if(path==='package.json'){
+      const raw=await read(path)
+      if(!raw)continue
+      let pkg
+      try{pkg=jsonConfig(raw.text,path)}catch{continue}
+      if(!record(pkg.pi))continue
+      const title=typeof pkg.name==='string'?pkg.name:name
+      packages.push({family:'Pi',name:title.slice(0,128),version:typeof pkg.version==='string'?pkg.version.slice(0,48):'',path,hash:raw.hash})
+      if(!roots.has('')&&![...available.keys()].some(p=>manifest(p)?.root===''))roots.set('',title)
+      if(pkg.pi.prompts!==undefined)piCommands=piPrompts(pkg.pi.prompts,warn)
+      if(pkg.pi.extensions||pkg.pi.themes||pkg.scripts)warn('Pi extensions, themes and package scripts skipped · '+path)
+      continue
+    }
+    if(/(?:^|\/)(?:\.kiro|\.amazonq)\/agents\/[^/]+\.json$/i.test(name+'/'+path)||
+       (name==='agents'&&/^[^/]+\.json$/i.test(path))){
+      const raw=await read(path)
+      if(!raw)continue
+      let config
+      try{config=jsonConfig(raw.text,path)}catch{warn('Invalid agent definition · '+path);continue}
+      if(typeof config.prompt!=='string')continue
+      const family=(name+'/'+path).includes('.amazonq/')?'Amazon Q':'Kiro'
+      const title=typeof config.name==='string'?config.name:path.split('/').at(-1).slice(0,-5)
+      packages.push({family,name:title.slice(0,128),version:'',path,hash:raw.hash})
+      if(config.tools||config.allowedTools||config.resources||config.hooks||config.model)
+        warn(family+' agent permissions, model overrides, resources and hooks skipped · '+path)
+      if(record(config.mcpServers))addServers(config,path)
+      let body=config.prompt,content=raw,location=path
+      if(body.startsWith('file://')){
+        const parts=path.split('/').slice(0,-1)
+        for(const part of body.slice(7).split('/')){
+          if(part==='..'&&parts.length&&parts.at(-1)!=='..')parts.pop()
+          else if(part!=='.')parts.push(part)
+        }
+        const target=parts.join('/')
+        if(!safe(target)||!available.has(target)||!/(?:\.md|\.txt)$/i.test(target)){
+          warn('Missing or unsafe agent prompt · '+path)
+          continue
+        }
+        content=await read(target)
+        if(!content)continue
+        body=content.text
+        location=target+'#'+path
+        referenced.add(target)
+      }
+      await addText(location,'agent',{name:title,description:config.description,body},content)
+      continue
+    }
     const info=manifest(path)
     if(!info)continue
     const raw=await read(path)
@@ -321,7 +396,7 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
   let ignored=0
   const modules=[...tools.values()].filter(Boolean)
   for(const path of available.keys()){
-    if(manifest(path))continue
+    if(manifest(path)||referenced.has(path))continue
     if(/^(?:(?:\.?mygent|plugins)\/)?[a-z][a-z0-9._-]{0,95}\.wasm$/.test(path)){
       if([...declaredRoots].some(root=>path.startsWith(root)))continue
       const entry=available.get(path)
@@ -333,6 +408,10 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
     if(/(^|\/)(hooks|scripts|extensions|plugins)\/|(?:\.[cm]?[jt]s|\.py|\.sh|\.exe|\.dll)$/i.test(path))ignored++
     const custom=locations.find(l=>path===l.path)||locations.find(l=>path.startsWith(l.path+'/'))
     let kind=standardKind(path)||standardKind(name+'/'+path)
+    if(piCommands&&/\.md$/i.test(path)&&(!kind||kind==='command')){
+      if(piCommands(path))kind='command'
+      else if(/(^|\/)prompts\//.test(path))continue
+    }
     if(!kind&&custom&&((custom.kind==='config'&&/\.jsonc?$/i.test(path))||
       (custom.kind!=='config'&&custom.kind!=='skill'&&/\.(?:md|toml)$/i.test(path))))kind=custom.kind
     if(!kind)continue
@@ -365,14 +444,48 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
   return {packages,items,servers,modules,warnings,source,repository,subfolder}
 }
 
+// Split quoted arguments without interpreting variables or launching a shell.
+function promptWords(input){
+  const words=[]
+  for(let i=0;i<input.length;){
+    if(/\s/.test(input[i])){i++;continue}
+    const start=i
+    if(input[i]==='"'||input[i]==="'"){
+      const quote=input[i++]
+      let word=''
+      while(i<input.length&&input[i]!==quote){
+        if(input[i]==='\\'&&input[i+1]===quote)i++
+        word+=input[i++]
+      }
+      if(i===input.length){words.push(...input.slice(start).split(/\s+/));break}
+      i++
+      words.push(word)
+    }else{
+      while(i<input.length&&!/\s/.test(input[i]))i++
+      words.push(input.slice(start,i))
+    }
+  }
+  return words
+}
+
 export function renderDraft(pkg,args){
   const input=args.trim()
   let used=false
-  const words=input.split(/\s+/)
-  const body=pkg.body.replace(/\$ARGUMENTS\[([0-9]{1,2})\]|\$ARGUMENTS\b|\$([0-9]{1,2})\b|\{\{args\}\}/g,(_,offset,index)=>{
+  const pi=pkg.dialect==='pi'
+  const words=pi?promptWords(input):input.split(/\s+/),all=words.join(' ')
+  let remaining=262144
+  const body=pkg.body.replace(/\$ARGUMENTS\[([0-9]{1,2})\]|\$ARGUMENTS\b|\$([0-9]{1,2})\b|\{\{args\}\}|\$@|\$\{(@|[1-9]\d?):-([^{}]*)\}|\$\{@:([1-9]\d?)(?::(\d{1,2}))?\}/g,(match,offset,index,key,fallback,start,count)=>{
+    if(!pi&&(key||start||match==='$@'))return match
     used=true
-    if(offset!==undefined)return words[Number(offset)]||''
-    return index?(words[Math.max(0,Number(index)-1)]||''):input
+    let value=input
+    if(offset!==undefined)value=words[Number(offset)]||''
+    else if(index)value=words[Math.max(0,Number(index)-1)]||''
+    else if(key)value=(key==='@'?all:words[Number(key)-1])||fallback
+    else if(start)value=words.slice(start-1,count===undefined?undefined:Number(start)-1+Number(count)).join(' ')
+    else if(match==='$@'||pi&&match==='$ARGUMENTS')value=all
+    remaining-=value.length
+    if(remaining<0)throw Error('Template expansion too long. Shorten the arguments.')
+    return value
   })
   return 'Use the following '+(pkg.format||'skill')+' template ('+pkg.id+') within current permissions.\n\n'+body+
     (!used&&input?'\n\nTask\n'+input:'')

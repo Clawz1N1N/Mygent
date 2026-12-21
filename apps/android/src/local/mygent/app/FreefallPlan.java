@@ -1,0 +1,75 @@
+package local.mygent.app;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** A bounded, single-use sequence. Only observations can be retried. */
+final class FreefallPlan {
+    private static final List<String> mutations = List.of("tap", "forward", "backward", "longPress");
+    static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
+    record Step(String operation, String id) {
+        boolean observes() { return assertions.contains(operation); }
+        String label() { return operation + " " + id; }
+    }
+
+    private final List<Step> steps = new ArrayList<>();
+    private final StringBuilder times = new StringBuilder();
+    private int index, interval;
+    private long start;
+    private boolean stopped;
+
+    FreefallPlan(String script) {
+        if (script == null || script.length() > 640) throw new IllegalArgumentException();
+        String[] lines = script.trim().split("\\r?\\n");
+        if (lines.length < 2 || lines.length > 6) throw new IllegalArgumentException();
+        for (String line : lines) {
+            String[] fields = line.trim().split("[ \\t]+");
+            if (fields.length != 2 || !fields[1].matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}"))
+                throw new IllegalArgumentException();
+            Step step = new Step(fields[0], fields[1]);
+            if (!step.observes() && (!mutations.contains(step.operation()) ||
+                    (!steps.isEmpty() && !steps.get(steps.size() - 1).observes())))
+                throw new IllegalArgumentException();
+            steps.add(step);
+        }
+        if (!steps.get(steps.size() - 1).observes()) throw new IllegalArgumentException();
+    }
+
+    String review() {
+        StringBuilder out = new StringBuilder();
+        for (Step step : steps) out.append("\n").append(step.label());
+        return out.toString();
+    }
+
+    String progress() { return (index + 1) + "/" + steps.size() + " · " + step().label(); }
+    String times() { return times.toString(); }
+    Step step() {
+        if (stopped) throw new IllegalStateException();
+        return steps.get(index);
+    }
+
+    void begin(long now) {
+        if (interval != 0 || stopped) throw new IllegalStateException();
+        start = now;
+        interval = 16;
+    }
+
+    // Positive delay for a read or next step, zero on completion, -1 on failure.
+    int observe(boolean success, long now) {
+        if (interval == 0 || stopped || now < start) throw new IllegalStateException();
+        long elapsed = now - start;
+        if (!success && step().observes() && elapsed < 2500) {
+            int delay = Math.min(interval, (int)(2500 - elapsed));
+            interval = Math.min(interval * 2, 128);
+            return delay;
+        }
+        if (index != 0) times.append(" / ");
+        times.append(elapsed);
+        if (success) index++;
+        stopped = !success || index == steps.size();
+        if (stopped) return success ? 0 : -1;
+        start = now;
+        interval = 16;
+        return interval;
+    }
+}

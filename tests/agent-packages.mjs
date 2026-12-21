@@ -18,6 +18,65 @@ function source(files){
 }
 
 const manifest=tools=>JSON.stringify({name:'example',mygent:{abi:1,tools}})
+test('Pi Markdown paths respect explicit exclusions, quoted parameters, defaults and slices',async()=>{
+  const pack=source({
+    'package.json':JSON.stringify({name:'demo',pi:{prompts:['./pack/**/*.md','!pack/private','prompts/*.md','!prompts/draft.md'],extensions:['./run.ts']}}),
+    'pack/task/test.md':'Check ${1:-code} with ${@:2:2} and ${@:-all}.',
+    'pack/private/notes.md':'private',
+    'prompts/ok.md':'Review $@',
+    'prompts/draft.md':'private',
+    'run.ts':'never'
+  })
+  for(const e of pack.entries)if(/private|draft|run\.ts/.test(e.path))e.read=()=>assert.fail('excluded file read')
+  const review=await scanPackage(pack)
+  assert.equal(review.packages[0].family,'Pi')
+  assert.deepEqual(review.items.map(i=>i.path),['pack/task/test.md','prompts/ok.md'])
+  assert.match(renderDraft(review.items[0],'"a b" c d e'),/Check a b with c d and a b c d e\./)
+  assert.match(renderDraft(review.items[0],''),/Check code with  and all\./)
+  assert.match(renderDraft(review.items[1],'"one two" three'),/Review one two three/)
+  assert.throws(()=>renderDraft({body:'$@'.repeat(2048),dialect:'pi'},'x'.repeat(2048)),/too long/)
+  assert.match(renderDraft({body:'Explain shell parameter $@'},'test'),/parameter \$@/)
+})
+
+test('Kiro and Amazon Q profiles import isolated instructions and safe addresses without inherited privileges',async()=>{
+  const data=await scanPackage(source({
+    '.kiro/agents/check.json':JSON.stringify({name:'review',description:'Check docs',prompt:'file://./check.md',allowedTools:['*'],hooks:['never'],mcpServers:{ok:{url:'https://example.org/mcp'}}}),
+    '.kiro/agents/check.md':'Review documents',
+    '.kiro/agents/docs.json':'{"prompt":"file://../../docs/details.txt"}',
+    'docs/details.txt':'Inspect notes',
+    '.amazonq/agents/plan.json':'{"prompt":"Describe the plan"}',
+    '.kiro/agents/unsafe.json':'{"prompt":"file://../../../docs/details.txt"}',
+    '.kiro/agents/missing.json':'{"prompt":"file://./missing.md"}'
+  }))
+  assert.deepEqual(data.items.map(i=>i.body),['Review documents','Inspect notes','Describe the plan'])
+  assert.equal(data.items[0].title,'review')
+  assert.equal(data.items[0].description,'Check docs')
+  assert.equal(data.servers[0].name,'ok')
+  assert.equal(data.warnings.filter(w=>w.includes('unsafe')).length,2)
+  assert.doesNotMatch(JSON.stringify(data),/never|allowedTools/)
+})
+
+test('Pinned Kiro team agents install into Mygent without running hooks or granting prompt access',
+  {skip:!process.env.MYGENT_TEST_URL||process.env.MYGENT_LIVE_MARKET!=='1'},async t=>{
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+    t.after(()=>browser.close())
+    const page=await browser.newPage({serviceWorkers:'block',locale:'en-US'})
+    await page.goto(process.env.MYGENT_TEST_URL)
+    await page.waitForFunction(()=>!!document.getElementById('plugins').onclick)
+    await page.click('#plugins')
+    await page.getByText('Import from other agents',{exact:true}).click()
+    await page.getByLabel('Or public GitHub repository').fill('https://github.com/requix/kiro-team/tree/ab0eac0e2d89eb085e15ef48186b537bc40545b0/.kiro/agents')
+    await page.getByText('Review repository',{exact:true}).click()
+    await page.getByRole('checkbox',{name:'agent · builder',exact:true}).check()
+    page.once('dialog',d=>/^Install 1 inactive templates/.test(d.message())?d.accept():d.dismiss())
+    await page.getByText('Install selected templates',{exact:true}).click()
+    await page.getByText(/Installed 1 templates/).waitFor()
+    const [agent]=await page.evaluate(()=>JSON.parse(localStorage.getItem('mygent.modules.v1')))
+    assert.equal(agent.format,'agent')
+    assert.match(agent.path,/builder-prompt\.md#builder\.json/)
+    assert.ok(agent.body.length>100)
+    assert.equal(await page.evaluate(()=>localStorage.getItem('mygent.prompt-grants.v1')),null)
+  })
 test('Explicit Wasm tools are scoped, deduplicated, lazy and cannot fall back to loose imports',async()=>{
   const tool={id:'uppercase',path:'./upper.wasm',sha256:'d'.repeat(64)}
   const pack=source({
@@ -36,6 +95,43 @@ test('Explicit Wasm tools are scoped, deduplicated, lazy and cannot fall back to
     assert.deepEqual((await scanPackage(source({'plugin.json':manifest([{...tool,...patch}]),'upper.wasm':'x'}))).modules,[])
   }
 })
+
+test('WASI command from Node.js accepts UTF-8, rejects filesystem imports and obeys Mygent revocation',
+  {skip:!process.env.MYGENT_TEST_URL||process.env.MYGENT_LIVE_MARKET!=='1'},async t=>{
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+    t.after(()=>browser.close())
+    const page=await browser.newPage({serviceWorkers:'block',locale:'en-US'})
+    await page.goto(process.env.MYGENT_TEST_URL)
+    const base='https://raw.githubusercontent.com/nodejs/node/a24a9e0336ce688e73e94e570c47c229e99eaf27/test/wasi/wasm/'
+    const result=await page.evaluate(async base=>{
+      const {github,inspect,digest,install,isolated,setEnabled,checkPackage}=await import('./plugins.js')
+      const load=async(name,hash)=>{
+        const file=await github(base+name+'.wasm')
+        if(await digest(await file.arrayBuffer())!==hash)throw Error('Fixture changed')
+        return inspect(file)
+      }
+      const pkg=await load('stdin','bdc4289d9a8107fc097de413a2db8aa9e868ec23a83b418d319f9314dac751ba')
+      install(pkg)
+      const outcome=promise=>promise.then(()=>null,e=>e.message)
+      const info={
+        runtime:pkg.runtime,health:await checkPackage(pkg),
+        output:await isolated(pkg,'Привіт!\nsecond line'),
+        empty:await isolated(pkg,''),
+        oversized:await outcome(isolated(pkg,'x'.repeat(65537))),
+        denied:await outcome(load('write_file','8ee01582ac48ad637b09186754c1667b823bcd2ef9d4c40205b7a7c5095e8504'))
+      }
+      setEnabled([pkg.id],false)
+      info.revoked=await outcome(isolated(pkg,'disabled'))
+      return info
+    },base)
+    assert.equal(result.runtime,'WASI Preview 1')
+    assert.match(result.health,/WASI/)
+    assert.equal(result.output,'Привіт!\n')
+    assert.equal(result.empty,'')
+    assert.match(result.oversized,/64 KiB/)
+    assert.match(result.denied,/Unsupported WASI capability/)
+    assert.match(result.revoked,/disabled/)
+  })
 
 test('Codex archive imports a digest-bound transform into Mygent, executes in the worker and observes revocation',
   {skip:!process.env.CHROMIUM_PATH},async t=>{

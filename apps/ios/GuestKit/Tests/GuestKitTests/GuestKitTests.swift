@@ -79,6 +79,33 @@ final class GuestKitTests: XCTestCase {
         XCTAssertEqual(item.bundle, "org.example.tests")
     }
 
+    func testLinkedStateIsBoundToOneProfileAndOneScene() async throws {
+        let dir = try scratch()
+        let library = GuestLibrary(root: dir.appendingPathComponent("library"))
+        let ipa = try fixture(dir)
+        let first = try await library.importPackage(ipa)
+        let second = try await library.importPackage(ipa)
+        let state = GuestSession()
+        state.write(Data([3]), for: "total")
+        try await library.saveSession(state.snapshot(), profile: first.id, scene: "task-board")
+        let data = try await library.session(first.id, scene: "task-board")
+        let restored = try GuestSession(restoring: data)
+        XCTAssertEqual(restored.read("total"), Data([3]))
+        let otherScene = try await library.session(first.id, scene: "other")
+        let otherProfile = try await library.session(second.id, scene: "task-board")
+        XCTAssertNil(otherScene)
+        XCTAssertNil(otherProfile)
+        do { _ = try await library.session(first.id, scene: "../escape"); XCTFail("Invalid scene") }
+        catch GuestError.file {}
+        do { try await library.saveSession(Data(), profile: first.id, scene: "task-board"); XCTFail("Bad snapshot") }
+        catch is DecodingError {}
+        let saved = try await library.session(first.id, scene: "task-board")
+        XCTAssertEqual(saved, data)
+        try await library.remove(first.id)
+        do { _ = try await library.session(first.id, scene: "task-board"); XCTFail("Deleted profile") }
+        catch GuestError.missing {}
+    }
+
     func testPeerReviewsPermitOnlyFixedNonSensitiveAssertions() {
         XCTAssertNotNil(LibraryAssertion(["element":"library.details", "expect":"absent"]))
         XCTAssertNil(LibraryAssertion(["element":"library.delete", "expect":"tap"]))

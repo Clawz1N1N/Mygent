@@ -9,6 +9,19 @@ public final class GuestSession {
 
     public init() {}
 
+    public convenience init(restoring data: Data?) throws {
+        self.init()
+        guard let data else { return }
+        guard data.count <= 6 * 1024 * 1024 else { throw GuestError.file }
+        let saved = try JSONDecoder().decode([String: Data].self, from: data)
+        guard saved.count <= 64 else { throw GuestError.file }
+        for (key, value) in saved {
+            guard write(value, for: key) else { throw GuestError.file }
+        }
+    }
+
+    public func snapshot() throws -> Data { try JSONEncoder().encode(values) }
+
     public func read(_ key: String) -> Data? { values[key] }
 
     @discardableResult public func write(_ value: Data, for key: String) -> Bool {
@@ -61,6 +74,26 @@ public struct GuestTestPlan {
             else { throw NativeStep.InvalidPlan() }
             return command + " " + id
         }
+        try self.init(script: lines.joined(separator: "\n"), controls: controls, tappable: tappable)
+    }
+
+    /// The local WDA batch dialect resolves exact IDs inside one registered scene.
+    /// Both "unique" and "visible" require a single visible UIKit control here.
+    public init(batch: [[String: String]], controls: Set<String>, tappable: Set<String>) throws {
+        guard (2...6).contains(batch.count) else { throw NativeStep.InvalidPlan() }
+        var lines = [String]()
+        var needsCheck = false
+        for item in batch {
+            guard item.count == 2, let id = item["element"], controls.contains(id),
+                  !id.contains(where: { $0.isWhitespace }), let command = item["expect"],
+                  ["unique", "visible", "enabled", "disabled", "selected", "absent", "tap"].contains(command),
+                  !(needsCheck && command == "tap")
+            else { throw NativeStep.InvalidPlan() }
+            needsCheck = command == "tap"
+            let action = ["unique", "visible"].contains(command) ? "find" : command
+            lines.append(action + " " + id)
+        }
+        guard !needsCheck else { throw NativeStep.InvalidPlan() }
         try self.init(script: lines.joined(separator: "\n"), controls: controls, tappable: tappable)
     }
 }

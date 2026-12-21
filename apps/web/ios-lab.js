@@ -41,10 +41,10 @@ const libraryIds=['library.import','library.refresh','library.details','library.
 
 // A coordinator may describe a goal, never provide a selector or choose an
 // operation or target. Even the selector drafts live only in this modal.
-function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false){
+function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,scene=null){
   const choices=batch?new Map([...checks,['tap','Tap once']]):guest?guestChecks:checks
   const limit=batch?6:4
-  const ids=guest?guestIds:library?libraryIds:null
+  const ids=scene?.controls??(guest?guestIds:library?libraryIds:null)
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')
     dialog.className='stepReview'
@@ -57,7 +57,8 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false){
     dialog.setAttribute('aria-label','Review iOS check')
     add(dialog,'h2','Check a test app')
     add(dialog,'p','Local test app · '+bundle)
-    add(dialog,'p',batch?'Local batch · up to six steps in one runner session. Never enter secrets.':'Agent request. Choose checks yourself. Never enter secrets.')
+    add(dialog,'p',scene?'A fresh instance inside Mygent. No external runner. Results stay on this device.':
+      batch?'Local batch · up to six steps in one runner session. Never enter secrets.':'Agent request. Choose checks yourself. Never enter secrets.')
     const description=add(dialog,'pre',String(goal||'').slice(0,500).replace(/[\p{Cc}\p{Cf}]/gu,' '))
     description.dir='auto'
     if(batch)add(dialog,'p','Follow each tap with a check. Mygent retries observations only and stops at the first failed check. Taps can change app data.')
@@ -113,6 +114,10 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false){
         info.textContent='Use at least two steps and follow every tap with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
         return
       }
+      if(scene&&values.some(({element,expect})=>expect==='tap'&&!scene.tappable.includes(element))){
+        info.textContent='This control is only registered for observation.'
+        return
+      }
       plan=values
       dialog.close('approved')
     }
@@ -128,6 +133,24 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false){
     try{dialog.showModal();cancel.focus()}
     catch{dialog.onclose()}
   })
+}
+
+function batchReport(result,plan){
+  if(result?.cancelled)throw Error('Batch stopped.')
+  if(result?.error)throw Error(result.error)
+  const {passed,times}=result??{}
+  if(!Array.isArray(passed)||!Array.isArray(times)||passed.length<1||passed.length>plan.length||
+     times.length!==passed.length||times.some(t=>!Number.isSafeInteger(t)||t<0)||
+     passed.some((p,i)=>typeof p!=='boolean'||(!p&&i!==passed.length-1))||
+     (passed.at(-1)&&passed.length!==plan.length))throw Error('Incomplete batch result.')
+  const report=plan.map(({element,expect},i)=>
+    (i>=passed.length?'Skipped':(passed[i]?'PASS':'FAIL')+' · '+times[i]+' ms')+' · '+expect+' '+element).join('\n')
+  const last=result.commands?.[passed.length-1]
+  const failure=!passed.at(-1)&&typeof last?.value?.message==='string'
+    ? '\nWDA '+last.status+' · '+last.value.message.slice(0,160):''
+  const source=typeof result.source==='string'&&result.source.startsWith('<AppiumAUT>')
+    ? '\n\n'+result.source.slice(0,16384):''
+  return report+failure+source
 }
 
 export function mountIosLab(root){
@@ -192,6 +215,40 @@ export function mountIosLab(root){
       const result=await native.postMessage({op:'linkedGuest'})
       if(!result?.opened)throw Error(result?.error||'Update Mygent to open linked apps.')
       output.textContent=''
+    })
+    const targets=add(box,'div')
+    action('Freefall · Choose linked app',async()=>{
+      const {scenes}=await native.postMessage({op:'linkedGuest',action:'catalog'})
+      targets.replaceChildren()
+      if(!Array.isArray(scenes)||!scenes.length)throw Error('No linked apps in this version.')
+      for(const scene of scenes){
+        const launch=add(targets,'button','Run batch · '+scene.name)
+        launch.type='button'
+        launch.onclick=async event=>{
+          if(!event.isTrusted||busy||document.hidden)return
+          const job=new AbortController()
+          const checkId=crypto.randomUUID().replaceAll('-','')
+          const cancel=()=>job.abort()
+          const stop=()=>native.postMessage({op:'wda',action:'cancelCheck',scene:scene.id,checkId}).catch(()=>{})
+          busy=true
+          update()
+          window.addEventListener('pagehide',cancel,{once:true})
+          try{
+            const checks=await reviewCheck(scene.name,'',job.signal,false,false,true,scene)
+            if(!checks||job.signal.aborted||document.hidden||!box.isConnected)return
+            job.signal.addEventListener('abort',stop,{once:true})
+            output.textContent='Review the batch in the native scene.'
+            const result=await native.postMessage({op:'wda',action:'batch',scene:scene.id,checkId,checks})
+            if(!job.signal.aborted)output.textContent=batchReport(result,checks)
+          }catch(error){output.textContent=error.message}
+          finally{
+            window.removeEventListener('pagehide',cancel)
+            job.signal.removeEventListener('abort',stop)
+            busy=false
+            update()
+          }
+        }
+      }
     })
     guestOptIn=field('Allow reviewed Task board tests from verified coordinators','','checkbox')
     add(box,'small','For 15 minutes. Review all taps and assertions on this device. Only outcomes are shared.')
@@ -498,15 +555,8 @@ export function mountIosLab(root){
           result=await response.json()
           if(!response.ok||result.bundleId!==bundleId)throw Error(result.error||'Test target changed.')
         }
-        if(signal.aborted||result.cancelled)throw Error('Batch stopped.')
-        if(result.error)throw Error(result.error)
-        const {passed,times}=result
-        if(!Array.isArray(passed)||!Array.isArray(times)||passed.length<1||passed.length>plan.length||
-           times.length!==passed.length||times.some(t=>!Number.isSafeInteger(t)||t<0)||
-           passed.some((p,i)=>typeof p!=='boolean'||(!p&&i!==passed.length-1))||
-           (passed.at(-1)&&passed.length!==plan.length))throw Error('Incomplete batch result.')
-        output.textContent=plan.map(({element,expect},i)=>
-          (i>=passed.length?'Skipped':(passed[i]?'PASS':'FAIL')+' · '+times[i]+' ms')+' · '+expect+' '+element).join('\n')
+        if(signal.aborted)throw Error('Batch stopped.')
+        output.textContent=batchReport(result,plan)
       }catch(error){
         output.textContent=(signal.aborted?'Batch stopped.':error.message)+' Inspect the app before retrying.'
       }finally{

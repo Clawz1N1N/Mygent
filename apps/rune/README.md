@@ -20,6 +20,24 @@ Rune stores chats, project labels, per-chat preferences, model choice, theme and
 
 ## Platform coverage
 
-The browser target uses the browser LanguageModel API. Android and iOS entry points still need packaging and device testing. The main client continues to provide the full project workspace, additional providers, plugin and MCP management, browser controls and device pairing during migration. Production Rune package metadata must explicitly identify the package and version with `MYGENT_RUNE_PACKAGE` and `MYGENT_RUNE_VERSION` for update discovery.
+The browser target uses the browser LanguageModel API. Android and iOS entry points still need packaging and device testing. The main client continues to provide the full project workspace, additional providers, broader plugin and MCP management, browser controls and device pairing during migration. Production Rune package metadata must explicitly identify the package and version with `MYGENT_RUNE_PACKAGE` and `MYGENT_RUNE_VERSION` for update discovery.
 
 For the separate Windows WebView2 client, [start.ps1](../desktop/fallback/start.ps1) starts the verified local runtime before the view. Build the fallback and desktop launcher first. The optional `-CheckAccounts` flag checks the browser and both signed-in profiles.
+
+## Skills and MCP
+
+Open **Skills & MCP** from the chat list. Choose a GitHub source to resolve its current commit and browse the skills at that revision. Review the text before saving it. Each conversation stores up to 12 skills locally, 64 KiB per file. Only enabled skills enter the next model request. Updating a skill preserves its enabled state. The import covers SKILL.md only. Referenced programs and extra files are excluded.
+
+The **MCP** tab opens a temporary Streamable HTTP connection to the selected documentation service. Review the input schema and enter JSON arguments. **Send arguments** contacts that server. **Add result to draft** inserts a quoted result for review. No tool calls run automatically. Changing chats or leaving the panel discards the connection state and ignores late replies. Servers can restrict browser access via CORS.
+
+## Desktop computer use
+
+**Computer use → Choose window** starts the embedded Python controller through a private pipe. Use a Python 3.11+ environment with Tk and [the platform dependencies](../../tools/control-requirements.txt). Set MYGENT_PYTHON to its absolute interpreter path if needed. Python runs in isolated mode, so install dependencies in that environment. The optional local host provides another connection on port 17350. See [desktop platform requirements](../../docs/control-desktop.md).
+
+1. Grant access, choose a window and inspect the preview. A session lasts five minutes. A frame expires after 30 seconds.
+2. Use **Review local commands** for offline input, one command per line. Alternatively, select an API vision model in chat settings, describe a task and choose **Send this frame and task**. The latter sends the selected image and task to the displayed endpoint.
+3. Check the proposed actions before applying them. Each batch accepts at most eight actions and consumes the current frame ID. **Stop & close** clears the preview and terminates the active controller. A request already sent to a provider cannot be recalled.
+
+This adapts [Freefall](https://github.com/walidboulanouar/freefall)'s short feedback loop. The local worker checks focus and geometry, samples the selected window again after input and skips JPEG encoding for unchanged pixels. Continuous voice streaming and an independent fast decision model are outside this loop.
+
+Use `node tools/test-rune-control.mjs` from the repository root with Pillow available to exercise the loopback path on a synthetic window. The ignored Rust library test `direct_pipe` exercises the direct path with MYGENT_PYTHON set. Neither sends real OS input.

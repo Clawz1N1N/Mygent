@@ -6,11 +6,19 @@ Open **Plugins → Plugin Market**. When the market is visible, Mygent searches 
 
 The topic is a discovery label. Anyone can add it. Choose **Review** to resolve a repository to a specific commit and inspect supported files. Review the owner, revision, license and content before approving installation. For an isolated Wasm transform, choose **Inspect** to validate the ABI and review the SHA-256 digest without starting the module. Put a single-file transform in the repository root or directly under `plugins/`, `mygent/` or `.mygent/`. The usual 256 KiB per-file limit applies.
 
-**Starter templates from other agents** lists separate pinned examples from OpenCode, Kilo Code, Continue, Cline, Claude Code, Codex, Hermes and Superpowers. Each entry downloads one text template from its upstream project on request. Local files and archives remain available offline.
+**Starter templates from other agents** lists separate pinned examples from Pi, OpenCode, Kilo Code, Continue, Cline, Claude Code, Codex, Hermes and Superpowers. Each entry downloads one text template from its upstream project on request. Local files and archives remain available offline.
 
 Under **Modules and plugins → Installed plugins**, expand an entry to check it, disable it, review an update or remove it. Bulk actions apply to the filtered list. Disabling revokes prompt approvals and prevents new runs or draft insertion on this device. Re-enabling restores manual use. A replacement keeps a disabled plugin disabled. Reapprove trusted instructions in Settings after an update. **Check health** validates the checksum and ABI for Wasm, and the stored content digest for recently installed text skills. Older skills may require reinstallation for content verification. These checks cannot certify a publisher.
 
 **Review update** looks up the default branch's current commit for a repository import and opens a new review. The original pinned example path or chosen package folder is retained. A replacement requires selection and confirmation. Use **Import update** to select a new file for local packages or older installations with no recorded repository URL.
+
+## WASI text filters
+
+The web host runs a subset of [WASI Preview 1](https://github.com/WebAssembly/WASI/blob/snapshot-01/phases/snapshot/docs.md) directly in an isolated Web Worker. Import a standalone `.wasm` file, inspect the digest, confirm installation and use `/run <id> <input>`. To let a model request the filter, approve its installed version in **Settings → General → Prompt extensions** and use Agent mode. Each invocation asks before passing the proposed text to the filter. Disabling or replacing the filter revokes this grant.
+
+Compatible commands export `memory` and `_start`. The only supported imports from `wasi_snapshot_preview1` are `fd_read`, `fd_write`, `fd_close`, `fd_fdstat_get`, `fd_seek` and `proc_exit`. Input arrives on stdin exactly as provided. Mygent returns UTF-8 stdout and discards stderr. The three streams are nonseekable. There is no file, environment, network or process access. Inspection validates the binary without invoking its entry point.
+
+Limits per invocation are 2 seconds, 2 MiB of linear memory, 64 KiB of input and 64 KiB of combined output. Mygent caps a command's single unbounded memory before instantiation. Commands with shared memory, automatic startup sections or unbounded function tables are unsupported. The maximum table size is 4,096 entries.
 
 ## Formats and installation
 
@@ -34,12 +42,14 @@ To reuse a trusted instruction across chats, explicitly approve that version in 
 |---|---|
 | Claude Code, Codex, Hermes | Plugin JSON metadata, simple Hermes YAML name and version, conventional skill and command trees, Markdown agents, Codex TOML agents with `developer_instructions` |
 | OpenCode and Kilo Code | Agent and command Markdown, inline JSON or JSONC `agent.prompt` and `command.template`, remote MCP URLs, static in-package references and rules |
+| Pi | `package.json` → `pi.prompts` files, folders, `*.md`, `**/*.md` and exclusions with `!`. **Use once** handles quoted input, `$1`, `$@`, `${1:-default}`, `${@:-default}` and `${@:N:L}` slices. |
+| Kiro and Amazon Q | JSON profiles under `.kiro/agents` or `.amazonq/agents`, inline prompts and `file://` references to Markdown or plain text inside the selected tree. Select the entire project for references outside the agents folder. Review MCP addresses separately. |
 | Kilo Code and Roo Code | Mode-specific rules and JSON `customModes` from `.kilocodemodes` and `.roomodes`, using role definitions and custom instructions only |
 | Continue and Cline | Continue `.prompt` text, checks, agents, rules, Cline workflows and skills |
 | Other agents | Cursor, Antigravity, Kimi, Muse, Devin and Gemini manifest metadata, Gemini TOML prompts, project instructions, rules, Copilot prompts and agents |
 | MCP | Save selected HTTPS and local HTTP endpoints separately. Connect from MCP. No secret headers, process commands or session tokens are imported. Check each URL for embedded secrets before saving it. |
 
-The scanner reads standard relative layouts and explicit in-folder JSON manifest paths. It supports a limited text subset of TOML and YAML. Dynamic file references, globs, hooks, JS, Python, native binaries, external dependencies and foreign permission declarations are not executed. A code-only package needs a dedicated adapter. Imported agent instructions run with the chosen Mygent mode and model. They do not start another host agent. External licenses still apply.
+The scanner reads standard relative layouts and explicit in-folder JSON manifest paths. It supports a limited text subset of TOML and YAML. Outside the Pi patterns above it skips glob expansion. Dynamic file references, hooks, JS, Python, native binaries, external dependencies and foreign permission declarations are not executed. Code outside the supported Wasm interfaces needs a dedicated adapter. Imported agent instructions run with the chosen Mygent mode and model. They do not start another host agent. External licenses still apply.
 
 The scan is limited to 192 candidate files, 256 KiB each and 4 MiB in aggregate. Up to 128 templates can be reviewed, with installation subject to the kernel's 128-module limit including built-ins and browser storage quotas. Choose a smaller plugin folder for large monorepos.
 

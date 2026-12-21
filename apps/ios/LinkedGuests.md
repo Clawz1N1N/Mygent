@@ -14,12 +14,30 @@ The local preview refreshes on state changes, taps, failure and completion.
 During a pending observation a half-second heartbeat refreshes the preview.
 Frame reuse never reuses a button or authorizes another tap.
 
+**Freefall · Choose linked app** lists the registered scenes and their exact
+control IDs. Compose two to six WDA-style steps and follow each tap with an
+observation. Approve the plan in the native scene. The local driver treats
+both visible and unique as one visible matching control. Only registered
+buttons can receive a tap. Timings, results and skipped steps return to the
+local lab. This route never connects to a runner.
+
+## IPA profiles
+
+If an imported profile has the bundle ID of a registered scene, its library
+entry offers **Open linked build**. Only the implementation linked with Mygent
+executes. A metadata match cannot verify the version or authorize execution
+of an archive. **Save linked state to profile** stores a snapshot separately
+for each profile and scene. Reopen the linked build to restore that state.
+**New instance** clears the current working copy. Save again to replace the
+previous snapshot. Deleting the profile removes its saved state.
+
 ## Register a developer-owned scene
 
 Add your source or signed dependency to the Mygent target. In
 `Sources/LinkedGuestController.swift`, append a `LinkedGuest` entry to
-`LinkedGuest.available`. Supply a factory for a new UIViewController, a
-minimum height, a local script, exact UIButton accessibility identifiers
+`LinkedGuest.available`. Supply a unique lowercase scene ID of 1–64 letters,
+digits or hyphens, the source app's bundle identifier, a factory for a new
+UIViewController, a minimum height, a local script, exact UIControl accessibility identifiers
 and the subset whose touchUpInside actions can be tested. Build and sign
 Mygent with this dependency. Keep the first Task board entry for the
 reviewed coordinator flow.
@@ -37,3 +55,9 @@ up to four actions on the receiving device and approve the native plan
 before execution. The coordinator receives outcomes only. The guest
 controller never opens imported executable files. The IPA library and
 the separately signed XCTest runner have independent roles.
+
+## Embedded WebDriverAgent components
+
+The Mygent application target includes Objective-C sources from [Appium WebDriverAgent at revision 532b093](https://github.com/appium/appium-ios/tree/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/WebDriverAgentLib). The local bridge uses FBCommandStatus and FBHTTPStatusCodes for per-step responses and NSString+FBXMLSafeString for the linked scene XML. The framework header import uses a local path. See [WebDriverAgent license](WebDriverAgent-LICENSE.txt) and [HTTP status codes license](Apache-2.0.txt).
+
+The local batch report includes only registered identifiers, enabled/selected state and scene-relative rectangles. It excludes field values and other windows. The local command dispatcher runs against linked UIKit controllers. Apple's XCTest automation session is still required for independent installed apps.

@@ -4,7 +4,20 @@ In the Android 14+ application, open **Devices → Android → Computer Use → 
 
 ## Verify an action
 
-Choose **Long press** for a control that supports the Android long-click action. **Check visible and enabled** is a read-only local action. For taps, long presses, scrolling or text replacement, optionally enter the resource ID of the control you expect after the action. The native banner shows both IDs. Mygent issues the action once and checks the active window about every 300 ms for up to five seconds, within the session deadline. This requires a single visible, enabled, non-sensitive match in the chosen app. A control already visible before the action can also pass. Check the result before repeating any action. The banner's Cancel button stops observation and cannot undo a sent action.
+Choose **Long press** for a control that supports the Android long-click action. **Check visible and enabled** is a read-only local action. For taps, long presses, scrolling or text replacement, optionally enter the resource ID of the control you expect after the action. The native banner shows both IDs. Mygent issues the action once and checks the active window on accessibility events and at intervals of 16–128 ms for up to five seconds, within the session deadline. This requires a single visible, enabled, non-sensitive match in the chosen app. A control already visible before the action can also pass. Check the result before repeating any action. The banner's Cancel button stops observation and cannot undo a sent action.
+
+## Freefall sequences
+
+Use **Freefall · Run a sequence** for two to six local steps against your own debuggable app. Enter one operation and one resource ID per line. Follow every tap, longPress, forward or backward with an enabled, disabled, selected, checked or unchecked assertion. A sequence can also be entirely read-only. The model may draft a sequence from a separately confirmed screenshot and allowed IDs. Review it in the editor, choose **Review sequence in Android**, then confirm each listed step together in the native banner.
+
+```text
+tap show_settings
+enabled notifications
+tap notifications
+checked notifications
+```
+
+Each action runs at most once. A relevant accessibility event can wake a pending read early. The fallback delay starts at 16 ms and doubles up to 128 ms. Each check gets up to 2.5 seconds within the overall 30-second session. Timings include waits. An unexpected foreground app, duplicate match, cancellation or failed check ends the run. Already submitted actions cannot be undone. No shell, root or Shizuku privilege is needed. The same service handles all three Android configurations.
 
 ## Before use
 

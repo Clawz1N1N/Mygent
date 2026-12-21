@@ -79,7 +79,13 @@ export function desktopWorker(launch=spawn){
   return {call,close}
 }
 
-export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
+// The Wayland compositor owns the chooser. Do not fall back to XWayland
+// input, which cannot guarantee focus on the chosen portal surface.
+export function needsPortal(platform=process.platform,env=process.env){
+  return platform==='linux'&&(env.XDG_SESSION_TYPE==='wayland'||(!env.XDG_SESSION_TYPE&&!!env.WAYLAND_DISPLAY))
+}
+
+export async function serve({port=17350,worker=desktopWorker,now=Date.now,portal=needsPortal()}={}){
   const files=new Set((await readdir(root,{withFileTypes:true})).filter(f=>f.isFile()).map(f=>f.name))
   let active
   function stop(s){
@@ -104,7 +110,7 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
         if(!files.has(name)||!Object.hasOwn(mime,ext))return send(404)
         if(name==='sw.js')return send(200,Buffer.from('// Local control always requires a live host.'),mime.js)
         let body=await readFile(join(root,name))
-        if(name==='index.html')body=Buffer.from(body.toString().replace('<html ', '<html data-control-host '))
+        if(name==='index.html')body=Buffer.from(body.toString().replace('<html ',portal?'<html data-control-portal ':'<html data-control-host '))
         return send(200,body,mime[ext])
       }
       check(req.method==='POST'&&req.headers.origin==='http://'+address&&
@@ -117,9 +123,10 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
       const chunks=[]
       for await(const chunk of req)chunks.push(chunk)
       const data=JSON.parse(Buffer.concat(chunks).toString())
-      check(shape(data,{status:[],start:['consent','previewOnly'],stop:['session'],act:['session','frame','actions'],frame:['session','target']}[op]))
+      check(shape(data,{status:[],start:['consent','previewOnly'],stop:['session'],act:['session','frame','actions'],frame:['session','target','previous']}[op]))
       if(active&&active.expiresAt<=now())stop(active)
-      if(op==='status')return send(200,{available:true,platform:process.platform,ttlMs,frameTtlMs})
+      if(op==='status')return send(200,{available:!portal,portal,platform:process.platform,ttlMs,frameTtlMs})
+      check(!portal,409,'Choose a window in the system share dialog. Desktop input is unavailable on Wayland.')
       if(op==='start'){
         check(data.consent===true,403,'Explicit consent required.')
         check(!active,409,'Another session is active.')
@@ -146,16 +153,21 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
         if(op==='frame'){
           check(s.targets.has(data.target)&&(!s.target||s.target===data.target),403,'The window does not belong to this session.')
           s.target=data.target
-          s.frame=null
+          const previous=s.presented
+          const reuse=!!previous&&data.previous===previous.id&&!s.previewOnly
+          const settle=reuse&&s.afterAction===true
+          s.frame=s.presented=null
+          s.afterAction=false
           const issued=now()
-          const {width,height,bytes}=await s.worker.call({op,target:s.target})
+          const {width,height,bytes,unchanged}=await s.worker.call({op,target:s.target,...(reuse?{reuse,settle}:{})})
           check(s===active&&now()<s.expiresAt,409,'Session ended.')
+          if(unchanged)check(reuse&&width===previous.width&&height===previous.height&&!bytes.length,409,'Refresh the frame.')
           if(s.previewOnly){
             stop(s)
             return send(200,bytes,'image/jpeg')
           }
-          s.frame={id:token(),issued,width,height}
-          return send(200,bytes,'image/jpeg',{'X-Frame-Id':s.frame.id,'X-Frame-Width':width,'X-Frame-Height':height})
+          s.frame=s.presented={id:token(),issued,width,height}
+          return send(unchanged?204:200,bytes,'image/jpeg',{'X-Frame-Id':s.frame.id,'X-Frame-Width':width,'X-Frame-Height':height})
         }
         check(!s.previewOnly,403,'Read-only window check.')
         const f=s.frame
@@ -166,6 +178,7 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now}={}){
         s.frame=null
         await s.worker.call({op,actions})
         check(s===active,409,'Session ended.')
+        s.afterAction=true
         return send(200,{ok:true,count:actions.length})
       }catch(e){
         if(op==='start'||e.status===503||!e.status)stop(s)

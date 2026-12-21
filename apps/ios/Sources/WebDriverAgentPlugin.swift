@@ -28,6 +28,16 @@ final class WebDriverAgentPlugin {
     private var cancelReview: (() -> Void)?
 
     func handle(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
+        // A linked target never falls through to the external XCTest transport.
+        if fields["scene"] != nil {
+            guard !busy, let action = fields["action"] as? String,
+                  ["batch", "cancelCheck"].contains(action) else {
+                reply(nil, "Invalid or busy linked target.")
+                return
+            }
+            LinkedGuestController.present(fields, from: host, reply: reply)
+            return
+        }
         if fields["action"] as? String == "cancelCheck" {
             if let id = fields["checkId"] as? String, id == checkID {
                 work?.cancel()

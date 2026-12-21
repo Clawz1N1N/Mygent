@@ -81,3 +81,26 @@ export function instructions({width,height}){
     'text requires text (1–512 characters on one line). key requires key from tab, enter, escape, up, down, left, right, backspace, space.'
   ].join('\n')
 }
+
+// Recheck the approved site locally while it repaints. Ignore fresh control IDs
+// when comparing views, but use only the last snapshot's IDs for the next action.
+export async function observeTab(origin,previous,signal,snapshot){
+  let observation
+  for(const delay of [0,40,100,200,300]){
+    if(delay)await new Promise((resolve,reject)=>{
+      const cancel=()=>{clearTimeout(timer);reject(signal.reason)}
+      const timer=setTimeout(()=>{signal.removeEventListener('abort',cancel);resolve()},delay)
+      signal.addEventListener('abort',cancel,{once:true})
+      if(signal.aborted)cancel()
+    })
+    signal.throwIfAborted()
+    const view=await snapshot('snapshot',{},signal)
+    signal.throwIfAborted()
+    if(!view.granted||view.paused||view.origin!==origin)throw Error('Site changed. Review the new tab before continuing.')
+    const controls=view.controls.map(({kind,label},index)=>({index:index+1,kind,label}))
+    const signature=JSON.stringify([view.title,view.text,controls])
+    observation={view,controls,signature}
+    if(previous!==signature)break
+  }
+  return observation
+}

@@ -3,6 +3,22 @@ import XCTest
 import GuestKit
 
 final class GuestSessionTests: XCTestCase {
+    func testLocalBatchBindsTapsAndStopsOnInvalidSequences() throws {
+        let controls: Set<String> = ["board.add", "board.complete"]
+        let add = ["element": "board.add", "expect": "tap"]
+        let visible = ["element": "board.complete", "expect": "visible"]
+        let unique = ["element": "board.add", "expect": "unique"]
+        let plan = try GuestTestPlan(batch: [unique, add, visible], controls: controls, tappable: ["board.add"])
+        XCTAssertEqual(plan.steps.map(\.action), [.find, .tap, .find])
+        let invalid: [[[String: String]]] = [[add], [unique, add], [add, add, visible],
+            [add, ["element": "board.add", "expect": "disabled", "text": "x"]],
+            [add, ["element": "unknown", "expect": "visible"]],
+            [["element": "board.complete", "expect": "tap"], unique], Array(repeating: unique, count: 7)]
+        for sequence in invalid {
+            XCTAssertThrowsError(try GuestTestPlan(batch: sequence, controls: controls, tappable: ["board.add"]))
+        }
+    }
+
     func testCaptureGateSkipsUnchangedStateButRefreshesOnHeartbeatAndFinalFrame() {
         let session = GuestSession()
         var gate = GuestPreviewGate()

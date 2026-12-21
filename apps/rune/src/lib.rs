@@ -1,5 +1,9 @@
 //! Mygent native client. Each response is routed to the conversation that started it.
 mod catalog;
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+mod control;
+mod library;
+mod library_net;
 mod session;
 mod team;
 mod updates;
@@ -13,6 +17,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
+    skills: Vec<library::Skill>,
     helper: Option<Provider>,
     exchanges: Vec<team::Exchange>,
     #[cfg(not(target_arch = "wasm32"))]
@@ -35,6 +40,9 @@ struct Message {
     content: String,
 }
 struct State {
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    control: control::Panel,
+    library: library::Library,
     store: session::Store,
     update: Option<updates::Update>,
     release_open: bool,
@@ -78,6 +86,7 @@ fn endpoint() -> String {
 }
 impl State {
     fn switch(&mut self, index: usize) {
+        self.library.close();
         self.apply_fields();
         self.confirm_delete = None;
         self.chats[self.active].draft = self.edit.text.clone();
@@ -284,6 +293,19 @@ fn validate_endpoint(base: &str) -> Result<(), String> {
 }
 #[cfg(not(target_arch = "wasm32"))]
 fn complete(base: &str, model: &str, messages: &[Message]) -> Result<usage::Reply, String> {
+    let data = api_response(base, model, messages)?;
+    data.pointer("/choices/0/message/content")
+        .and_then(|v| v.as_str())
+        .filter(|v| !v.is_empty())
+        .map(|text| usage::Reply::read(text, &data, messages, model))
+        .ok_or_else(|| "No text in the model response.".into())
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn api_response(
+    base: &str,
+    model: &str,
+    messages: &(impl Serialize + ?Sized),
+) -> Result<serde_json::Value, String> {
     let base = base.trim_end_matches('/');
     let url = format!("{base}/chat/completions");
     validate_endpoint(base)?;
@@ -312,11 +334,7 @@ fn complete(base: &str, model: &str, messages: &[Message]) -> Result<usage::Repl
         .limit(4 * 1024 * 1024)
         .read_json()
         .map_err(|_| "Invalid response")?;
-    data.pointer("/choices/0/message/content")
-        .and_then(|v| v.as_str())
-        .filter(|v| !v.is_empty())
-        .map(|text| usage::Reply::read(text, &data, messages, model))
-        .ok_or_else(|| "No text in the model response.".into())
+    Ok(data)
 }
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::*;
@@ -374,6 +392,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pr(right)
         .pt(top)
         .pb(bottom.max(cx.keyboard_inset()));
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    if s.control.open {
+        return root.child(control::view(s));
+    }
     let search = s.query.text.trim().to_lowercase();
     let side = col()
         .key("rail")
@@ -476,6 +498,22 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     ),
                 ),
         );
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let side = side.child(button("computer-use", "Computer use", false, s.dark, |s| {
+        s.control.open = true;
+        s.history = false;
+    }));
+    let side = side.child(button(
+        "library",
+        "Skills & MCP",
+        s.library.open,
+        s.dark,
+        |s| {
+            s.library.open = true;
+            s.history = false;
+            s.release_open = false
+        },
+    ));
     let side = if let Some(update) = &s.update {
         side.child(button(
             "release",
@@ -483,6 +521,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             true,
             s.dark,
             |s| {
+                s.library.close();
                 s.release_open = true;
                 s.history = false
             },
@@ -495,6 +534,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if small && s.history {
         return root;
+    }
+    if s.library.open {
+        return root.child(library::view(s));
     }
     if s.release_open
         && let Some(update) = &s.update
@@ -878,6 +920,9 @@ fn app() -> App<State> {
             });
         }
         State {
+            #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+            control: Default::default(),
+            library: Default::default(),
             store,
             update: None,
             release_open: false,

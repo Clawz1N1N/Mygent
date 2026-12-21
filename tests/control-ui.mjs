@@ -29,6 +29,51 @@ test('Screen planning validates model suggestions and attaches pixels to the las
   }
 })
 
+test('Wayland preview follows shared video frames and freezes before a local plan',
+  {skip:!process.env.CHROMIUM_PATH},async t=>{
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+    t.after(()=>browser.close())
+    const app=await serve({port:0,portal:true,worker:()=>assert.fail('No XWayland input')})
+    t.after(()=>app.close())
+    const url='http://127.0.0.1:'+app.address().port
+    const res=await fetch(url+'/control/start',{method:'POST',headers:{origin:url,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:'{"consent":true}'})
+    assert.equal(res.status,409)
+    const page=await browser.newPage({serviceWorkers:'block'})
+    page.setDefaultTimeout(6500)
+    await page.goto(url)
+    await page.waitForFunction(()=>!!document.querySelector('#openControl')?.onclick)
+    await page.evaluate(()=>{
+      const canvas=document.createElement('canvas')
+      canvas.width=640;canvas.height=360
+      window.draw=color=>{
+        const c=canvas.getContext('2d')
+        c.fillStyle=color;c.fillRect(0,0,640,360)
+      }
+      navigator.mediaDevices.getDisplayMedia=async options=>{
+        if(options.monitorTypeSurfaces!=='exclude'||options.audio)throw Error('Unsafe picker options')
+        const stream=canvas.captureStream(10)
+        const track=window.shared=stream.getVideoTracks()[0]
+        track.getSettings=()=>({displaySurface:'window'})
+        draw('black')
+        return stream
+      }
+    })
+    await page.click('#attach')
+    await page.click('#openControl')
+    const dialog=page.locator('#controlDialog')
+    const press=name=>dialog.getByRole('button',{name,exact:true}).click()
+    await press('Share window')
+    await press('Live preview')
+    await page.evaluate(()=>draw('red'))
+    await page.waitForFunction(()=>document.querySelector('#controlDialog canvas').getContext('2d').getImageData(0,0,1,1).data[0]>200)
+    await dialog.getByLabel('Screen task').fill('click 100 80')
+    await press('Plan actions')
+    assert.ok(await dialog.getByRole('button',{name:'Live preview'}).isDisabled())
+    assert.equal(await dialog.locator('li').count(),1)
+    await press('Stop · Esc')
+    assert.equal(await page.evaluate(()=>shared.readyState),'ended')
+  })
+
 test('Computer use previews screenshots and sends only a confirmed, rescaled batch to a synthetic window',
   {skip:!process.env.CHROMIUM_PATH},async t=>{
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
@@ -48,11 +93,11 @@ test('Computer use previews screenshots and sends only a confirmed, rescaled bat
     }),'base64')
     const calls=[],errors=[],confirmations=[],external=[]
     let closed=0
-    const app=await serve({port:0,worker:()=>({
+    const app=await serve({port:0,portal:false,worker:()=>({
       async call(request){
         calls.push(request)
         if(request.op==='start')return {targets:[{id:'mock',title:'Synthetic window'}]}
-        if(request.op==='frame')return {width:1600,height:900,bytes}
+        if(request.op==='frame')return {width:1600,height:900,bytes:request.reuse?Buffer.alloc(0):bytes,unchanged:request.reuse}
         if(request.op==='act')return {}
         throw Error('Unexpected operation')
       },
@@ -97,6 +142,13 @@ test('Computer use previews screenshots and sends only a confirmed, rescaled bat
     await button('Run · 3').click()
     await dialog.getByText(/Actions sent · 3/).waitFor()
     assert.deepEqual(calls.map(x=>x.op),['start','frame','act','frame'])
+    assert.equal(calls[3].settle,true)
+    assert.match(await dialog.locator('output').textContent(),/No visible change/)
+    assert.equal(await dialog.locator('li').count(),0)
+    assert.equal(await dialog.locator('canvas').getAttribute('width'),'1440')
+    await button('Refresh frame').click()
+    await dialog.getByText(/No visible change. Frame refreshed/).waitFor()
+    assert.equal(calls.at(-1).settle,false)
     assert.deepEqual(calls[2].actions,[
       {type:'click',x:300,y:180,button:'left',count:1},
       {type:'text',text:'Hello'},{type:'key',key:'tab'}

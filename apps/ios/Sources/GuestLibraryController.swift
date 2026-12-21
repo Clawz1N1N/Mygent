@@ -198,6 +198,15 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         }
         label(item.title, heading: true)
         label("\(item.bundle)\nVersion \(item.version) (\(item.build)) · iOS \(item.minimumOS)\nImported \(item.created.formatted())")
+        if let linked = LinkedGuest.available.first(where: { $0.bundle == item.bundle }) {
+            label("This bundle ID has a linked scene. Only the version signed with Mygent runs. Its saved test state belongs to this profile.")
+            _ = button("Open linked build · " + linked.name, "library.linked") { host in
+                Task {
+                    do { try await LinkedGuestController.open(item, library: Self.library, from: host) }
+                    catch { host.status.text = error.localizedDescription }
+                }
+            }
+        }
         let toggle = button(expanded ? "Hide package details" : "Show package details", "library.details", testable: true) {
             $0.expanded.toggle()
             $0.draw(profiles, current: item, ipa: ipa, files: files)

@@ -21,6 +21,23 @@ test('Official marketplaces resolve local plugin folders and pinned GitHub sourc
   ])
 })
 
+test('Pi, Kiro and Amazon Q discovery scopes GitHub and npm to matching package topics',async t=>{
+  let expected
+  t.mock.method(globalThis,'fetch',async raw=>{
+    const url=new URL(raw)
+    if(url.hostname==='registry.npmjs.org'){
+      assert.equal(url.searchParams.get('text').trim(),'keywords:'+expected)
+      return Response.json({total:0,objects:[]})
+    }
+    assert.equal(url.searchParams.get('q').trim(),'topic:'+expected+' archived:false')
+    return Response.json({total_count:0,items:[]})
+  })
+  for(const [id,topic] of Object.entries({pi:'pi-package',kiro:'kiro-cli',amazonq:'amazon-q-cli'})){
+    expected=topic
+    assert.deepEqual((await pluginPage(id)).errors,[])
+  }
+})
+
 test('GitHub discovery survives partial aggregator failure and does not fetch package code',async t=>{
   const requests=[]
   t.mock.method(globalThis,'fetch',async(raw,opts)=>{

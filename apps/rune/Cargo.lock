@@ -436,7 +436,9 @@ dependencies = [
 name = "mygent-rune"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "rune",
+ "rune-jpeg",
  "serde",
  "serde_json",
  "ureq",
@@ -767,6 +769,11 @@ dependencies = [
  "rune-vector",
  "rune-win32",
 ]
+
+[[package]]
+name = "rune-jpeg"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/rune?rev=9f010203077eaff33fc4ca4978aa95c0bf7f22d2#9f010203077eaff33fc4ca4978aa95c0bf7f22d2"
 
 [[package]]
 name = "rune-json"

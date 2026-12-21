@@ -1,12 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {spawn} from 'node:child_process'
-import {serve,desktopWorker} from '../tools/control-host.mjs'
+import {serve,desktopWorker,needsPortal} from '../tools/control-host.mjs'
 
 async function fixture(t,{override}={}){
   let clock=1000,closed=0
   const calls=[]
-  const app=await serve({port:0,now:()=>clock,worker:()=>({
+  const app=await serve({port:0,portal:false,now:()=>clock,worker:()=>({
     async call(request){
       calls.push(request)
       if(override)return override(request)
@@ -24,6 +24,13 @@ async function fixture(t,{override}={}){
   const start=async()=>{const res=await post('start',{consent:true});assert.equal(res.status,200);return res.json()}
   return {post,start,url,calls,tick:ms=>clock+=ms,closed:()=>closed}
 }
+
+test('Wayland uses the browser chooser even when DISPLAY exposes XWayland',()=>{
+  assert.ok(needsPortal('linux',{DISPLAY:':0',XDG_SESSION_TYPE:'wayland'}))
+  assert.ok(needsPortal('linux',{DISPLAY:':0',WAYLAND_DISPLAY:'wayland-0'}))
+  assert.equal(needsPortal('linux',{XDG_SESSION_TYPE:'x11'}),false)
+  assert.equal(needsPortal('win32',{WAYLAND_DISPLAY:'wayland-0'}),false)
+})
 
 test('Control host requires local origin and explicit consent before starting a worker',async t=>{
   const {url,post,calls}=await fixture(t)
@@ -82,6 +89,29 @@ test('Control host binds one target and consumes a fresh JPEG exactly once per v
   assert.equal(calls.filter(c=>c.op==='act').length,1)
 })
 
+test('Only a matching preview can be reused, and a static frame renews its one-use ticket',async t=>{
+  const {start,post,calls}=await fixture(t,{override:request=>{
+    if(request.op==='start')return {targets:[{id:'a'}]}
+    if(request.op==='frame')return {width:8,height:6,bytes:request.reuse?Buffer.alloc(0):Buffer.from([1]),unchanged:request.reuse}
+  }})
+  const {session}=await start()
+  const frame=previous=>post('frame',{session,target:'a',previous})
+  const act=frame=>post('act',{session,frame,actions:[{type:'key',key:'tab'}]})
+  const first=await frame('bogus')
+  assert.equal(first.status,200)
+  const id=first.headers.get('x-frame-id')
+  assert.equal((await act(id)).status,200)
+  const next=await frame(id)
+  assert.equal(next.status,204)
+  assert.equal(calls.at(-1).settle,true)
+  const renewed=next.headers.get('x-frame-id')
+  assert.ok(renewed&&renewed!==id)
+  assert.equal((await act(id)).status,409)
+  assert.equal((await act(renewed)).status,200)
+  assert.equal((await frame(id)).status,200)
+  assert.equal(calls.at(-1).reuse,undefined)
+})
+
 test('Stop interrupts a busy control session and late replies cannot reopen it',async t=>{
   const waiting=Promise.withResolvers(),started=Promise.withResolvers()
   const {start,post,closed}=await fixture(t,{override:request=>{
@@ -113,10 +143,15 @@ m.Image = Image
 m.consent = lambda: None
 class Fake:
     active = True
+    base = Image.effect_noise((3200,1800), 60).convert("RGB")
+    captures = 0
     def windows(self): return [(12, "Синтетичний тест")]
     def foreground(self, t): return t == 12 and self.active
     def bounds(self, t): return (-100, 20, 3200, 1800)
-    def capture(self, t, w, h): return Image.effect_noise((w,h), 60).convert("RGB")
+    def capture(self, t, w, h):
+        self.captures += 1
+        if self.captures == 4: self.base.paste("black",(0,0,100,100))
+        return self.base.copy()
     def pointer(self, t, pt, action): assert pt == (3099, 1819)
     def text(self, text): assert text == "Перевірка"
     def key(self, key): self.active = False
@@ -125,7 +160,9 @@ for line in sys.stdin.buffer:
     req = json.loads(line)
     try:
         if req["op"] == "start": m.reply(*s.start())
-        if req["op"] == "frame": m.reply(*s.frame(req["target"]))
+        if req["op"] == "frame":
+            header, image = s.frame(req["target"], req.get("reuse"), req.get("settle"))
+            m.reply(dict(header, captures=s.desktop.captures),image)
         if req["op"] == "act": m.reply(*s.act(req["actions"]))
     except m.Refused as error:
         m.reply({"error": str(error)})
@@ -138,6 +175,14 @@ for line in sys.stdin.buffer:
     assert.deepEqual([width,height],[1600,900])
     assert.equal(bytes.readUInt16BE(),0xffd8)
     assert.ok(bytes.length>65536)
+    const next={op:'frame',target:targets[0].id,reuse:true}
+    const still=await worker.call(next)
+    assert.equal(still.unchanged,true)
+    assert.equal(still.bytes.length,0)
+    const changed=await worker.call({...next,settle:true})
+    assert.equal(changed.captures,4)
+    assert.ok(changed.bytes.length>0)
+    assert.ok(!bytes.equals(changed.bytes))
     await assert.rejects(worker.call({op:'act',actions:[
       {type:'click',x:1599,y:899},{type:'text',text:'Перевірка'},
       {type:'key',key:'tab'},{type:'text',text:'never'}

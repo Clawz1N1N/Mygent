@@ -20,11 +20,13 @@ Provider identifiers and content URIs remain in the native app. Active grants ar
 
 ## Reviewed screenshot suggestions
 
-In **Devices → Android → Computer Use → Test a debug app**, open **Suggest one test action from a screenshot**. Supply the exact view IDs from your own debug build and a test goal. Select an enabled model profile with image input. Press **Capture a test frame** and choose **Open in Mygent** from the Android preview. A preview expires after two minutes. The system screenshot picker can include unrelated apps or private information, so inspect every frame carefully.
+In **Devices → Android → Computer Use → Test a debug app**, open **Suggest test steps from a screenshot**. Supply the exact view IDs from your own debug build and a test goal. Select an enabled model profile with image input. Press **Capture a test frame** and choose **Open in Mygent** from the Android preview. A preview expires after two minutes. The system screenshot picker can include unrelated apps or private information, so inspect every frame carefully.
 
-**Suggest one action** asks before sending this screenshot, the goal and those IDs to the selected provider. It never sends the list of installed apps, accessibility node contents or the local text field as extra context. A screenshot itself may contain visible text. Provider requests may be billed. No fallback account receives the frame.
+**Suggest test** asks before sending this screenshot, the goal and those IDs to the selected provider. It never sends the list of installed apps, accessibility node contents or the local text field as extra context. A screenshot itself may contain visible text. Provider requests may be billed. No fallback account receives the frame.
 
-The suggested action is an editable draft. Only one of the exact IDs you supplied can be selected. The allowed operations are tap, scroll forward, scroll back, and replacement with pre-entered local test text. The model cannot set the text. Select **Choose test app** separately, review the target, then approve **Run once** in the Android banner or cancel. Only non-system debug launcher builds are eligible. Enable the optional service only for the test and disable it afterwards.
+The default draft is a single action targeting one of the exact IDs you supplied. The allowed operations are tap, scroll forward, scroll back, and replacement with pre-entered local test text. The model cannot set the text. Select **Choose test app** separately, review the target, then approve **Run once** in the Android banner or cancel. Only non-system debug launcher builds are eligible. Enable the optional service only for the test and disable it afterwards.
+
+Enable **Draft a Freefall sequence** for 2–6 steps. You can also enter a local script directly under **Freefall · Run a sequence**. Inspect all steps and choose **Review sequence in Android**. Each tap, long press or scroll requires an observation afterwards. The service reports per-step elapsed times and stops on the first failure.
 
 ## Other device controls
 

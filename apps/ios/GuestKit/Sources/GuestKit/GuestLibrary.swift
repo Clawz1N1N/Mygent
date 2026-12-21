@@ -134,6 +134,27 @@ public actor GuestLibrary {
     }
 
     public func package(_ id: UUID) -> URL { directory(id).appendingPathComponent("Guest.ipa") }
+    // Only a linked target can address this data. IPA files and user-managed
+    // fixtures are separate and never supply an executable or snapshot path.
+    private func stateFile(_ id: UUID, scene: String) throws -> URL {
+        guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
+        guard scene.range(of: #"\A[a-z0-9-]{1,64}\z"#, options: .regularExpression) != nil
+        else { throw GuestError.file }
+        return directory(id).appendingPathComponent("state-\(scene).json")
+    }
+    public func session(_ id: UUID, scene: String) throws -> Data? {
+        let url = try stateFile(id, scene: scene)
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard values.isRegularFile == true, values.isSymbolicLink != true,
+              let size = values.fileSize, size <= 6 * 1024 * 1024 else { throw GuestError.file }
+        return try Data(contentsOf: url)
+    }
+    public func saveSession(_ data: Data, profile id: UUID, scene: String) throws {
+        let url = try stateFile(id, scene: scene)
+        _ = try GuestSession(restoring: data)
+        try data.write(to: url, options: .atomic)
+    }
     public func files(_ id: UUID) throws -> [URL] {
         try fm.contentsOfDirectory(at: directory(id).appendingPathComponent("Files"),
                                    includingPropertiesForKeys: nil).sorted { $0.lastPathComponent < $1.lastPathComponent }

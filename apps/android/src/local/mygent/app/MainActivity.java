@@ -415,7 +415,7 @@ public final class MainActivity extends Activity {
             switch (op) {
                 case "testSettings" -> new AlertDialog.Builder(this)
                         .setTitle("Optional debug app testing")
-                        .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent uses it for a single named view in a selected debug build after you approve. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
+                        .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent runs one reviewed action or up to six reviewed steps in a selected debug build. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Open accessibility settings", (dialog, which) -> {
                             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
@@ -424,7 +424,8 @@ public final class MainActivity extends Activity {
                 case "testAction" -> {
                     try {
                         JSONObject fields = new JSONObject(text);
-                        TestActionService.choose(this, fields.getString("viewId"),
+                        if (fields.has("steps")) TestActionService.choosePlan(this, fields.getString("steps"));
+                        else TestActionService.choose(this, fields.getString("viewId"),
                                 fields.getString("operation"), fields.optString("sample", ""),
                                 fields.optString("expectedViewId", ""));
                     } catch (JSONException ignored) { notice("Invalid test request"); }

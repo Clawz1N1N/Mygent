@@ -49,7 +49,7 @@ Choose **Run fast batch** in the iOS test lab. Select two to six local steps and
 
 The phone creates a dedicated session per approved batch. The Mac uses the already active session. Neither path captures screenshots during a batch. **Stop batch** cancels pending steps. An action already submitted can still complete. Inspect the target before retrying. Remote requests for a WDA check remain read-only.
 
-The design adapts target scoping and change-aware observation from [Freefall at 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71). The native [linked scene](../apps/ios/LinkedGuests.md) uses its own local frame gate. The WDA path uses fresh accessibility lookups and requires a signed XCTest runner. Actual timings depend on the device, XCTest and the tested app.
+The design adapts target scoping and change-aware observation from [Freefall at 67d3757](https://github.com/walidboulanouar/freefall/tree/67d375713405aab12cea4bc5eadab121d822af71). For a [linked scene](../apps/ios/LinkedGuests.md), choose **Freefall · Choose linked app**. This routes the WDA batch to a local UIKit driver. It never contacts a runner. Testing a separate installed app uses the signed external XCTest runner. Actual timings depend on the device and the tested app.
 
 ## Review a paired agent’s test request
 

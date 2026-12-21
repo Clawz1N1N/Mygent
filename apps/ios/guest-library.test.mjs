@@ -45,6 +45,36 @@ test('a public web client cannot select a guest through the native lab',()=>{
   assert.equal(openLab('https:').open,undefined)
 })
 
+test('linked Freefall uses registered UIKit controls, no bundle ID or external runner',async()=>{
+  const {elements,messages}=openLab('mygent:')
+  window.addEventListener=window.removeEventListener=()=>{}
+  const scene={id:'a',name:'Linked example',controls:['add','count'],tappable:['add']}
+  window.webkit.messageHandlers.mygentDevice.postMessage=async packet=>{
+    messages.push(packet)
+    return packet.action==='catalog'?{scenes:[scene]}:{passed:[true,false],times:[18,2000],commands:[{status:200,value:true},{status:404,value:{message:'No visible match.'}}],source:'<AppiumAUT></AppiumAUT>'}
+  }
+  const select=elements.find(e=>e.textContent==='Freefall · Choose linked app')
+  await select.onclick({isTrusted:false})
+  assert.deepEqual(messages,[])
+  await select.onclick({isTrusted:true})
+  assert.deepEqual(messages.shift(),{op:'linkedGuest',action:'catalog'})
+  const pending=elements.find(e=>e.textContent==='Run batch · Linked example').onclick({isTrusted:true})
+  const [first,act,second,check]=elements.filter(e=>e.tag==='select').slice(-4)
+  first.value=second.value='count'
+  act.value='tap'
+  check.value='visible'
+  const approve=elements.find(e=>e.textContent==='Run checks')
+  approve.onclick({isTrusted:true})
+  assert.deepEqual(messages,[])
+  first.value='add'
+  approve.onclick({isTrusted:true})
+  await pending
+  const [{checkId,...packet}]=messages
+  assert.match(checkId,/^[a-f0-9]{32}$/)
+  assert.deepEqual(packet,{op:'wda',action:'batch',scene:'a',checks:[{element:'add',expect:'tap'},{element:'count',expect:'visible'}]})
+  assert.match(elements.find(e=>e.tag==='output').textContent,/FAIL · 2000 ms · visible count\nWDA 404 · No visible match\.\n\n<AppiumAUT>/)
+})
+
 test('local WDA batch needs trusted approval, validates postconditions and keeps timing local',async()=>{
   const {elements,messages}=openLab('mygent:')
   const run=elements.find(x=>x.textContent==='Run fast batch')
@@ -75,6 +105,30 @@ test('local WDA batch needs trusted approval, validates postconditions and keeps
     checks:[{element:'go',expect:'tap'},{element:'done',expect:'selected'}]})
   assert.match(elements.find(x=>x.tag==='output').textContent,/PASS · 51 ms · selected done/)
   assert.equal(elements.find(x=>x.textContent==='Stop batch').hidden,true)
+})
+
+test('cancelling a linked batch is scoped to its scene and its own request',async()=>{
+  const {elements,messages}=openLab('mygent:')
+  const events=new EventTarget()
+  window.addEventListener=events.addEventListener.bind(events)
+  window.removeEventListener=events.removeEventListener.bind(events)
+  let finish
+  const completed=new Promise(resolve=>{finish=resolve})
+  window.webkit.messageHandlers.mygentDevice.postMessage=async packet=>{
+    messages.push(packet)
+    if(packet.action==='catalog')return {scenes:[{id:'demo',name:'Demo',controls:['item'],tappable:[]}]}
+    if(packet.action==='batch')return completed
+    if(packet.action==='cancelCheck')finish({cancelled:true})
+    return {}
+  }
+  await elements.find(e=>e.textContent==='Freefall · Choose linked app').onclick({isTrusted:true})
+  const pending=elements.find(e=>e.textContent==='Run batch · Demo').onclick({isTrusted:true})
+  elements.find(e=>e.textContent==='Run checks').onclick({isTrusted:true})
+  await new Promise(resolve=>setImmediate(resolve))
+  events.dispatchEvent(new Event('pagehide'))
+  await pending
+  assert.equal(messages[1].action,'batch')
+  assert.deepEqual(messages[2],{op:'wda',action:'cancelCheck',scene:'demo',checkId:messages[1].checkId})
 })
 
 test('a peer goal never becomes a selector, action, native input or shared output', async()=>{

@@ -19,7 +19,8 @@ const payloadHash=p=>digest(new TextEncoder().encode(JSON.stringify([p.id,p.kind
 export async function checkPackage(pkg){
   if(!/^[a-z0-9][a-z0-9._-]{0,95}$/i.test(pkg.id)||!/^[a-f0-9]{64}$/.test(pkg.hash))throw Error('Invalid package metadata')
   if(pkg.kind==='wasm'){
-    await isolated(pkg,'',true)
+    const runtime=await isolated(pkg,'',true)
+    if(runtime==='WASI Preview 1')return 'WASI text filter checksum and imports verified'
     return 'Wasm checksum and ABI verified'
   }
   if(pkg.kind!=='skill'||typeof pkg.body!=='string'||!pkg.body.trim()||typeof pkg.description!=='string')throw Error('Invalid skill')
@@ -64,7 +65,8 @@ export async function inspect(file){
     const id=file.name.slice(0,-5)
     const binary=Array.from(new Uint8Array(bytes),n=>String.fromCharCode(n)).join('')
     const pkg={id,hash,kind:'wasm',binary:btoa(binary)}
-    await isolated(pkg,'',true)
+    const runtime=await isolated(pkg,'',true)
+    if(runtime==='WASI Preview 1')pkg.runtime=runtime
     return pkg
   }
   const parsed=inspectSkill(new TextDecoder().decode(bytes))

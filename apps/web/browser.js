@@ -1,3 +1,4 @@
+import {observeTab} from './control-core.js'
 import {$,node,button,icon} from './ui.js'
 
 // Keep iOS separate from the desktop bridge. A guest never gets this handler.
@@ -205,22 +206,29 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
     if(!confirm(t('Send visible page text and control labels to the selected model for up to 8 steps? The result is saved as a chat.','Надіслати видимий текст сторінки й назви елементів вибраній моделі до 8 разів? Результат збережеться в чаті.')+'\n'+origin+'\n'+recipient+'\n'+policy))return
     run=new AbortController()
     const {signal}=run,records=[],history=[]
-    let outcome=t('Stopped','Зупинено')
+    let outcome=t('Stopped','Зупинено'),previous,lastAction
     log.replaceChildren()
     render()
     try{
       for(let i=1;i<=8;i++){
         state.textContent=recipient+' · '+i+'/8'
-        const view=await call('snapshot',{},signal)
-        if(!view.granted||view.paused||view.origin!==origin)throw Error('Site changed. Review the new tab before continuing.')
-        const controls=view.controls.map(({kind,label},index)=>({index:index+1,kind,label}))
+        const {view,controls,signature}=await observeTab(origin,previous,signal,call)
+        const unchanged=previous===signature
         const response=await generate({accounts:[account],signal,onUsage:r=>records.push(r),onLimits,
           messages:[{role:'system',content:instructions},{role:'user',content:JSON.stringify({
-            goal:userGoal,origin,history,title:view.title,text:view.text,controls
+            goal:userGoal,origin,history,title:view.title,text:view.text,controls,
+            ...(unchanged?{observation:'No visible change. Do not repeat the last action. Verify or stop.'}:{})
           })}]})
         signal.throwIfAborted()
         const step=decision(response.text,view)
         if(step.answer){outcome=step.answer;note(outcome);return}
+        if(unchanged&&step.label===lastAction){
+          outcome=t('No visible change. Repeated action stopped. Check the tab.','Без видимих змін. Повтор дії зупинено. Перевірте вкладку.')
+          note(outcome)
+          return
+        }
+        previous=signature
+        lastAction=step.label
         const auto=policy==='full'&&step.link&&step.action==='click'||['full','risky'].includes(policy)&&step.action==='scroll'
         if(!auto){
           if(!dialog.open){dialog.returnValue='';dialog.showModal()}
@@ -235,7 +243,6 @@ export function initBrowser({route,generate,idle,hideRail,report,onLimits}){
         history.push(step.label)
         note(step.label)
         if(session.paused){outcome=t('Paused for your action in the browser.','Очікується ваша дія в браузері.');return}
-        await new Promise(done=>setTimeout(done,500))
       }
       outcome=t('Step limit reached. Check the tab before continuing.','Досягнуто межі кроків. Перевірте вкладку.')
     }catch(e){if(!signal.aborted)outcome=e.message}
