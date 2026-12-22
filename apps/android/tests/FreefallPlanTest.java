@@ -13,6 +13,10 @@ public final class FreefallPlanTest {
         catch (IllegalStateException expected) {}
     }
     public static void main(String[] args) {
+        check(FreefallPlan.wakeDelay(116, 228, 100) == 0);
+        check(FreefallPlan.wakeDelay(103, 228, 100) == 5);
+        check(FreefallPlan.wakeDelay(103, 108, 100) == -1);
+        check(FreefallPlan.wakeDelay(110, 108, 100) == -1);
         for (String text : new String[]{null, "", "tap ok", "tap a\ntap b\nenabled c", "enabled a\ntap b",
                 "tap a\nenabled A:b", "tap a\ntext b", "tap x\n\nenabled y", "enabled a\n".repeat(7),
                 "enabled a\nenabled " + "a".repeat(81)}) invalid(text);

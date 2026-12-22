@@ -299,8 +299,9 @@ private struct WDAStep {
         func perform() async throws -> JSON {
             if action == "check" || action == "batch" {
                 let batch = action == "batch"
-                func inspect(_ item: (element: String, expect: String)) async throws -> Bool {
-                    try await foreground()
+                func inspect(_ item: (element: String, expect: String), checked: Bool = false) async throws -> Bool {
+                    try Task.checkCancellation()
+                    if !checked { try await foreground() }
                     let result = try await call(base + "/elements", ["using": "accessibility id", "value": item.element])
                     guard result["sessionId"] as? String == id, let list = result["value"] as? [JSON]
                     else { throw LabError("The runner session changed or the lookup failed.") }
@@ -340,10 +341,12 @@ private struct WDAStep {
                 var times = [Int]()
                 for item in checks {
                     let start = ContinuousClock.now
-                    var ok = try await inspect(item)
-                    var interval = 40
+                    // Share the preceding foreground guard only for adjacent observations.
+                    var ok = try await inspect(item, checked: !passed.isEmpty && item.expect != "tap")
+                    var interval = 16
                     while batch && !ok && item.expect != "tap" && start.duration(to: .now) < .milliseconds(2500) {
                         try await Task.sleep(for: .milliseconds(interval))
+                        if start.duration(to: .now) >= .milliseconds(2500) { break }
                         interval = min(320, interval * 2)
                         ok = try await inspect(item)
                     }

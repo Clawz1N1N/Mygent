@@ -5,6 +5,13 @@ import java.util.List;
 
 /** A bounded, single-use sequence. Only observations can be retried. */
 final class FreefallPlan {
+    // Accessibility events already reflect a change. Wake a pending observation
+    // early, at most once per 120 Hz frame, without postponing earlier reads.
+    static int wakeDelay(long now, long scheduled, long previous) {
+        long due = Math.max(now, previous + 8);
+        return due < scheduled ? (int) (due - now) : -1;
+    }
+
     private static final List<String> mutations = List.of("tap", "forward", "backward", "longPress");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     record Step(String operation, String id) {

@@ -41,7 +41,7 @@ public final class TestActionService extends AccessibilityService {
     private static final List<String> assertions = FreefallPlan.assertions;
     private FreefallPlan plan;
     private Runnable pendingRead;
-    private long readAt;
+    private long readAt, lastReadAt;
     private int targetUid;
     private long expires;
     private LinearLayout banner;
@@ -130,8 +130,10 @@ public final class TestActionService extends AccessibilityService {
             if (banner != null) {
                 // Coalesce bursts without starving a pending lookup. Events can
                 // wake a read, never a mutation.
-                if (pendingRead != null && readAt > SystemClock.uptimeMillis() + 16)
-                    scheduleRead(pendingRead, 16);
+                if (pendingRead != null) {
+                    int wait = FreefallPlan.wakeDelay(SystemClock.uptimeMillis(), readAt, lastReadAt);
+                    if (wait >= 0) scheduleRead(pendingRead, wait);
+                }
                 return;
             }
             showBanner();
@@ -328,11 +330,13 @@ public final class TestActionService extends AccessibilityService {
 
     private void advance(LinearLayout bar, TextView description) {
         pendingRead = null;
+        lastReadAt = SystemClock.uptimeMillis();
         if (bar != banner || plan == null) return;
         try {
             FreefallPlan.Step step = plan.step();
             String progress = plan.progress();
-            description.setText("Mygent · " + progress);
+            String label = "Mygent · " + progress;
+            if (!label.contentEquals(description.getText())) description.setText(label);
             resource = target + ":id/" + step.id();
             operation = step.operation();
             boolean ok = perform();
@@ -354,6 +358,7 @@ public final class TestActionService extends AccessibilityService {
 
     private void verifyResult(LinearLayout bar, long until, int interval) {
         pendingRead = null;
+        lastReadAt = SystemClock.uptimeMillis();
         if (bar != banner) return;
         boolean pass = false;
         try {

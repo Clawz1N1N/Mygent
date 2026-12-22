@@ -379,7 +379,11 @@ class Session:
         require(self.target is None or self.target == target)
         self.target = target
         self.issued = time.monotonic()
-        self.focus()
+        if settle:
+            # Never steal focus back after an action opens another window.
+            require(self.desktop.foreground(target))
+        else:
+            self.focus()
         self.rect = self.desktop.bounds(target)
         _, _, w, h = self.rect
         require(0 < w <= 16384 and 0 < h <= 16384 and w * h <= 33554432,
@@ -387,7 +391,7 @@ class Session:
         # A changed preview can return immediately. A slow repaint gets a
         # short, bounded backoff. Retain no raw pixels between requests.
         deadline = time.monotonic() + .220
-        for delay in (0, .025, .050, .100):
+        for delay in (0, .016, .032, .064):
             if delay:
                 if not settle or time.monotonic() + delay >= deadline:
                     break
@@ -396,7 +400,7 @@ class Session:
             image = self.desktop.capture(target, w, h)
             self.guard()
             image.thumbnail((1600, 1200), Image.Resampling.BILINEAR)
-            signature = (self.rect, image.size, hashlib.blake2b(image.tobytes(), digest_size=16).digest())
+            signature = (self.rect, image.size, hashlib.sha256(image.tobytes()).digest())
             if not reuse or signature != self.signature:
                 break
         self.size = image.size
@@ -411,10 +415,14 @@ class Session:
         require(not self.preview_only, "Read-only window check.")
         self.focus()
         x, y, w, h = self.rect
-        for i, a in enumerate(actions):
-            if i:
-                time.sleep(.025)
+        next_action = 0
+        for a in actions:
+            # Pace start-to-start, accounting for time spent inside OS calls.
+            remaining = next_action - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
             self.guard()
+            next_action = time.monotonic() + .016
             if isinstance(self.desktop, Windows):
                 self.desktop.ready()
             if a["type"] in ("click", "scroll"):
@@ -429,6 +437,11 @@ class Session:
                     self.desktop.text(a["text"][offset:offset + 10])
         self.rect = None
         return {}, b""
+
+    def act_frame(self, key, actions):
+        require(self.target is not None and self.targets.get(key) == self.target)
+        self.act(actions)
+        return self.frame(key, reuse=True, settle=True)
 
 
 def reply(header, data=b""):
@@ -451,6 +464,8 @@ if __name__ == "__main__":
                 reply(*session.frame(request["target"], request.get("reuse"), request.get("settle")))
             elif request["op"] == "act":
                 reply(*session.act(request["actions"]))
+            elif request["op"] == "act_frame":
+                reply(*session.act_frame(request["target"], request["actions"]))
         except Refused as error:
             reply({"error": str(error)})
         except ImportError:

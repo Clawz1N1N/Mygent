@@ -83,8 +83,9 @@ export function runner(bundleId,send=fetch){
         ['unique','visible','enabled','disabled','selected','absent'].includes(item?.expect)&&typeof item.element==='string'&&
         item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
       const passed=[],times=[]
-      async function inspect(item){
-        await foreground(signal)
+      async function inspect(item,checked=false){
+        signal?.throwIfAborted()
+        if(!checked)await foreground(signal)
         const list=await call(base+'/elements',{using:'accessibility id',value:item.element},'POST',signal)
         check(list.sessionId===id&&Array.isArray(list.value),'Runner changed or element lookup failed.')
         if(batch)check(list.value.length<=1,'Ambiguous accessibility ID. Batch stopped.')
@@ -118,10 +119,13 @@ export function runner(bundleId,send=fetch){
       }
       for(const item of checks){
         const start=performance.now()
-        let ok=await inspect(item)
+        // Adjacent observations share one foreground guard. Taps and
+        // delayed retries always acquire a fresh check.
+        let ok=await inspect(item,passed.length>0&&item.expect!=='tap')
         // Retry observations only. Never replay a mutation after an uncertain result.
-        for(let ms=40;batch&&!ok&&item.expect!=='tap'&&performance.now()-start<2500;ms=Math.min(ms*2,320)){
+        for(let ms=16;batch&&!ok&&item.expect!=='tap'&&performance.now()-start<2500;ms=Math.min(ms*2,320)){
           await delay(ms,undefined,{signal})
+          if(performance.now()-start>=2500)break
           ok=await inspect(item)
         }
         passed.push(ok)

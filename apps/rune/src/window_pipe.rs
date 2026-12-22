@@ -135,29 +135,41 @@ impl Worker {
     ) -> Outcome<(String, Option<Vec<u8>>)> {
         let mut ch = self.channel.lock().map_err(|_| LOST)?;
         let reuse = previous.is_some() && previous == ch.frame.as_deref();
-        let settle = ch.frame.is_none() && previous.is_some();
         ch.frame = None;
-        let (head, bytes) =
-            ch.call(json!({"op":"frame","target":target,"reuse":reuse||settle,"settle":settle}))?;
-        ch.seq += 1;
-        let id = ch.seq.to_string();
-        ch.frame = Some(id.clone());
-        if head["unchanged"] == true && (reuse || settle) && bytes.is_empty() {
-            Ok((id, None))
-        } else {
-            Ok((id, Some(bytes)))
-        }
+        ch.capture(json!({"op":"frame","target":target,"reuse":reuse}), reuse)
     }
-    pub fn act(&self, id: &str, actions: Vec<Value>) -> Outcome<()> {
+    pub fn act_frame(
+        &self,
+        target: &str,
+        id: &str,
+        actions: Vec<Value>,
+    ) -> Outcome<(String, Option<Vec<u8>>)> {
         let mut ch = self.channel.lock().map_err(|_| LOST)?;
-        if ch.frame.take().as_deref() != Some(id) {
+        if ch.frame.as_deref() != Some(id) {
             return Err("Refresh this window before acting.".into());
         }
-        ch.call(json!({"op":"act","actions":actions}))?;
-        Ok(())
+        ch.frame = None;
+        // Single-use ticket and one round trip. Never fall back to replaying
+        // input if we lose the pipe between the action and capture.
+        ch.capture(
+            json!({"op":"act_frame","target":target,"actions":actions}),
+            true,
+        )
     }
 }
 impl Channel {
+    fn capture(&mut self, request: Value, reuse: bool) -> Outcome<(String, Option<Vec<u8>>)> {
+        let (head, bytes) = self.call(request)?;
+        let payload = match (head["unchanged"] == true, bytes.is_empty()) {
+            (true, true) if reuse => None,
+            (false, false) => Some(bytes),
+            _ => return Err(LOST.into()),
+        };
+        self.seq += 1;
+        let id = self.seq.to_string();
+        self.frame = Some(id.clone());
+        Ok((id, payload))
+    }
     fn call(&mut self, request: Value) -> Outcome<(Value, Vec<u8>)> {
         writeln!(self.input, "{request}").map_err(|_| LOST)?;
         let mut line = String::new();
@@ -201,12 +213,20 @@ if __name__ == "__main__":"#,
     let (worker, targets) = Worker::spawn(path, &source).unwrap();
     let (id, data) = worker.frame(&targets[0].id, None).unwrap();
     assert!(data.unwrap().starts_with(&[255, 216]));
-    worker
-        .act(&id, vec![json!({"type":"key","key":"tab"})])
+    let (renewed, data) = worker
+        .act_frame(&targets[0].id, &id, vec![json!({"type":"key","key":"tab"})])
         .unwrap();
-    assert!(worker.act(&id, vec![]).is_err());
-    let (renewed, data) = worker.frame(&targets[0].id, Some(&id)).unwrap();
+    assert!(worker.act_frame(&targets[0].id, &id, vec![]).is_err());
     assert_ne!(renewed, id);
     assert!(data.is_none());
+    assert!(
+        worker
+            .act_frame(
+                &targets[0].id,
+                &renewed,
+                vec![json!({"type":"key","key":"tab"})]
+            )
+            .is_ok()
+    );
     worker.stop()
 }
