@@ -150,10 +150,19 @@ pub fn panel(s: &State) -> El {
             },
         ))
     }
-    body=body.child(label("Automatic backups include this chat, assistant reports, recorded prompts, token counts and selected file copies. These can contain private data. Version history depends on your storage service."))
+    body=body.child(label("Choose which chat messages, activity records and file copies to back up automatically. These can contain private data. Version history depends on your storage service."))
     .child(label("Keep your passphrase. Lost passphrases cannot be recovered."));
     if !b.id.is_empty() {
         body = body.child(label(&format!("Backup enabled for {}", b.target)));
+        if let Some(parts) = &b.include {
+            let status = |b| if b { "on" } else { "off" };
+            body = body.child(label(&format!(
+                "Messages {} · Activity {} · {} files",
+                status(parts.transcript),
+                status(parts.activity),
+                parts.files.len()
+            )));
+        }
         if p.access.as_ref().is_none_or(|a| a.base != b.target) {
             body = body.child(label("Paused · unlock the original folder to resume."))
         } else if b.previous.is_some() && !p.index.contains_key(&b.id) {

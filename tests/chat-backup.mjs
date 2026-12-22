@@ -215,3 +215,40 @@ test('Drive rechecks the version before replacing an encrypted object',async t=>
   assert.equal(mock.mock.calls.length,4)
   assert.ok(mock.mock.calls.every(c=>c.arguments[1].method==='GET'))
 })
+
+test('Narrow picker isolates projects, mixed rows, omitted files and cancellation', {skip:!process.env.MYGENT_TEST_URL},async t=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:375,height:812},hasTouch:true,serviceWorkers:'block'})
+  await page.goto(process.env.MYGENT_TEST_URL)
+  await page.evaluate(async sample=>{
+    const {node}=await import('./ui.js')
+    const {picker,pickParts}=await import('./backup-picker.js')
+    window.accepted=[]
+    window.openReview=()=>{
+      const ui=picker(node,'restore',new AbortController().signal,async rows=>{
+        window.accepted=rows.map(r=>pickParts(r.item,r.keys))
+      })
+      for(const group of ['A','A','B'])ui.add({...sample,project:group,group})
+      ui.ready()
+    }
+    window.openReview()
+  },sample)
+  const tree=page.locator('#checkpointPicker')
+  assert.ok(await tree.evaluate(e=>e.scrollWidth<=e.clientWidth))
+  await tree.getByText('Select all',{exact:true}).tap()
+  await tree.getByText('Cancel',{exact:true}).tap()
+  await tree.waitFor({state:'detached'})
+  assert.deepEqual(await page.evaluate(()=>window.accepted),[])
+  await page.evaluate(()=>window.openReview())
+  const group=tree.locator('[data-scope=project]')
+  await group.first().check()
+  assert.ok(!await group.last().isChecked())
+  await tree.locator('[data-part=log]').first().uncheck()
+  await tree.locator('[data-part^="file:"]').nth(1).uncheck()
+  assert.ok(await group.first().evaluate(e=>e.indeterminate))
+  await page.tap('#applyCheckpoints')
+  await tree.waitFor({state:'detached'})
+  const selected=await page.evaluate(()=>window.accepted)
+  assert.deepEqual(selected.map(d=>[d.project,d.events.length,d.files.length]),[['A',0,1],['A',1,0]])
+})

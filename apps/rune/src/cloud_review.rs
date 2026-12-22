@@ -50,6 +50,7 @@ impl Item {
         self.auto
             || !self.source.prompts.is_empty()
             || !self.source.exchanges.is_empty()
+            || !self.source.requests.is_empty()
             || !self.source.calls.is_empty()
     }
     fn size(&self) -> usize {
@@ -235,6 +236,11 @@ impl State {
             handle.update(move |s, _| {
                 s.cloud.busy = false;
                 match result {
+                    Ok(_) if !s.cloud.open => {
+                        s.cloud.status =
+                            "Review postponed. Open Restore changes to continue.".into();
+                        s.backup_after_save()
+                    }
                     Ok(plan) => {
                         s.cloud.status = "Review selected changes".into();
                         s.cloud.plan = Some(plan)
@@ -598,6 +604,25 @@ mod tests {
             copy.backup.code,
             vec![("src/main.rs".into(), "selected".into())]
         );
+    }
+
+    #[test]
+    fn excluded_parts_do_not_accumulate_in_automatic_backup() {
+        let mut b = Backup {
+            id: "local".into(),
+            include: Some(Parts::default()),
+            code: vec![("file".into(), "old".into())],
+            ..Default::default()
+        };
+        b.capture(&[Message {
+            role: "system".into(),
+            content: "private".into(),
+        }]);
+        assert!(b.prompts.is_empty() && b.requests.is_empty());
+        assert!(!b.update_saved_copy("file", "old", "private"));
+        assert_eq!(b.revision, 0);
+        b.include.as_mut().unwrap().files.insert("file".into());
+        assert!(b.update_saved_copy("file", "old", "public"));
     }
 
     #[test]

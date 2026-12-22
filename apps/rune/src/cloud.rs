@@ -36,7 +36,7 @@ fn mark(c: &Chat) -> Mark {
 }
 impl Backup {
     pub fn capture(&mut self, messages: &[Message]) {
-        if self.id.is_empty() {
+        if self.id.is_empty() || self.include.as_ref().is_some_and(|p| !p.activity) {
             return;
         }
         // Share identical instructions and history across checkpoints. Keep
@@ -66,7 +66,13 @@ impl Backup {
         self.revision += 1;
     }
     pub(crate) fn update_saved_copy(&mut self, name: &str, old: &str, text: &str) -> bool {
-        if self.id.is_empty() || old == text {
+        if self.id.is_empty()
+            || old == text
+            || self
+                .include
+                .as_ref()
+                .is_some_and(|p| !p.files.contains(name))
+        {
             return false;
         }
         let Some((_, v)) = self.code.iter_mut().find(|(n, v)| n == name && v == old) else {
