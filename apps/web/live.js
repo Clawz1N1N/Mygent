@@ -663,6 +663,16 @@ function report(phase,status,text=''){
     }
   }
 }
+// Use stable, turn-local numbers. A newly paired device cannot silently
+// join an existing turn. A manually restored live view gets its own slot.
+const onlineForTurn=l=>l.online&&links.get(l.id)===l
+export function turnPresence(signal){
+  if(!run||run.controller?.signal!==signal)return []
+  return run.links.map((l,i)=>{
+    const online=onlineForTurn(l)
+    return {participant:i+1,online,...(online&&run.planning?{platform:l.platform,checks:l.tools}: {})}
+  })
+}
 export function liveAudience(){
   const audience=peers()
   return {audience,label:audience.map(title).join(', '),planning:options.choose&&(audience.some(l=>l.tools.length)||localChecks().length>0)}
@@ -800,7 +810,7 @@ function confirmPlan(itinerary,signal){
 }
 export async function chooseStep({messages,signal,invoke,onStep}){
   if(!run?.planning)return
-  const list=run.links.filter(l=>l.tools.length&&links.has(l.id))
+  const list=run.links.filter(l=>l.tools.length&&onlineForTurn(l))
   const devices=list.map((l,i)=>({id:i+1,name:l.remote,platform:l.platform,tools:[...l.tools]}))
   const local=localChecks()
   if(local.length)devices.push({id:devices.length+1,name:options.name,platform:platform(),tools:local})
@@ -832,7 +842,7 @@ export async function chooseStep({messages,signal,invoke,onStep}){
   for(const [index,{device,tool,query}] of plan.entries()){
     const target=devices[device-1],link=list[device-1],position=(index+1)+'/'+plan.length+' · '
     signal.throwIfAborted()
-    const valid=link?links.has(link.id)&&link.remote===target.name&&link.platform===target.platform&&link.tools.includes(tool):
+    const valid=link?onlineForTurn(link)&&link.remote===target.name&&link.platform===target.platform&&link.tools.includes(tool):
       options.name===target.name&&localChecks().includes(tool)
     const started=Date.now()
     const record=outcome=>onStep?.({name:target.name,platform:target.platform,tool,outcome,elapsed:Math.max(0,Date.now()-started)})

@@ -123,9 +123,15 @@ impl State {
         let handle = self.handle.clone();
         let route = team::Route {
             provider: self.provider,
+            profile: self.accounts.id(self.provider),
             model: self.model.text.clone(),
             effort: self.catalog.effort.clone(),
             base: self.endpoint.clone(),
+            api_key: if self.provider == Provider::Api {
+                self.api.key(&self.endpoint)
+            } else {
+                String::new()
+            },
         };
         let Some(tab) = self.browser.tabs.get_mut(self.browser.active) else {
             return;

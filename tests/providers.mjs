@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { generate, presets } from '../apps/web/providers.js';
+import { generate, presets, setPromptRefresh } from '../apps/web/providers.js';
 
 const messages = [
   { role: 'system', content: 'мова' },
@@ -10,6 +10,23 @@ const account = (id, provider = 'openai', options = {}) =>
   ({ id, provider, key: 'secret-' + id, enabled: true, ...options });
 const ok = () => Response.json({ choices: [{ message: { content: 'Текст' } }] });
 const run = (accounts, extra) => generate({ accounts, messages, ...extra });
+
+test('fallback sees the current host instead of stale tools and isolated workers keep their own instructions',async t=>{
+  const signal=new AbortController().signal
+  const observed=[]
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    observed.push(JSON.parse(options.body).messages[0].content)
+    return observed.length===1?new Response('',{status:503}):ok()
+  })
+  const accounts=[account('lead1'),account('lead2','openai',{fallback:true})]
+  setPromptRefresh(signal,'original',async()=>observed.length?'offline':'online')
+  const invoke=content=>generate({accounts,signal,messages:[{role:'system',content},messages[1]]})
+  await invoke('original protocol')
+  await invoke('worker')
+  setPromptRefresh(signal)
+  await invoke('original protocol')
+  assert.deepEqual(observed,['online protocol','offline protocol','worker','original protocol'])
+})
 
 test('all network tests require an explicit mock', () => {
   assert.equal(new Set(presets.map(p => p.id)).size, presets.length);

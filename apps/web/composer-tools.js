@@ -231,6 +231,7 @@ export function initComposerTools({chat,save,notify,workspace,idle}){
     preview,
     reset(){detachFolder();hide();draw();workspace.revoke()},
     attached:()=>!!folder,
+    folder:()=>folder,
     access:()=>folder?workspace.forDisk(folder):workspace()
   }
 }

@@ -14,6 +14,10 @@ struct Selection {
     scripts: bool,
     #[serde(default)]
     memory: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    mcp: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    agents: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -53,6 +57,10 @@ enum Packet {
         scripts: Vec<scripts::Shared>,
         #[serde(default)]
         notes: Vec<memory::Note>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        servers: Vec<library::mcp::Endpoint>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        agents: Vec<profiles::Shared>,
         browser: Option<Settings>,
     },
     Saved {
@@ -70,6 +78,8 @@ pub(super) struct Mirror {
     pending: Option<u64>,
     known: HashSet<Fingerprint>,
     notes: HashSet<memory::Note>,
+    servers: HashSet<library::mcp::Endpoint>,
+    agents: HashSet<profiles::Shared>,
     tools: HashSet<(String, String)>,
     links: HashSet<String>,
     display: Option<Display>,
@@ -80,6 +90,12 @@ pub(super) struct Mirror {
 impl Mirror {
     fn chats(&self) -> bool {
         self.local.chats && self.remote.chats
+    }
+    fn agents(&self) -> bool {
+        self.local.agents && self.remote.agents
+    }
+    fn mcp(&self) -> bool {
+        self.local.mcp && self.remote.mcp
     }
     fn memory(&self) -> bool {
         self.local.memory && self.remote.memory
@@ -96,6 +112,8 @@ impl Mirror {
         self.known.clear();
         self.tools.clear();
         self.notes.clear();
+        self.servers.clear();
+        self.agents.clear();
         self.links.clear();
         self.display = None;
         self.revision = 0;
@@ -212,6 +230,20 @@ impl State {
         } else {
             vec![]
         };
+        let agents = if m.agents() {
+            let list = self.profiles.exports(&mut m.agents, budget);
+            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
+            list
+        } else {
+            vec![]
+        };
+        let servers = if m.mcp() {
+            let list = self.mcp.exports(&mut m.servers);
+            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
+            list
+        } else {
+            vec![]
+        };
         let mut chats = Vec::new();
         if m.chats() {
             for c in &self.chats {
@@ -246,7 +278,13 @@ impl State {
                 chats.push(record)
             }
         }
-        if chats.is_empty() && browser.is_none() && scripts.is_empty() && notes.is_empty() {
+        if chats.is_empty()
+            && browser.is_none()
+            && scripts.is_empty()
+            && notes.is_empty()
+            && servers.is_empty()
+            && agents.is_empty()
+        {
             return;
         }
         m.sent += 1;
@@ -258,6 +296,8 @@ impl State {
             chats,
             scripts,
             notes,
+            servers,
+            agents,
             browser,
         };
         self.send_sync(packet);
@@ -285,7 +325,11 @@ impl State {
         }
         let m = &mut self.devices.mirror;
         m.local.generation += 1;
-        if scope == "memory" {
+        if scope == "agents" {
+            m.local.agents ^= true
+        } else if scope == "mcp" {
+            m.local.mcp ^= true
+        } else if scope == "memory" {
             m.local.memory ^= true
         } else if scope == "scripts" {
             m.local.scripts ^= true
@@ -300,6 +344,27 @@ impl State {
         self.sync_after_save();
     }
     pub(super) fn peer_event(&mut self, event: Event) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(event, Event::Restored(_)) {
+            if !self.devices.approved || self.devices.ready {
+                return;
+            }
+            self.devices.event(event);
+            // Discard old acknowledgements and remote grants. Each side
+            // advertises its current local selection again on the new wire.
+            let m = &mut self.devices.mirror;
+            let scope = m.local;
+            *m = Mirror {
+                available: true,
+                inviter: m.inviter,
+                local: scope,
+                ..Default::default()
+            };
+            if scope.generation > 0 {
+                self.send_sync(Packet::Select { scope });
+            }
+            return;
+        }
         let Event::Sync(bytes) = event else {
             self.devices.event(event);
             return;
@@ -342,12 +407,21 @@ impl State {
                 chats,
                 scripts,
                 notes,
+                servers,
+                agents,
                 browser,
             } => {
                 if from != m.remote.generation || to != m.local.generation || seq <= m.received {
                     return Ok(());
                 }
-                if (chats.is_empty() && browser.is_none() && scripts.is_empty() && notes.is_empty())
+                if (chats.is_empty()
+                    && browser.is_none()
+                    && scripts.is_empty()
+                    && notes.is_empty()
+                    && servers.is_empty()
+                    && agents.is_empty())
+                    || !agents.is_empty() && !m.agents()
+                    || !servers.is_empty() && !m.mcp()
                     || !notes.is_empty() && !m.memory()
                     || !scripts.is_empty() && !m.scripts()
                     || !chats.is_empty() && !m.chats()
@@ -380,11 +454,15 @@ impl State {
                         return Err(());
                     }
                 }
+                let agent_data = self.profiles.stage(agents)?;
+                let incoming_servers = self.mcp.stage(servers)?;
                 let received = self.book.stage(notes)?;
                 if !scripts.is_empty() {
                     self.scripts.stage(scripts)?
                 }
                 self.book.receive(received);
+                self.mcp.receive(incoming_servers);
+                self.profiles.receive(agent_data);
                 if let Some(settings) = browser {
                     // The inviter wins concurrent edits. Later local changes
                     // advance the revision on either side without wall clocks.
@@ -440,6 +518,35 @@ pub(super) fn view(s: &State) -> El {
         .child(button("sync-tools",if m.local.scripts{"Stop script sync"}else{"Share installed scripts"},m.local.scripts,s.dark,|s|s.toggle_scope("scripts")));
     body=body.child(label("Share all saved profile and project notes. Private chat notes stay here. Review incoming notes in Memory before use."))
         .child(button("sync-memory",if m.local.memory{"Stop memory sync"}else{"Share profile & project notes"},m.local.memory,s.dark,|s|s.toggle_scope("memory")));
+    body=body.child(label("Share only server names and HTTPS addresses individually marked for sync under Plugins & MCP. Incoming servers require review and stay disabled."))
+        .child(button("sync-mcp",if m.local.mcp{"Stop MCP sync"}else{"Share selected MCP servers"},m.local.mcp,s.dark,|s|s.toggle_scope("mcp")));
+    body=body.child(label("Send only prompts marked Allow prompt sync in Agents. Received roles need review. No rules, credentials, models or permissions."))
+        .child(button("sync-agents",if m.local.agents{"Stop agent sync"}else{"Share selected agent prompts"},m.local.agents,s.dark,|s|s.toggle_scope("agents")));
+    if s.profiles.waiting() > 0 {
+        body = body.child(button(
+            "received-agents",
+            &format!("Review {} received roles", s.profiles.waiting()),
+            false,
+            s.dark,
+            |s| {
+                s.devices.open = false;
+                s.open_profiles()
+            },
+        ))
+    }
+    if s.mcp.waiting() > 0 {
+        body = body.child(button(
+            "received-mcp",
+            &format!("Review {} incoming servers", s.mcp.waiting()),
+            false,
+            s.dark,
+            |s| {
+                s.devices.open = false;
+                s.history = false;
+                s.library.show(true)
+            },
+        ));
+    }
     if s.book.waiting() > 0 {
         body = body.child(button(
             "received-notes",
@@ -467,6 +574,8 @@ pub(super) fn view(s: &State) -> El {
         ));
     }
     for (what, local, remote) in [
+        ("MCP", m.local.mcp, m.remote.mcp),
+        ("Agents", m.local.agents, m.remote.agents),
         ("Memory", m.local.memory, m.remote.memory),
         ("Scripts", m.local.scripts, m.remote.scripts),
         ("Chats", m.local.chats, m.remote.chats),
@@ -480,7 +589,7 @@ pub(super) fn view(s: &State) -> El {
         };
         body = body.child(label(&format!("{what} · {status}")))
     }
-    if m.chats() || m.browser() || m.scripts() || m.memory() {
+    if m.chats() || m.browser() || m.scripts() || m.memory() || m.mcp() || m.agents() {
         body = body.child(label(if m.pending.is_some() {
             "Waiting for save confirmation…"
         } else {
@@ -621,6 +730,97 @@ mod tests {
         assert!(x.find("sync-chats").is_some());
     }
     #[test]
+    fn reconnect_reconciles_unacknowledged_and_offline_changes_only_after_new_selections() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        for s in [&mut *a, &mut *b] {
+            s.devices.approved = true;
+            s.toggle_sync(false);
+        }
+        drain(a, b, &ar, &br);
+        turn(&mut a.chats[0], "queued");
+        a.save();
+        assert!(a.devices.mirror.pending.is_some());
+        // Drop the original wire with an unsent packet, and work offline.
+        for s in [&mut *a, &mut *b] {
+            s.peer_event(Event::Interrupted);
+        }
+        turn(&mut a.chats[0], "while offline");
+        turn(&mut b.chats[0], "other device");
+        b.edit = TextEdit::new("private draft");
+        a.save();
+        b.save();
+        let rejoin = |s: &mut State| {
+            let (tx, rx) = mpsc::sync_channel(8);
+            s.peer_event(Event::Restored(tx));
+            assert!(matches!(rx.try_recv(), Ok(Command::Name(_))));
+            assert!(!s.devices.mirror.chats());
+            assert!(s.devices.mirror.pending.is_none());
+            rx
+        };
+        let left = rejoin(a);
+        let right = rejoin(b);
+        drain(a, b, &left, &right);
+        assert_eq!(a.chats.len(), 2);
+        assert_eq!(b.chats.len(), 2);
+        assert_eq!(b.chats[1].messages.len(), 4);
+        assert_eq!(b.chats[1].messages[2].content, "while offline");
+        assert_eq!(a.chats[1].messages[0].content, "other device");
+        assert!(a.chats[1].draft.is_empty());
+        assert_eq!(b.edit.text, "private draft");
+        a.devices.end();
+        let (tx, rx) = mpsc::sync_channel(8);
+        a.peer_event(Event::Restored(tx));
+        assert!(rx.try_recv().is_err() && !a.devices.ready && !a.devices.approved);
+    }
+    #[test]
+    fn shared_agent_profiles_require_two_consents_and_never_activate_or_relay() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        a.profiles.fixture();
+        a.toggle_scope("agents");
+        b.toggle_scope("chats");
+        drain(a, b, &ar, &br);
+        assert_eq!(b.profiles.waiting(), 0);
+        b.toggle_scope("agents");
+        drain(a, b, &ar, &br);
+        let book = b.store.restore().profiles;
+        assert_eq!(book.waiting(), 1);
+        assert!(book.instructions(&b.chats[0]).is_empty());
+        assert!(book.exports(&mut HashSet::new(), MAX).is_empty());
+        assert!(
+            !serde_json::to_string(&book)
+                .unwrap()
+                .contains("Unshared text")
+        );
+    }
+    #[test]
+    fn mcp_sync_requires_two_sides_and_per_address_opt_in() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((900., 640.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let ar = connected(a, true);
+        let br = connected(b, false);
+        a.mcp.fixture();
+        a.toggle_scope("mcp");
+        b.toggle_scope("chats");
+        drain(a, b, &ar, &br);
+        assert_eq!(b.mcp.waiting(), 0);
+        b.toggle_scope("mcp");
+        drain(a, b, &ar, &br);
+        assert_eq!(b.mcp.waiting(), 1);
+        let saved = b.store.restore().mcp;
+        assert_eq!(saved.waiting(), 1);
+        assert!(saved.exports(&mut HashSet::new()).is_empty());
+        assert!(!serde_json::to_string(&saved).unwrap().contains("private"));
+    }
+    #[test]
     fn memory_review_is_local_and_independent() {
         let mut x = app().headless_runtime((375., 812.), rune::Env::default());
         let mut y = app().headless_runtime((900., 640.), rune::Env::default());
@@ -684,6 +884,8 @@ mod tests {
             chats: vec![],
             scripts: vec![],
             notes: vec![],
+            servers: vec![],
+            agents: vec![],
             browser: Some(Settings {
                 revision: 9,
                 display: Display::read(a),

@@ -1,11 +1,10 @@
 use super::{El, Provider, State, TextEdit, button, col, row, text, tok, type_};
-#[cfg(any(test, not(target_arch = "wasm32")))]
 use serde_json::Value;
 
 #[derive(Default)]
 pub struct Catalog {
     epoch: u64,
-    loading: bool,
+    pub(super) loading: bool,
     status: String,
     models: Vec<Model>,
     pub effort: String,
@@ -40,7 +39,6 @@ impl Catalog {
         name
     }
 }
-#[cfg(any(test, not(target_arch = "wasm32")))]
 fn parse(p: Provider, data: &Value) -> Vec<Model> {
     let mut list: Vec<Model> = Vec::new();
     let levels = [
@@ -90,7 +88,13 @@ fn parse(p: Provider, data: &Value) -> Vec<Model> {
     list
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn discover(p: Provider, base: &str) -> Result<(String, Vec<Model>), String> {
+fn discover(
+    p: Provider,
+    base: &str,
+    profile: &str,
+    key: &str,
+) -> Result<(String, Vec<Model>, Option<String>), String> {
+    let mut identity = None;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .proxy(None)
@@ -98,30 +102,14 @@ fn discover(p: Provider, base: &str) -> Result<(String, Vec<Model>), String> {
         .build()
         .into();
     let post = |key: &str| -> Result<Value, String> {
-        let endpoint = "http://127.0.0.1:17347";
-        let mut r = agent
-            .post(format!("{endpoint}/bridge/{key}"))
-            .header("Origin", endpoint)
-            .header("X-Mygent-Client", "desktop-v1")
-            .send_json(serde_json::json!({}))
-            .map_err(|_| "Local subscription host unavailable")?;
-        let mut d: Value = r
-            .body_mut()
-            .with_config()
-            .limit(1024 * 1024)
-            .read_json()
-            .map_err(|_| "Invalid subscription response")?;
+        let mut d = super::accounts::host::call(key, profile)?;
         Ok(d["result"].take())
     };
     let (status, models) = if p == Provider::Api {
         let base = base.trim_end_matches('/');
-        super::validate_endpoint(base)?;
+        super::api::validate(base)?;
         let mut req = agent.get(format!("{base}/models"));
-        if let (Ok(key), Ok(configured)) = (
-            std::env::var("MYGENT_RUNE_API_KEY"),
-            std::env::var("MYGENT_RUNE_BASE_URL"),
-        ) && configured.trim_end_matches('/') == base
-        {
+        if !key.is_empty() {
             req = req.header("Authorization", format!("Bearer {key}"));
         }
         let mut res = req
@@ -133,13 +121,7 @@ fn discover(p: Provider, base: &str) -> Result<(String, Vec<Model>), String> {
             .limit(4 * 1024 * 1024)
             .read_json()
             .map_err(|_| "Invalid model catalog")?;
-        let ids: Vec<_> = list["data"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|m| m["id"].as_str())
-            .collect();
-        ("API".into(), serde_json::json!({"models":ids}))
+        ("API".into(), super::api::ids(&list))
     } else {
         let (who, list) = if p == Provider::Codex {
             ("status", "codex-models")
@@ -150,10 +132,8 @@ fn discover(p: Provider, base: &str) -> Result<(String, Vec<Model>), String> {
         if !matches!(account["login"].as_str(), Some("chatgpt" | "antigravity")) {
             return Err("Sign in with the local Mygent host first.".into());
         }
-        let mut status = account["displayName"]
-            .as_str()
-            .unwrap_or("Signed in")
-            .to_owned();
+        identity = super::accounts::host::label(&account);
+        let mut status = identity.clone().unwrap_or_else(|| "Signed in".into());
         for key in ["primary", "secondary"] {
             if let Some(used) = account[key]["usedPercent"].as_f64() {
                 let window = account[key]["windowDurationMins"]
@@ -166,19 +146,71 @@ fn discover(p: Provider, base: &str) -> Result<(String, Vec<Model>), String> {
                 ))
             }
         }
+        for part in account["additional"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(24)
+        {
+            let Some(used) = part["primary"]["usedPercent"].as_f64() else {
+                continue;
+            };
+            let window = match part["primary"]["windowDurationMins"].as_u64() {
+                Some(300) => "5h",
+                Some(10080) => "week",
+                _ => part["primary"]["description"].as_str().unwrap_or(""),
+            };
+            let name = part["name"].as_str().unwrap_or("Model");
+            status.push_str(&format!(
+                "\n{name} · {window} {:.0}% left",
+                (100. - used).clamp(0., 100.)
+            ));
+        }
         (status, post(list)?)
     };
     let rows = parse(p, &models);
     if rows.is_empty() {
         return Err("No models returned".into());
     }
-    Ok((status, rows))
+    Ok((status, rows, identity))
 }
 impl State {
     pub fn fetch_models(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            if self.catalog.loading || self.endpoint.is_empty() {
+                return;
+            }
+            self.catalog.loading = true;
+            let (epoch, base, key, h) = (
+                self.catalog.epoch,
+                self.endpoint.clone(),
+                self.api.key(&self.endpoint),
+                self.handle.clone(),
+            );
+            wasm_bindgen_futures::spawn_local(async move {
+                let data = super::api::request(&base, &key, "")
+                    .await
+                    .map(|v| parse(Provider::Api, &super::api::ids(&v)));
+                h.update(move |s, _| {
+                    if s.catalog.epoch != epoch {
+                        return;
+                    }
+                    s.catalog.loading = false;
+                    s.catalog.models.clear();
+                    match data {
+                        Ok(models) => {
+                            s.catalog.status = format!("{} models", models.len());
+                            s.catalog.models = models;
+                        }
+                        Err(e) => s.catalog.status = e,
+                    }
+                });
+            });
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if self.catalog.loading {
+            if self.catalog.loading || self.accounts.pending {
                 return;
             }
             self.catalog.loading = true;
@@ -188,18 +220,48 @@ impl State {
                 self.endpoint.clone(),
                 self.handle.clone(),
             );
+            let profile = self.accounts.id(provider);
+            let key = if provider == Provider::Api {
+                self.api.key(&base)
+            } else {
+                String::new()
+            };
             std::thread::spawn(move || {
-                let result = discover(provider, &base);
+                use super::accounts::{host, valid};
+                let available = if provider == Provider::Api {
+                    vec![]
+                } else {
+                    host::call(&host::key(provider, "profiles", ""), "")
+                        .ok()
+                        .and_then(|v| v["profiles"].as_array().cloned())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|v| {
+                            v.as_str()
+                                .filter(|s| !s.is_empty() && valid(s))
+                                .map(String::from)
+                        })
+                        .take(32)
+                        .collect()
+                };
+                let result = discover(provider, &base, &profile, &key);
                 handle.update(move |s, _| {
                     if s.catalog.epoch != epoch {
                         return;
                     }
+                    s.accounts.available = available;
                     let c = &mut s.catalog;
                     c.loading = false;
                     match result {
-                        Ok((label, rows)) => {
+                        Ok((label, rows, identity)) => {
                             c.models = rows;
-                            c.status = label
+                            c.status = label;
+                            if let Some(name) = identity {
+                                s.accounts
+                                    .labels
+                                    .insert(format!("{}/{profile}", provider.name()), name);
+                                s.save()
+                            }
                         }
                         Err(e) => {
                             c.models.clear();
@@ -214,7 +276,7 @@ impl State {
 pub fn panel(s: &State) -> El {
     let c = &s.catalog;
     let t = tok::theme(s.dark);
-    if cfg!(target_arch = "wasm32") {
+    if cfg!(target_arch = "wasm32") && s.endpoint.is_empty() {
         return col();
     }
     let mut panel = col()

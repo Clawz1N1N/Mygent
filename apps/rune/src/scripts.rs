@@ -37,10 +37,10 @@ impl Tool {
     }
     fn kind(&self) -> Output {
         match self.name.rsplit_once('.').map(|(_, suffix)| suffix) {
-            Some("js" | "mjs" | "cjs") => Ok("js".into()),
+            Some("js" | "mjs" | "cjs" | "ts") => Ok("js".into()),
             Some("py") => Ok("py".into()),
             Some("wasm") => Ok("wasm".into()),
-            _ => Err("Choose a .js, .mjs, .cjs, .py or .wasm file.".into()),
+            _ => Err("Choose a .js, .mjs, .cjs, .ts, .py or .wasm file.".into()),
         }
     }
     fn bytes(&self) -> Result<Vec<u8>, String> {
@@ -121,7 +121,13 @@ impl Shared {
         Ok(t)
     }
 }
+enum Source {
+    File(rune::FileHandle),
+    Peer(Shared),
+    Public(String),
+}
 pub struct Scripts {
+    url: TextEdit,
     inbox: Vec<Shared>,
     pub open: bool,
     tools: Vec<Tool>,
@@ -164,6 +170,7 @@ impl Scripts {
             .collect();
         Self {
             inbox,
+            url: TextEdit::default(),
             open: false,
             tools,
             prefs,
@@ -332,15 +339,21 @@ impl State {
         self.scripts.open = true;
         self.history = false
     }
-    fn check_tool(&mut self, file: Result<rune::FileHandle, Shared>) {
+    fn check_tool(&mut self, file: Source) {
         self.scripts.reset();
         self.scripts.busy = true;
         let epoch = self.scripts.epoch;
         let handle = self.handle.clone();
         let work = async move {
+            let mut origin = String::new();
             let t = match file {
-                Err(item) => item.checked().map_err(|_| "Invalid shared tool")?,
-                Ok(file) => {
+                Source::Peer(item) => item.checked().map_err(|_| "Invalid shared tool")?,
+                Source::Public(url) => {
+                    let (name, body, pin) = library_net::script(&url).await?;
+                    origin = format!("\n{pin}");
+                    Tool::new(name, body.as_bytes())?
+                }
+                Source::File(file) => {
                     let name = file.name().to_owned();
                     #[cfg(not(target_arch = "wasm32"))]
                     let bytes = file.read_range_bytes(0, MAX + 1);
@@ -350,7 +363,7 @@ impl State {
                 }
             };
             let runtime = t.run("", true).await?;
-            Ok((t, runtime))
+            Ok((t, format!("{runtime}{origin}")))
         };
         let finish = move |out: Result<(Tool, String), String>| {
             handle.update(move |s, _| {
@@ -469,7 +482,7 @@ pub fn view(s: &State) -> El {
         page = page
             .child(label(&p.tools[i].name))
             .child(label(
-                "Review the exact input. This tool receives only the text below.",
+                "This tool receives only your text below. Pi, OpenCode and decorated Python tools take JSON arguments. For multiple tools use {\"name\":\"…\",\"arguments\":{}}.",
             ))
             .child(
                 text_input(&p.input, type_::BODY)
@@ -523,11 +536,14 @@ pub fn view(s: &State) -> El {
     } else {
         page=page.child(label("Local JavaScript, Python and Wasm text tools. Enabled tool names are visible to chat models. Each run needs your review."))
             .child(button("tool-pick","Choose file",true,s.dark,|_|{}).on_press(|_:&mut State,tx:&mut rune::Tx|{
-                tx.pick_file(rune::FileDialogOptions::new().filter("Text tools",&["js","cjs","mjs","py","wasm"]),|s:&mut State,res,_|{
+                tx.pick_file(rune::FileDialogOptions::new().filter("Text tools",&["js","cjs","mjs","ts","py","wasm"]),|s:&mut State,res,_|{
                     if !s.scripts.open{return}
-                    match res{Ok(Some(file))=>s.check_tool(Ok(file)),Ok(None)=>(),Err(_)=>s.scripts.note="Unable to open the file picker.".into()}
+                    match res{Ok(Some(file))=>s.check_tool(Source::File(file)),Ok(None)=>(),Err(_)=>s.scripts.note="Unable to open the file picker.".into()}
                 })
             }));
+        page=page.child(label("Public GitHub file · one standalone script. Supports text-only Pi tools with simple TypeScript annotations, OpenCode tools and synchronous Python MCP functions. No dependencies or server processes."))
+            .child(text_input(&p.url,type_::BODY).key("tool-url").w_full().min_h(40.).label("GitHub file URL").placeholder("https://github.com/owner/repo/blob/main/tool.ts",t.text_secondary).color(t.text).on_edit(|s:&mut State|&mut s.scripts.url))
+            .child(button("tool-fetch","Download for review",false,s.dark,|s|s.check_tool(Source::Public(s.scripts.url.text.clone()))));
         if !p.inbox.is_empty() {
             page = page.child(label(
                 "From paired devices · pending review. These tools are inactive.",
@@ -543,7 +559,7 @@ pub fn view(s: &State) -> El {
                                 "Review source",
                                 false,
                                 s.dark,
-                                move |s| s.check_tool(Err(s.scripts.inbox[i].clone())),
+                                move |s| s.check_tool(Source::Peer(s.scripts.inbox[i].clone())),
                             ))
                             .child(button(
                                 &format!("discard-{i}"),
@@ -632,6 +648,56 @@ pub fn view(s: &State) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    fn adapters(public: bool) {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../tests/rune-script-cases.json")).unwrap();
+        for (id, c) in cases
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c["url"].is_string() == public)
+        {
+            let (name, src) = if let Some(url) = c["url"].as_str() {
+                let (name, content, pin) = library_net::blocking(library_net::script(url)).unwrap();
+                assert!(pin.contains(url.split('/').nth(5).unwrap()));
+                assert_eq!(name, c["file"]);
+                let bytes = content.into_bytes();
+                assert_eq!(format!("{:x}", Sha256::digest(&bytes)), c["sha256"]);
+                (name, bytes)
+            } else {
+                (
+                    format!("example.{}", c["lang"].as_str().unwrap()),
+                    c["source"].as_str().unwrap().as_bytes().to_owned(),
+                )
+            };
+            let mut s = Scripts::new();
+            let t = Tool::new(name, &src).unwrap();
+            library_net::blocking(t.run("", true))
+                .unwrap_or_else(|e| panic!("case {id}, validate: {e}"));
+            s.candidate = Some(t);
+            s.install();
+            let params = c["params"].to_string();
+            assert!(library_net::blocking(s.tools[0].run(&params, false)).is_err());
+            s.toggle(0);
+            assert_eq!(
+                library_net::blocking(s.tools[0].run(&params, false))
+                    .unwrap_or_else(|e| panic!("case {id}: {e}")),
+                c["out"]
+            );
+            assert!(library_net::blocking(s.tools[0].run(&c["bad"].to_string(), false)).is_err());
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn guest_adapters() {
+        adapters(false)
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Downloads hash-pinned upstream Pi and MCP SDK examples"]
+    fn public_guest_adapters() {
+        adapters(true)
+    }
     #[test]
     fn review_is_required_and_updates_revoke_enablement() {
         let mut rt = app().headless_runtime((380., 780.), rune::Env::default());

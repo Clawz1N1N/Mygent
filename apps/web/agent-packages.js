@@ -312,7 +312,7 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
         const target=info.root+rel
         const entry=available.get(target)
         const maxSize=rel.endsWith('.wasm')?262144:131072
-        if(!safe(rel)||!/\.(wasm|[cm]?js|py)$/.test(rel)||!entry||!Number.isInteger(entry.size)||entry.size<=0||entry.size>maxSize||
+        if(!safe(rel)||!/\.(wasm|[cm]?js|ts|py)$/.test(rel)||!entry||!Number.isInteger(entry.size)||entry.size<=0||entry.size>maxSize||
           typeof tool.id!=='string'||!/^[a-z][a-z0-9_-]{0,31}$/.test(tool.id)||
           typeof tool.sha256!=='string'||!/^[a-f0-9]{64}$/.test(tool.sha256)){
           warn('Invalid or missing tool · '+path)
@@ -399,7 +399,7 @@ export async function scanPackage({name,source,entries,repository,subfolder}){
   const modules=[...tools.values()].filter(Boolean)
   for(const path of available.keys()){
     if(manifest(path)||referenced.has(path))continue
-    if(/^(?:(?:\.?mygent|plugins|tools|(?:\.opencode|\.kilocode|\.hermes)\/tools)\/)?[a-z][a-z0-9._-]{0,95}\.(?:[cm]?js|py)$/.test(path)){
+    if(/^(?:(?:\.?mygent|plugins|tools|(?:\.opencode|\.kilocode|\.hermes)\/tools)\/)?[a-z][a-z0-9._-]{0,95}\.(?:[cm]?js|ts|py)$/.test(path)){
       if([...declaredRoots].some(root=>path.startsWith(root)))continue
       const entry=available.get(path)
       if(modules.length<32&&Number.isInteger(entry.size)&&entry.size>0&&entry.size<=131072)modules.push(entry)

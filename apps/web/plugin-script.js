@@ -28,18 +28,26 @@ function put(exports,text,alloc){
 }
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
-// common scalar argument forms instead of silently ignoring a tool schema.
-import {toolAdapter} from './plugin-adapter.js'
+// supported argument forms inside the guest.
+import {toolAdapter,pythonAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
-  source=source.replace(/^\s*import\s*\{\s*tool\s*\}\s*from\s*['"]@opencode-ai\/plugin['"];?\s*$/gm,'')
-    .replace(/^\s*export\s+default\s+/m,'module.exports = ')
-    .replace(/^\s*export\s+(?=(?:async\s+)?(?:function|const|let|var)\b)/gm,'')
-  const script=toolAdapter+source+
-    '\n;(()=>{const p=module.exports, fn=typeof transform==="function"?transform:typeof run==="function"?run:typeof p==="function"?p:p.transform||p.run;'+
-    'const arg='+JSON.stringify(input)+';if(typeof fn==="function")return fn(arg);'+
-    'const t=typeof execute==="function"?{execute}:p;return t.execute(JSON.parse(arg))})()'
+  const pi=/\bpi\.registerTool\s*\(/.test(source)
+  const names=[]
+  const body=source.split('\n').map(line=>{
+    const key=line.replace(/[\s;'"]/g,'')
+    if(key==='import{tool}from@opencode-ai/plugin'||key==='import{tool}from@opencode-ai/plugin/tool')return ''
+    if(/^import\{Type\}from(?:@earendil-works\/pi-ai|@mariozechner\/pi-ai|@sinclair\/typebox|typebox)$/.test(key))return 'const Type=__mgType;'
+    if(/^import\{(?:defineTool(?:,typeExtensionAPI)?|typeExtensionAPI)\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return key.includes('defineTool')?'const defineTool=value=>value;':''
+    if(/^importtype\{ExtensionAPI\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return ''
+    const match=line.match(/^\s*export const ([A-Za-z_$]\w*)\s*=\s*tool\(/)
+    if(match)names.push(match[1])
+    if(pi&&line.trimStart().startsWith('export default '))line=line.replace(/pi:\s*ExtensionAPI\b/,'pi')
+    return line.replace(/^\s*export default /,'module.exports = ').replace(/^\s*export /,'')
+  }).join('\n')
+  const script=toolAdapter+body+'\n;'+names.map(n=>'module.exports.'+n+'='+n+';').join('')+
+    '__mgInvoke('+JSON.stringify(input)+','+pi+')'
   let e
   const env={host_interrupt:()=>0,host_get_timezone_offset:()=>0,host_promise_rejection:denied,
     host_call:denied,host_module_load:denied,host_module_normalize:denied}
@@ -120,7 +128,23 @@ async function python(module,source,input,validate){
     if(new DataView(e.memory.buffer).getInt32(out,true)!==1)
       throw Error(validate?'Invalid or unsupported MicroPython syntax.':'Python tool failed. Check entry point, arguments and supported imports.')
   }
-  // No source or input is ever interpolated as executable statements.
+  // Decorators collect callable functions. No MCP listener, resources or host tools.
+  const decorators={
+    'from fastmcp import FastMCP':'FastMCP=_MgMCP',
+    'from mcp.server.fastmcp import FastMCP':'FastMCP=_MgMCP',
+    'from mcp.server.mcpserver import MCPServer':'MCPServer=_MgMCP',
+    'from langchain_core.tools import tool':'tool=_mg_tool',
+    'from langchain.tools import tool':'tool=_mg_tool',
+    'from smolagents import tool':'tool=_mg_tool'
+  }
+  let decorated=false
+  source=source.split('\n').map(line=>{
+    const key=line.trimEnd()
+    if(!Object.hasOwn(decorators,key))return line
+    decorated=true
+    return decorators[key]
+  }).join('\n')
+  if(decorated)source=pythonAdapter+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')
     return 'MicroPython'
@@ -128,7 +152,7 @@ async function python(module,source,input,validate){
   exec(source)
   e.fflush(0)
   written=0
-  exec('fn=globals().get("transform") or globals().get("run") or globals().get("main")\n'+
+  exec((decorated?'fn=_mg_invoke\n':'fn=globals().get("transform") or globals().get("run") or globals().get("main")\n')+
     'result=fn('+JSON.stringify(input)+')\nif not isinstance(result,str): raise TypeError()\nprint(result,end="")')
   e.fflush(0)
   return decoder.decode(output.subarray(0,written))

@@ -1,0 +1,94 @@
+[
+  {
+    "lang": "js",
+    "source": "import {tool} from \"@opencode-ai/plugin\"\nexport const count = tool({args:{items:tool.schema.array(tool.schema.object({v:tool.schema.number().int().min(1)}))},execute({items}){return String(items.length)}})\nexport const join = tool({args:{s:tool.schema.string().default(\"hello\")},execute({s}){return s}})",
+    "params": {
+      "name": "count",
+      "arguments": {
+        "items": [
+          {
+            "v": 1
+          },
+          {
+            "v": 4
+          }
+        ]
+      }
+    },
+    "out": "2",
+    "bad": {
+      "name": "count",
+      "arguments": {
+        "items": [
+          {
+            "v": 0
+          }
+        ]
+      }
+    }
+  },
+  {
+    "lang": "py",
+    "source": "from mcp.server.fastmcp import FastMCP\nmcp=FastMCP(\"test\")\n@mcp.tool()\ndef double(n: int) -> int: return n*2\n@mcp.tool(name=\"upper\")\ndef shout(s: str) -> str: return s.upper()\nif __name__ == \"__main__\": mcp.run()",
+    "params": {
+      "name": "double",
+      "arguments": {
+        "n": 5
+      }
+    },
+    "out": "10",
+    "bad": {
+      "name": "missing",
+      "arguments": {}
+    }
+  },
+  {
+    "lang": "py",
+    "source": "from langchain_core.tools import tool\n@tool\ndef square(num: int) -> int: return num*num",
+    "params": {
+      "num": 7
+    },
+    "out": "49",
+    "bad": {}
+  },
+  {
+    "lang": "js",
+    "source": "import { Type } from \"@sinclair/typebox\"\nimport type { ExtensionAPI } from \"@mariozechner/pi-coding-agent\"\nexport default function (pi: ExtensionAPI) {\n  pi.registerTool({name:\"check\",parameters:Type.Object({words:Type.Array(Type.String())}),\n  async execute(id,args){return {content:[{type:\"text\",text:args.words.join(\" \")}]}}})\n}",
+    "params": {
+      "words": [
+        "hi",
+        "there"
+      ]
+    },
+    "out": "hi there",
+    "bad": {
+      "words": [
+        0
+      ]
+    }
+  },
+  {
+    "lang": "js",
+    "file": "hello.ts",
+    "url": "https://raw.githubusercontent.com/badlogic/pi-mono/617e7da0bd6958c390fb4c2fa78b03a7fb4313e1/packages/coding-agent/examples/extensions/hello.ts",
+    "sha256": "0aa4e9800c2526914d4c1edb00b2cfa9bd9dd6da5218289994cccd5f5bfa4934",
+    "params": {
+      "name": "Mygent"
+    },
+    "out": "Hello, Mygent!",
+    "bad": {
+      "name": 52
+    }
+  },
+  {
+    "lang": "py",
+    "file": "echo.py",
+    "url": "https://raw.githubusercontent.com/modelcontextprotocol/python-sdk/8472c8a24364fe3015cae5948de5f58904edd708/examples/mcpserver/echo.py",
+    "sha256": "8ebe91dcd11da1b22b23e027fbdaa0f322c8c0261b4e0c682cb755b134dba6fc",
+    "params": {
+      "text": "Hi from Mygent"
+    },
+    "out": "Hi from Mygent",
+    "bad": {}
+  }
+]

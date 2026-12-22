@@ -1,0 +1,11 @@
+#profileDialog{width:min(620px,94vw);overflow:auto;overscroll-behavior:contain}
+#profileDialog .row{flex-wrap:wrap;gap:6px}
+#profileDialog :is(input,textarea,select){display:block;width:100%;margin-block:10px}
+#profileDialog [hidden]{display:none}
+#profileDialog :is(button,summary){font-size:13px;min-height:34px;padding:7px 12px;border-radius:10px;cursor:pointer}
+#profileDialog button:not(.primary){border:1px solid var(--edge)}
+#profileDialog details{margin-block:14px;padding:6px 10px;background:var(--quiet);border-radius:12px}
+#profileDialog p{font-size:13px;color:var(--muted);line-height:1.55}
+#profileDialog output:not(:empty){display:block;border-left:3px solid var(--accent);padding:10px;margin-block:10px}
+#profileDialog section:not(:empty){margin-top:16px;overflow-wrap:anywhere}
+#profileMenu span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -1283,7 +1283,9 @@ dependencies = [
 name = "mygent-rune"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "base64 0.23.1",
+ "flate2",
  "getrandom 0.4.4",
  "gtk",
  "rcgen",

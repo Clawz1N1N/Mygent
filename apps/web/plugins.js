@@ -60,7 +60,7 @@ export async function github(rawUrl){
 }
 export async function inspect(file){
   if(!file || file.size>262144) throw Error('Select a skill, JS, Python or Wasm tool up to 256 KiB.')
-  const extension=/\.(?:[cm]?js|py)$/i.exec(file.name)?.[0]
+  const extension=/\.(?:[cm]?js|ts|py)$/i.exec(file.name)?.[0]
   let bytes=await file.arrayBuffer(),sourceHash
   if(extension){
     if(file.size>131072)throw Error('Script exceeds 128 KiB.')

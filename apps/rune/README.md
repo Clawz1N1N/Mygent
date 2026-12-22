@@ -12,7 +12,17 @@ Open the model settings in the chat. The API option defaults to an OpenAI-compat
 
 ## Conversations and model selection
 
-Open **Model** and choose API, ChatGPT or Antigravity. **Fetch models** queries the selected account. Supported reasoning levels appear below the selected model. The API panel also accepts a custom ID. Account labels and remaining quota come from the local service. ChatGPT and Antigravity require a trusted Mygent host on loopback port 17347 with a signed-in account. Switching providers sends the current conversation to the selected provider on the next request.
+Open **Model** to choose the main provider. A request keeps its original account while it runs. The next request sends the conversation to your new selection.
+
+- **API** accepts an OpenAI-compatible base URL and a masked session key. **Apply endpoint and key** replaces the active credential. Leave the field blank to clear it. The endpoint persists on this device. Re-enter the key after reopening. **Fetch models** uses the active endpoint. Browser connections require CORS and a compatible content security policy.
+- **ChatGPT** and **Antigravity** use their official tools via the desktop host. **Add account** creates a private profile and initiates sign-in. Select an existing row to switch or sign in again. **Fetch models** queries the selected account for its catalog, reasoning levels, display name and remaining quota. Profiles without a returned name use a local placeholder.
+- **Install verified CLI plugin** uses the pinned Mygent package manager. Pause, resume or cancel a transfer in the chat. Sign-in is a separate step.
+
+The desktop Node host uses a random loopback port and a session token delivered over a private pipe. Private profiles and packages live in the user's `.mygent/rune` directory. A packaged installation needs Node, the provider scripts, manifests and package manager. Development can use an installed Node.
+
+On Windows, [start-rune.mjs](../../tools/start-rune.mjs) can start the account service before the UI when a child of the UI cannot access the system Codex profile. It expects the Rune executable beside the tools directory. The launcher closes the private service when the UI exits. This route has been exercised with the Rune library test harness. Packaged startup still needs verification. Setting `MYGENT_RUNE_HOST=external` selects a separately trusted service on port 17347, which may lack private profile creation and installation controls.
+
+Select part of a reply or quote the whole message. Add a comment, then send it to the current draft or a side chat. **Files** opens up to 16 UTF-8 documents together, 128 KiB total, or starts from the draft or latest reply. Edit the copy, save via the system picker or add it to the draft. Selecting documents keeps them local.
 
 Use **Optional helper** to allow a lead to propose one assignment per turn. Mygent shows the exact task before forwarding it. The worker receives only the approved assignment and its role. It may finish directly or wake the lead with its report. An interrupted request returns to the draft for review. Test this path with the ignored `live_rune_handoff` test only when authorized to consume both subscriptions.
 
@@ -20,11 +30,17 @@ Rune stores chats, project labels, per-chat preferences, model choice, theme and
 
 Open **Memory** in a conversation to save, inspect or forget a chat, project or profile note. Each note holds up to 1,024 UTF-8 bytes. Each chat can hold 16 private notes. Projects and the profile share a pool of 64. Project names must match exactly. **Manage other projects** lets you remove notes even if their last chat was deleted. Notes are stored as plain text. Avoid secrets.
 
+### Agent profiles and project guidance
+
+In Settings, open **Agent → project rules**. Give a profile a name and a prompt, select it in the chat and review the resulting rules before sharing them. Scan a project folder with an optional working subdirectory, or choose individual files. Mygent checks supported names such as `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `OPENCODE.md` from the selected root down to that directory. It skips sibling directories. `AGENTS.override.md` replaces the same directory's `AGENTS.md`. Re-scan after external changes. Reviewed snapshots are local and included in the selected chat’s requests. A role or a file cannot grant extra permissions.
+
+Mygent composes the initial request and rebuilds the lead’s instructions after a worker report. The worker gets only its approved assignment. Codex receives Mygent’s base instructions in an ephemeral session in an empty working directory. Antigravity receives a transcript with strict tool permissions in a temporary directory. Provider-side rules can still affect inference. Mygent does not give either CLI a project directory or approve independent tool use.
+
 Memory starts off for each conversation. When enabled, Mygent sends up to six notes as reference data in the current user message. Distinct matching words rank first, then scope and recency. The stored transcript stays intact. A model may quote notes in its reply. [Prompt design and context limits](../../docs/prompt-design.md)
 
 ## Platform coverage
 
-The web target uses the browser LanguageModel API. Native and web clients still have separate stores. The existing workspace remains available for additional providers, full web plugin management, file transfers and additional device controls. The Rune mobile hosts have source checks only. Their signing, linking and runtime behavior on phones still need verification.
+The web target supports the browser LanguageModel API and direct OpenAI-compatible requests. Native and web clients still have separate stores. The existing workspace remains available for additional providers, full web plugin management, file transfers and additional device controls. The Rune mobile hosts have source checks only. Their signing, linking and runtime behavior on phones still need verification.
 
 - The optional [iOS project overlay](../ios/project-rune.yml) links a target-specific `libmygent_ui.a` from `MYGENT_RUNE_LIB_DIR` and enables `MYGENT_RUNE`. The retained Rune UIView is the root screen. Its menu opens [device tests](../../docs/ios-lab.md) with WebDriverAgent actions, reviewed sequences, stop and screenshot preview, runner diagnostics, the IPA library or the existing workspace. A separately signed WDA runner must be active on loopback. IPA handoff requires the receiving LiveContainer app.
 - Android host selection uses `MYGENT_RUNE_ANDROID`. The input directory contains `rune-android.jar` from the pinned Rune Kotlin sources, the corresponding `kotlin-stdlib.jar` and `arm64-v8a/libmygent_ui.so` or `x86_64/libmygent_ui.so`. The manifest keeps one launcher and private workspace and browser activities. **Device tests** opens the Android control panel for reviewed actions and short Freefall sequences using the test service. Without these opt-in settings the existing packaging configuration remains in effect.
@@ -39,9 +55,19 @@ Open **Plugins & MCP** from the chat list. Search GitHub repositories tagged Myg
 
 **Scripts** installs a single local JavaScript, Python or Wasm file directly into Mygent. You can store 16 tools up to 128 KiB each. Installation and replacement leave the tool disabled. Enable it, inspect the input, run once and decide whether to add the result to the draft. A model can suggest a call to an enabled tool. Imported and synchronized responses cannot request one.
 
-Native clients run QuickJS and MicroPython inside bounded Wasm interpreters. The web target uses a worker. Supported examples include a CommonJS text function, a Python transform function and a subset of OpenCode tools with scalar arguments. Native Wasm supports the Mygent transform interface and a restricted WASI text stream. Host filesystem access, network access, arbitrary package installation and shell commands are unavailable in these interpreters.
+Native clients run QuickJS and MicroPython inside bounded Wasm interpreters. The web target uses a worker. Supported forms include CommonJS text functions, Python transforms, a subset of OpenCode tools with nested arguments, Pi registerTool examples and synchronous Python MCP and LangChain decorators. Limited TypeScript annotations are accepted. Use a GitHub file URL to resolve a script to a commit, review the source and install it locally. Native Wasm supports the Mygent transform interface and a restricted WASI text stream. Host filesystem access, network access, arbitrary package installation and shell commands are unavailable in these interpreters.
 
-The **MCP** tab opens a temporary Streamable HTTP connection to the selected documentation service. Review the input schema and enter JSON arguments. **Send arguments** contacts that server. **Add result to draft** inserts a quoted result for review. No tool calls run automatically. Changing chats or leaving the panel discards the connection state and ignores late replies. Servers can restrict browser access via CORS.
+The **MCP** tab stores up to 32 custom Streamable HTTP servers alongside built-in documentation services. Connect manually to inspect a server. JSON and event-stream responses are supported. Review the input schema and enter JSON arguments. **Send arguments** contacts that server. **Add result to draft** inserts a quoted result for review. No tool calls run automatically. Changing chats or leaving the panel discards the connection state and ignores late replies. Servers can restrict browser access via CORS.
+
+**Offer in this chat** exposes an individual tool’s reviewed name, description and input schema for the current app session. The lead can suggest arguments. **Review MCP** reconnects and compares the schema before opening an editable proposal. Sending arguments and sharing the result remain separate actions. Remove the grant in the MCP tab. Grants do not survive restarts or travel over sync. Closing the library discards the active server connection.
+
+### Automatic backups
+
+In **Backups**, connect a WebDAV folder with a passphrase and enable each conversation separately. The server must support directory creation, conditional writes and strong ETags. Mygent stores an encrypted index and encrypted versioned snapshots under `Mygent/`. The app checks the index at startup. Unlock to read protected storage. A native operator can supply `MYGENT_CLOUD_URL`, `MYGENT_CLOUD_TOKEN` and `MYGENT_CLOUD_PASSPHRASE` for the same saved address. Only use this on trusted machines. Keep credentials out of shell history and source files.
+
+Running and final checkpoints include the transcript, recorded requests, handoffs, usage and explicitly included text files. Repeated messages share references before compression. Same-name saves update a selected copy when the prior content matches. Re-select external edits or renamed files. Restoring creates a separate chat and lets you review code before writing a copy. A pending prompt becomes a draft. Previous versions remain on the server until removed there.
+
+The classic web app also supports Drive, OneDrive and Dropbox. It has its own archive format and can include the private project text workspace with separate consent. Its archive browser and Rune’s encrypted index are independent. Local model binaries, sign-in credentials and executable permissions are excluded from both. Prompts and selected files can contain sensitive text.
 
 ## Browser
 
@@ -64,8 +90,10 @@ Choose a name, create an invitation and compare the pairing code on both devices
 
 Messages, bookmark URLs, shared notes and script content may contain private text. The protocol excludes login credentials, cookies, drafts, local model files, live tool sessions and execution permissions.
 
-- Native Rune peers use direct TLS 1.3 with X25519MLKEM768 and a fresh certificate for the invitation. Enter a reachable local IP and port. Port 0 selects a free port. Invitations expire after five minutes.
-- Rune web peers use the existing WebRTC implementation. Serve `mesh.js` and its dependencies alongside the page. Exchange the offer and reply privately. Native TLS and WebRTC are separate transports. Firewalls and NAT may prevent a direct route.
+- **Share selected agent prompts** sends only custom names and prompt text marked **Allow prompt sync**. Both connected devices must opt in. Inspect each received role before saving it under a local name. Editing a role disables sharing for that role. Project rules, selected roles, permissions and local models stay on the originating device.
+- **Share selected MCP servers** sends individually approved names and eligible HTTPS addresses. Received entries stay disabled and unshared after review. Loopback addresses, sessions, tool arguments and results stay local.
+- Native Rune peers use direct TLS 1.3 with X25519MLKEM768 and a fresh certificate for the invitation. Enter a reachable local IP and port. Port 0 selects a free port. Invitations expire after five minutes. Compatible clients retry a broken connection for up to five minutes while both processes remain open. They authenticate the previously paired device before resuming selected scopes and reconciling missed changes. Manual transfers are not replayed. Disconnecting or restarting clears in-memory trust.
+- Rune web peers use the existing WebRTC implementation. Serve `mesh.js` and its dependencies alongside the page. Exchange the offer and reply privately. Temporary interruptions have a 15-second recovery window. Native TLS and WebRTC are separate transports. Firewalls and NAT may prevent a direct route.
 
 ## Desktop computer use
 

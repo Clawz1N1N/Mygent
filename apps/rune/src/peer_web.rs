@@ -22,7 +22,15 @@ export async function launch(op,text,callback){
    const peer=current.peer=new Peer({
      status:msg=>{
        if(msg==='Channel closed')emit('closed')
-       else if(current.peer?.ready)emit('ready')
+       else if(current.peer?.pc?.connectionState==='disconnected'){
+         current.interrupted=true
+         emit('notice','Network interrupted · reconnecting for up to 15 seconds…')
+       }
+       else if(current.peer?.ready){
+         if(current.interrupted)emit('notice','Reconnected · ML-KEM-768 + X25519')
+         current.interrupted=false
+         emit('ready')
+       }
        else if(current.code&&current.peer?.dc?.readyState==='open')emit('compare',current.code)
      },
      compare:code=>{current.code=code},

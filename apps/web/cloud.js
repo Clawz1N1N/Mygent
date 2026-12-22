@@ -13,13 +13,13 @@ export const cloudTargets = [
 const limit = 8 * 1024 * 1024;
 class CloudError extends Error {}
 
-function checkedArchive(text) {
+function checkedArchive(text,formats=['mygent-archive-v1',workspaceFormat]) {
   if (typeof text !== 'string' || text.length > limit || new TextEncoder().encode(text).length > limit) {
     throw new CloudError('Потрібна зашифрована копія розміром до 8 МіБ.');
   }
   let archive;
   try { archive = JSON.parse(text); } catch {}
-  if (!['mygent-archive-v1',workspaceFormat].includes(archive?.format) || Object.keys(archive).length !== 4 ||
+  if (!formats.includes(archive?.format) || Object.keys(archive).length !== 4 ||
       !['salt', 'iv', 'ciphertext'].every(name =>
         typeof archive[name] === 'string' && /^[a-zA-Z0-9+/]+={0,2}$/.test(archive[name])) ||
       !/^[a-zA-Z0-9+/]{22}==$/.test(archive.salt) || archive.iv.length !== 16 ||
@@ -70,17 +70,17 @@ async function send(url, method, headers, body, signal) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw new CloudError('Сховище повернуло HTTP ' + response.status + '. Перевірте адресу та права.');
+    throw Object.assign(new CloudError('Сховище повернуло HTTP ' + response.status + '. Перевірте адресу та права.'),{status:response.status});
   }
   return response;
 }
 
-async function googleDrive(id, upload, filename, body, auth, signal) {
+async function googleDrive(id, upload, filename, body, auth, signal, folder) {
   if ((id || !upload) && !/^[\w-]{1,256}$/.test(id)) throw new CloudError('Вкажіть ID файлу Google Drive.');
   const root = 'https://www.googleapis.com';
   if (!upload) return send(root + '/drive/v3/files/' + id + '?alt=media', 'GET', auth, undefined, signal);
   const path = '/upload/drive/v3/files' + (id ? '/' + id : '');
-  const metadata = JSON.stringify(id ? {} : { name: filename });
+  const metadata = JSON.stringify(id ? {} : { name: filename,parents:folder?[folder]:undefined });
   // Resumable protocol accepts the entire archive in one PUT, including files above 5 MB.
   const session = await send(root + path + '?uploadType=resumable&fields=id', id ? 'PATCH' : 'POST',
     { ...auth, 'Content-Type': 'application/json', 'X-Upload-Content-Type': 'application/json' },
@@ -94,11 +94,11 @@ async function googleDrive(id, upload, filename, body, auth, signal) {
   const result = await send(destination.href, 'PUT', { ...auth, 'Content-Type': 'application/json' }, body, signal);
   const data = JSON.parse(await read(result, 65536));
   if (typeof data.id !== 'string' || !/^[\w-]{1,256}$/.test(data.id)) throw new CloudError('Немає ID файлу Google Drive.');
-  return 'Збережено в Google Drive. ID файлу — ' + data.id;
+  return folder?data.id:'Збережено в Google Drive. ID файлу — ' + data.id;
 }
 
-async function oneDrive(upload, filename, body, auth, signal) {
-  const path = 'https://graph.microsoft.com/v1.0/me/drive/root:/' + encodeURIComponent(filename);
+async function oneDrive(upload, filename, body, auth, signal, folder=false) {
+  const path = 'https://graph.microsoft.com/v1.0/me/drive/root:/' + (folder?'Mygent/':'') + encodeURIComponent(filename);
   if (upload) return send(path + ':/content', 'PUT', { ...auth, 'Content-Type': 'application/json' }, body, signal);
   // Graph /content redirects. Get a short-lived file URL explicitly and omit the Graph credential.
   const meta = await send(path + '?$select=id,@microsoft.graph.downloadUrl', 'GET', auth, undefined, signal);
@@ -186,13 +186,15 @@ async function archiveKey(material,salt,usage){
   return crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,
     {name:'AES-GCM',length:256},false,[usage])
 }
-async function seal(raw,material){
+async function seal(raw,material,format=workspaceFormat){
   const salt=crypto.getRandomValues(new Uint8Array(16))
   const iv=crypto.getRandomValues(new Uint8Array(12))
   const key=await archiveKey(material,salt,'encrypt')
-  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad},key,raw)
-  return checkedArchive(JSON.stringify({format:workspaceFormat,salt:b64(salt),iv:b64(iv),ciphertext:b64(new Uint8Array(encrypted))}))
+  const encrypted=await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:utf8.encode(format)},key,raw)
+  return checkedArchive(JSON.stringify({format,salt:b64(salt),iv:b64(iv),ciphertext:b64(new Uint8Array(encrypted))}),[format])
 }
+
+export {send,read,checkedUrl,checkedArchive,googleDrive,oneDrive,dropbox,seal,materialFor,archiveKey}
 
 export async function reviewWorkspaceArchive(input,password){
   const archive=JSON.parse(checkedArchive(input))

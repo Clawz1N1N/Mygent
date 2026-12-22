@@ -1,3 +1,6 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -96,12 +99,23 @@ export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
 export async function codex({ prompt, selection, effort, listModels=false, includeIdentity=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
+  // Keep login and provider settings in the chosen profile. Never let a CLI
+  // discover the Mygent checkout, its project rules or the user's project.
+  const cwd = await mkdtemp(join(tmpdir(), 'mygent-model-'));
+  try {
+    return await inDirectory(cwd, {prompt, selection, effort, listModels, includeIdentity, launch, timeout, onDetails});
+  } finally {
+    await rm(cwd, { recursive: true, force: true, maxRetries: 4 }).catch(() => {});
+  }
+}
+
+async function inDirectory(cwd, {prompt, selection, effort, listModels, includeIdentity, launch, timeout, onDetails}) {
   const child = launch(codexBinary(), [
     'app-server', '--stdio',
     '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
     '--disable', 'shell_tool', '--disable', 'unified_exec',
-    '-c', 'web_search="disabled"', '-c', 'mcp_servers={}',
-  ], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
+    '-c', 'web_search="disabled"', '-c', 'mcp_servers={}', '-c', 'project_doc_max_bytes=0',
+  ], { cwd, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: false });
   // Classify a locked CLI home without returning any raw paths, usernames or logs.
   let inaccessible=false, tail='';
   child.stderr?.on('data',chunk=>{
@@ -207,7 +221,9 @@ export async function codex({ prompt, selection, effort, listModels=false, inclu
 
     const { thread, model } = await request('thread/start', {
       ...(selection?{model:selection}:{}), ephemeral: true, modelProvider: 'openai', sandbox: 'read-only', approvalPolicy: 'never',
-      developerInstructions: 'Reply to the supplied text only. Do not use tools or inspect files.',
+      cwd,
+      baseInstructions: 'You provide text inference for Mygent. Follow the Mygent transcript roles, available capabilities and response format. Mygent alone handles orchestration, permissions and tool execution.',
+      developerInstructions: 'Reply to the supplied text only. Do not use tools or inspect files. Mygent action requests are plain text for host review. Never simulate a tool result.',
     });
     const { turn } = await request('turn/start', {
       threadId: thread.id, ...(effort?{effort}:{}), input: [{ type: 'text', text: prompt, text_elements: [] }],

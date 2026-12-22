@@ -1,6 +1,7 @@
 import {mountRegistry} from './registry.js'
 import {attachLink,mountLive,peerLabel} from './live.js'
 import {cloudTargets,transfer,mountWorkspaceBackup,saveWorkspaceArchive,reviewWorkspaceArchive} from './cloud.js'
+import {initPromptSettings} from './prompt-context.js'
 import {installed,install,uninstall,github,inspect,digest} from './plugins.js'
 import {mountAgentImport,templateControls,reviewScript} from './agent-import.js'
 import {encrypt,decrypt,download,payload} from './backup.js'
@@ -53,10 +54,15 @@ function backupLog(label){
 function packages(root){
   const {box,field,button,report,finish}=section(root,'Plugins','Import a package from another agent, a single SKILL.md or a JS, Python or Wasm text tool. Single-file GitHub imports require a raw.githubusercontent.com URL pinned to a commit.')
   box.dataset.hub='plugins'
+  const grants=node(box,'details')
+  grants.id='liveGrants'
+  node(grants,'summary','Prompt extensions · active tasks')
+  node(grants,'p','Changes apply on the next model request. Review each version before sharing its instructions or offering a tool.')
+  const redrawGrants=initPromptSettings(node(grants,'div'))
   mountAgentImport(box,draw)
   addEventListener('mygent:plugin-installed',draw)
   const file=field('Package file','file')
-  file.accept='.md,.wasm,.py,.js,.mjs,.cjs'
+  file.accept='.md,.wasm,.py,.js,.mjs,.cjs,.ts'
   const url=field('Or GitHub URL','url')
   const review=node(box,'div')
   async function add(source){
@@ -75,6 +81,7 @@ function packages(root){
   button('From GitHub',async()=>add(await github(url.value)))
   const list=node(box,'div')
   function draw(){
+    redrawGrants()
     changed()
     list.replaceChildren()
     for(const p of installed()){
@@ -211,6 +218,7 @@ function backup(root,api,receive){
   }
   button('Upload backup',()=>cloud('put'))
   button('Restore backup',()=>cloud('get'))
+  api.chatBackup?.mount({box,pass,target,url,token,backupLog})
   const workspaceBusy=mountWorkspaceBackup({box,root,pass,target,url,token,backupLog})
   finish()
 }

@@ -14,6 +14,12 @@ test('Rune web bridge pairs two isolated clients and transfers a chat only after
       page.setDefaultTimeout(10000)
       await page.goto(new URL('standard.json',url).href)
       await page.evaluate(async code=>{
+        // Keep the real connection and channel. Exercise both connectivity
+        // notifications without dropping the local network or disabling ICE.
+        const Native=RTCPeerConnection
+        window.RTCPeerConnection=class extends Native{
+          constructor(...args){super(...args);window.connection=this}
+        }
         window.api=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
         window.events={}
         window.collect=(key,value)=>events[key]=value
@@ -38,6 +44,16 @@ test('Rune web bridge pairs two isolated clients and transfers a chat only after
     await a.waitForFunction(()=>events.name==='Tablet')
     assert.equal(await a.evaluate(()=>'in' in events),false)
     for(const p of [a,b])await p.waitForFunction(()=>'sync-support' in events)
+    const notices=await a.evaluate(()=>{
+      Object.defineProperty(connection,'connectionState',{value:'disconnected',configurable:true})
+      connection.onconnectionstatechange()
+      const down=events.notice
+      delete connection.connectionState
+      connection.onconnectionstatechange()
+      return [down,events.notice]
+    })
+    assert.match(notices[0],/interrupted/)
+    assert.match(notices[1],/Reconnected/)
     const deltas=[{data:'α'.repeat(512000)},{data:'β'.repeat(1024000)}]
     await Promise.all([a,b].map((p,i)=>p.evaluate(data=>api.synchronize(JSON.stringify(data)),deltas[i])))
     for(const [p,delta] of [[b,deltas[0]],[a,deltas[1]]]){

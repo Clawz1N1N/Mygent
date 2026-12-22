@@ -1,5 +1,7 @@
 //! Direct native links. A new certificate for every offer, no global trust store.
 use super::{Command, Event, MAX};
+#[path = "peer_reconnect.rs"]
+mod reconnect;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use rustls::{
     ClientConfig, ClientConnection, Connection, RootCertStore, ServerConfig, ServerConnection,
@@ -72,7 +74,11 @@ fn accept(
         .with_protocol_versions(&[&TLS13])?
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], identity.into())?;
-    cfg.alpn_protocols = vec![WITH_SYNC.to_vec(), WITH_NAMES.to_vec()];
+    cfg.alpn_protocols = vec![
+        reconnect::OFFER.to_vec(),
+        WITH_SYNC.to_vec(),
+        WITH_NAMES.to_vec(),
+    ];
     listener.set_nonblocking(true)?;
     report(Event::Offer(invite(addr, cert.as_ref())));
     let start = Instant::now();
@@ -98,7 +104,11 @@ fn connect(code: &str) -> Result<(TcpStream, Connection)> {
         .with_protocol_versions(&[&TLS13])?
         .with_root_certificates(roots)
         .with_no_client_auth();
-    cfg.alpn_protocols = vec![WITH_SYNC.to_vec(), WITH_NAMES.to_vec()];
+    cfg.alpn_protocols = vec![
+        reconnect::OFFER.to_vec(),
+        WITH_SYNC.to_vec(),
+        WITH_NAMES.to_vec(),
+    ];
     let client = ClientConnection::new(cfg.into(), NAME.try_into()?)?;
     Ok((
         TcpStream::connect_timeout(&addr, Duration::from_secs(7))?,
@@ -109,21 +119,19 @@ pub enum Start {
     Listen(String),
     Join(String),
 }
-pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) -> Result<()> {
+pub fn run(start: Start, mut commands: Receiver<Command>, report: impl Fn(Event)) -> Result<()> {
     let (mut socket, mut tls) = match start {
         Start::Listen(addr) => accept(&addr, &report, &commands)?,
         Start::Join(code) => connect(&code)?,
     };
-    // Windows may propagate nonblocking mode from the listening socket.
-    socket.set_nonblocking(false)?;
-    socket.set_nodelay(true)?;
-    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
-    socket.set_read_timeout(Some(Duration::from_secs(8)))?;
-    while tls.is_handshaking() {
-        tls.complete_io(&mut socket)?;
-    }
-    let sync = tls.alpn_protocol() == Some(WITH_SYNC);
-    let names = sync || tls.alpn_protocol() == Some(WITH_NAMES);
+    handshake(&mut socket, &mut tls)?;
+    let peer = if tls.alpn_protocol() == Some(reconnect::OFFER) {
+        Some(reconnect::Peer::exchange(&mut socket, &mut tls)?)
+    } else {
+        None
+    };
+    let sync = peer.is_some() || tls.alpn_protocol() == Some(WITH_SYNC);
+
     let bytes = tls.export_keying_material([0u8; 12], b"EXPORTER-Mygent-Pair-v1", None)?;
     let code = bytes
         .chunks_exact(2)
@@ -134,10 +142,48 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
     if sync {
         report(Event::SupportsSync)
     }
+    let mut paired = false;
+    loop {
+        let result = pump(socket, tls, &commands, &report, &mut paired, peer.is_some());
+        if !paired || result.is_ok() {
+            return result;
+        }
+        let Some(peer) = &peer else { return result };
+        report(Event::Interrupted);
+        (socket, tls) = peer.retry(&commands)?;
+        let (tx, rx) = std::sync::mpsc::sync_channel(8);
+        commands = rx;
+        report(Event::Restored(tx));
+    }
+}
+fn handshake(socket: &mut TcpStream, tls: &mut Connection) -> Result<()> {
+    // Windows may propagate nonblocking mode from the listening socket.
+    socket.set_nonblocking(false)?;
+    socket.set_nodelay(true)?;
+    socket.set_write_timeout(Some(Duration::from_secs(10)))?;
+    socket.set_read_timeout(Some(Duration::from_secs(8)))?;
+    while tls.is_handshaking() {
+        tls.complete_io(socket)?;
+    }
+    Ok(())
+}
+
+fn pump(
+    mut socket: TcpStream,
+    mut tls: Connection,
+    commands: &Receiver<Command>,
+    report: &impl Fn(Event),
+    paired: &mut bool,
+    rejoin: bool,
+) -> Result<()> {
+    let sync = rejoin || tls.alpn_protocol() == Some(WITH_SYNC);
+    let names = sync || tls.alpn_protocol() == Some(WITH_NAMES);
     socket.set_read_timeout(Some(Duration::from_millis(200)))?;
     let began = Instant::now();
-    let mut local = false;
-    let mut remote = false;
+    let mut local = *paired;
+    let mut remote = *paired;
+    let mut heard = Instant::now();
+    let mut heartbeat = Instant::now();
     let mut pending = Vec::new();
     let mut buffer = [0; 16384];
     // Both devices may start large transfers together. Drain both directions
@@ -148,6 +194,9 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
         if !(local && remote) && began.elapsed() >= LIFE {
             return Err("confirmation expired".into());
         }
+        if rejoin && *paired && heard.elapsed() > Duration::from_secs(120) {
+            return Err("peer idle timeout".into());
+        }
         if outbound.is_none() {
             let mut ack_pending = false;
             let (mut payload, manual) = match commands.try_recv() {
@@ -155,6 +204,7 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
                     local = true;
                     ack_pending = true;
                     if remote {
+                        *paired = true;
                         report(Event::Ready { names })
                     }
                     (Vec::new(), false)
@@ -171,7 +221,19 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
                     data.insert(0, 2);
                     (data, false)
                 }
-                Err(TryRecvError::Disconnected) => return Ok(()),
+                #[cfg(test)]
+                Ok(Command::Interrupt) => return Err("synthetic link failure".into()),
+                Err(TryRecvError::Disconnected) => {
+                    tls.send_close_notify();
+                    let _ = tls.write_tls(&mut socket);
+                    return Ok(());
+                }
+                Err(TryRecvError::Empty)
+                    if rejoin && *paired && heartbeat.elapsed() >= Duration::from_secs(30) =>
+                {
+                    heartbeat = Instant::now();
+                    (vec![3], false)
+                }
                 Err(TryRecvError::Empty) => (Vec::new(), false),
                 _ => return Err("Invalid command".into()),
             };
@@ -209,8 +271,9 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
             }
         }
         match tls.read_tls(&mut socket) {
-            Ok(0) => return Ok(()),
+            Ok(0) => return Err("network connection lost".into()),
             Ok(_) => {
+                heard = Instant::now();
                 tls.process_new_packets()?;
             }
             Err(e)
@@ -222,7 +285,6 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
                 if stalled {
                     thread::sleep(Duration::from_millis(5));
                 }
-                continue;
             }
             Err(e) => return Err(e.into()),
         }
@@ -247,8 +309,11 @@ pub fn run(start: Start, commands: Receiver<Command>, report: impl Fn(Event)) ->
                     }
                     remote = true;
                     if local {
+                        *paired = true;
                         report(Event::Ready { names })
                     }
+                } else if rejoin && len == 1 && pending[4] == 3 {
+                    // Authenticated idle heartbeat.
                 } else if sync && pending[4] == 2 {
                     report(Event::Sync(pending[5..4 + len].to_vec()));
                 } else if names && pending[4] == 1 {

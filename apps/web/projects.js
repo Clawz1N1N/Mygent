@@ -1,3 +1,4 @@
+import {removeProfileBinding} from './profiles.js'
 import {removePermissions} from './permissions.js'
 import {removeParticipants} from './participants.js'
 import {hasDraft,chatKey,newKey,removeDraft} from './drafts.js'
@@ -54,6 +55,7 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
       removeDraft(chatKey(chat.id))
       removeParticipants(chat.id)
       removePermissions(chat.id)
+      removeProfileBinding(chat.id)
       chats.splice(chats.indexOf(chat),1)
       if(active()===chat)openChat(null)
       else draw()
@@ -176,6 +178,8 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
   }
   addEventListener('mygent:language',draw)
   return {draw,setDraft:id=>draft=id||'',draft:()=>draft,
+    nameOf:id=>project(id||'')?.name||'',
+    importCopy:p=>{projects.push(p);draw();usage.draw()},
     recall:query=>retrieve(scopes(),query),
     searchAccess(){
       const chat=active(),scope=project()

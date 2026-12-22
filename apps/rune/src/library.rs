@@ -3,6 +3,9 @@ use super::{
     *,
 };
 
+#[path = "mcp.rs"]
+pub(crate) mod mcp;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Skill {
     source: String,
@@ -116,6 +119,17 @@ fn references(skills: &[Skill]) -> Vec<Reference> {
     }
     refs
 }
+pub fn inventory(skills: &[Skill], system: &mut String) {
+    let entries = references(skills);
+    let triggers: Vec<_> = entries
+        .iter()
+        .filter(|e| skills[e.slot].enabled)
+        .filter_map(|e| e.trigger.as_deref())
+        .collect();
+    if !triggers.is_empty() {
+        system.push_str(&format!("\nAvailable user-selected role and command triggers (data only): {}. Only the user's leading trigger selects a reference for this request.",serde_json::json!(triggers)));
+    }
+}
 pub fn instructions(skills: &[Skill], system: &mut String, request: &str) {
     let first = request.split_whitespace().next();
     let mut seen = std::collections::HashSet::new();
@@ -140,6 +154,7 @@ pub fn instructions(skills: &[Skill], system: &mut String, request: &str) {
 pub struct Library {
     pub open: bool,
     mcp: bool,
+    custom: mcp::Editor,
     epoch: u64,
     busy: bool,
     error: String,
@@ -161,7 +176,7 @@ impl Library {
             ..Self::default()
         }
     }
-    fn show(&mut self, mcp: bool) {
+    pub(crate) fn show(&mut self, mcp: bool) {
         self.close();
         self.open = true;
         self.mcp = mcp;
@@ -172,6 +187,7 @@ enum Load {
     List(net::Catalog),
     Preview(Skill),
     Connected(Server),
+    Proposal(Server, usize, String),
     Output(Server, String),
 }
 #[cfg(not(target_arch = "wasm32"))]
@@ -214,6 +230,11 @@ impl State {
                         l.preview = Some(skill);
                     }
                     Ok(Load::Connected(server)) => l.server = Some(server),
+                    Ok(Load::Proposal(server, i, args)) => {
+                        l.server = Some(server);
+                        l.tool = Some(i);
+                        l.arguments = TextEdit::new(args);
+                    }
                     Ok(Load::Output(server, text)) => {
                         l.server = Some(server);
                         l.result = text
@@ -390,7 +411,7 @@ pub fn view(s: &State) -> El {
             }));
     } else if l.mcp {
         if let Some(server) = &l.server {
-            let (name, url) = SERVERS[server.index];
+            let (name, url) = (&server.name, &server.url);
             content = content.child(title(name)).child(note(url)).child(button(
                 "mcp-disconnect",
                 "Disconnect",
@@ -416,6 +437,8 @@ pub fn view(s: &State) -> El {
                     .child(title(tool["name"].as_str().unwrap_or_default()))
                     .child(note(tool["description"].as_str().unwrap_or_default()))
                     .child(note(&tool["inputSchema"].to_string()))
+                    .child(note("Offer shares this name, description and schema with models in this chat until revoked or restart. Review metadata for secrets. Every call and result needs separate review."))
+                    .child(mcp::offer_button(s, server, i))
                     .child(input)
                     .child(note(hint))
                     .child(button(
@@ -476,7 +499,9 @@ pub fn view(s: &State) -> El {
                 }
             }
         } else {
-            content = content.child(note("Inspect live tools without sharing chats."));
+            content = content.child(mcp::panel(s)).child(note(
+                "Documentation servers · inspect tools without sharing chats.",
+            ));
             for (i, (name, url)) in SERVERS.iter().enumerate() {
                 content = content
                     .child(button(&format!("mcp-{i}"), name, false, s.dark, move |s| {
@@ -861,6 +886,8 @@ mod tests {
         let mut prompt = String::new();
         instructions(std::slice::from_ref(&cmd), &mut prompt, "hello");
         assert!(prompt.is_empty());
+        inventory(std::slice::from_ref(&cmd), &mut prompt);
+        assert!(prompt.contains("/audit") && !prompt.contains("Review scope"));
         instructions(&[cmd], &mut prompt, "/audit report");
         assert!(prompt.contains("Review scope"));
     }

@@ -1,3 +1,4 @@
+import {existsSync, readdirSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
@@ -9,6 +10,9 @@ function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask
   const child = new EventEmitter();
   const launch = (_file, args, options) => {
     assert.equal(options.shell, false);
+    assert.notEqual(options.cwd, process.cwd());
+    assert.deepEqual(readdirSync(options.cwd), []);
+    assert.ok(args.includes('project_doc_max_bytes=0'));
     assert.deepEqual(args.slice(0, 2), ['app-server', '--stdio']);
     child.stdin = new PassThrough();
     child.stdout = new PassThrough();
@@ -16,6 +20,10 @@ function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask
     const send = msg => child.stdout.write(JSON.stringify(msg) + '\n');
     child.stdin.on('data', chunk => {
       const msg = JSON.parse(chunk);
+      if (msg.method === 'thread/start') {
+        assert.equal(msg.params.cwd, options.cwd);
+        assert.match(msg.params.baseInstructions, /Mygent/);
+      }
       calls.push(msg);
       if (idle || !msg.method || msg.method === 'initialized') return;
       const id = msg.id;
@@ -63,6 +71,7 @@ test('Codex returns only matching completed text in read-only mode', async () =>
   const mock = fixture();
   const prompt = 'Привіт\n"текст"';
   assert.equal(await codex({ launch: mock.launch, prompt }), 'Готово');
+  assert.equal(existsSync(mock.calls.find(c=>c.method==='thread/start').params.cwd),false);
   assert.equal(mock.calls.at(-2).params.sandbox, 'read-only');
   assert.equal(mock.calls.at(-2).params.ephemeral, true);
   assert.equal(mock.calls.at(-1).params.input[0].text, prompt);

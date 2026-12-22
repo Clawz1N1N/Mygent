@@ -6,6 +6,14 @@ use std::cell::RefCell;
 #[derive(Serialize, Deserialize)]
 pub struct Session {
     #[serde(default)]
+    pub profiles: super::profiles::Book,
+    #[serde(default)]
+    pub api_base: Option<String>,
+    #[serde(default)]
+    pub mcp: super::library::mcp::Registry,
+    #[serde(default)]
+    pub accounts: super::accounts::Accounts,
+    #[serde(default)]
     pub book: super::memory::Book,
     #[serde(default)]
     pub browser: super::browser::Preferences,
@@ -20,6 +28,10 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            accounts: Default::default(),
+            mcp: Default::default(),
+            api_base: None,
+            profiles:Default::default(),
             book: Default::default(),
             browser: Default::default(),
             chats: vec![Chat::default()],
@@ -134,7 +146,7 @@ impl State {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
-        let data = serde_json::json!({"book":self.book,"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
+        let data = serde_json::json!({"profiles":self.profiles,"api_base":self.api.saved(),"mcp":self.mcp,"accounts":self.accounts,"book":self.book,"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
         if self
             .store
             .sessions
@@ -146,12 +158,16 @@ impl State {
         }
         self.store.draft(self.active, &self.edit.text);
         self.sync_after_save();
+        self.backup_after_save();
     }
     pub fn delete_chat(&mut self, index: usize) {
         if self.chats.iter().any(|c| c.pending) || index >= self.chats.len() {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
+        self.profile_editor=Default::default();
+        self.quote = Default::default();
+        self.documents.close();
         self.library.close();
         self.note_editor = Default::default();
         self.chats.remove(index);

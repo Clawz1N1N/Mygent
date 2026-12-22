@@ -94,17 +94,25 @@ fn duplicate(a: &Chat, b: &Chat) -> bool {
             .all(|(x, y)| x.role == y.role && x.content == y.content)
 }
 enum Command {
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    Interrupt,
     Confirm,
     Name(String),
     Send(Vec<u8>),
     Sync(Vec<u8>),
 }
 enum Event {
+    #[cfg(not(target_arch = "wasm32"))]
+    Interrupted,
+    #[cfg(not(target_arch = "wasm32"))]
+    Restored(std::sync::mpsc::SyncSender<Command>),
     Sync(Vec<u8>),
     SupportsSync,
     Offer(String),
     Compare(String),
-    Ready { names: bool },
+    Ready {
+        names: bool,
+    },
     Name(String),
     Received(Vec<u8>),
     Sent,
@@ -171,6 +179,9 @@ pub struct Devices {
     hook: Option<wasm_bindgen::closure::Closure<dyn Fn(String, String)>>,
 }
 impl Devices {
+    pub(crate) fn paired(&self) -> bool {
+        self.ready && self.approved
+    }
     fn end(&mut self) {
         #[cfg(target_arch = "wasm32")]
         web::disconnect();
@@ -214,6 +225,21 @@ impl Devices {
     }
     fn event(&mut self, event: Event) {
         match event {
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::Interrupted => {
+                self.ready = false;
+                self.code.clear();
+                self.status =
+                    "Connection lost. Reconnecting to the verified device for up to five minutes…"
+                        .into();
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Event::Restored(tx) => {
+                if self.approved && !self.ready {
+                    self.tx = Some(tx);
+                    self.event(Event::Ready { names: true });
+                }
+            }
             Event::SupportsSync => self.mirror.available = true,
             Event::Sync(_) => {} // Handled by State::peer_event before dispatch.
             Event::Offer(text) => {
@@ -402,7 +428,7 @@ pub fn view(s: &State) -> El {
     if !d.running && d.incoming.is_empty() {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            content=content.child(label("Pair two Rune devices with a direct network route. Enter a local IP and port, or paste a trusted invitation. Invitations expire in five minutes."))
+            content=content.child(label("Pair two Rune devices with a direct network route. Enter a local IP and port, or paste a trusted invitation. Invitations expire in five minutes. Updated native peers automatically reconnect for up to five minutes after a network interruption. Keep both apps open. Disconnect to forget the paired device and stop synchronization."))
  .child(input(&d.address,"bind-address","Local IP and port · 192.168.1.2:0").on_edit(|s:&mut State|&mut s.devices.address))
  .child(button("invite","Create invitation",false,s.dark,|s|s.start_link(false)))
  .child(input(&d.input,"invite-input","Invitation").on_edit(|s:&mut State|&mut s.devices.input));
@@ -624,6 +650,41 @@ mod tests {
             assert_eq!(received.len(), bytes.len());
             assert!(received == bytes);
         }
+    }
+    #[test]
+    fn confirmed_native_links_reauthenticate_and_resume_on_new_queues() {
+        let (a, ar) = link(tls::Start::Listen("127.0.0.1:0".into()));
+        let Event::Offer(code) = next(&ar) else {
+            panic!()
+        };
+        let (b, br) = link(tls::Start::Join(code));
+        for events in [&ar, &br] {
+            assert!(matches!(next(events), Event::Compare(_)));
+            assert!(matches!(next(events), Event::SupportsSync));
+        }
+        for sender in [&a, &b] {
+            sender.send(Command::Confirm).unwrap()
+        }
+        for events in [&ar, &br] {
+            assert!(matches!(next(events), Event::Ready { .. }))
+        }
+        a.send(Command::Interrupt).unwrap();
+        for events in [&ar, &br] {
+            assert!(matches!(next(events), Event::Interrupted))
+        }
+        let Event::Restored(s) = next(&ar) else {
+            panic!()
+        };
+        let Event::Restored(t) = next(&br) else {
+            panic!()
+        };
+        assert!(a.send(Command::Confirm).is_err() && b.send(Command::Confirm).is_err());
+        s.send(Command::Sync(vec![8, 9])).unwrap();
+        t.send(Command::Sync(vec![1, 2])).unwrap();
+        assert!(matches!(next(&ar),Event::Sync(bytes) if bytes==[1,2]));
+        assert!(matches!(next(&br),Event::Sync(bytes) if bytes==[8,9]));
+        drop(s);
+        assert!(br.recv_timeout(Duration::from_secs(2)).is_err());
     }
     #[test]
     fn labels_stay_local_until_approval_and_do_not_affect_legacy_peers() {

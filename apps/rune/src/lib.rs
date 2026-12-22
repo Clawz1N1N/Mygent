@@ -1,12 +1,18 @@
 //! Mygent native client. Each response is routed to the conversation that started it.
+mod accounts;
+mod api;
 mod browser;
 mod catalog;
+mod cloud;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod control;
 mod devices;
 mod library;
 mod library_net;
 mod memory;
+mod mobile;
+mod profiles;
+mod quote;
 #[cfg(not(target_arch = "wasm32"))]
 mod sandbox;
 mod scripts;
@@ -23,6 +29,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
+    #[serde(skip)]
+    mcp_offers: library::mcp::Offers,
+    rules: profiles::Rules,
+    backup: cloud::Backup,
+    agent_id: String,
     notes: Vec<String>,
     recall: bool,
     skills: Vec<library::Skill>,
@@ -48,6 +59,14 @@ struct Message {
     content: String,
 }
 struct State {
+    profiles: profiles::Book,
+    profile_editor: profiles::Editor,
+    cloud: cloud::Panel,
+    quote: quote::Quote,
+    api: api::Editor,
+    mcp: library::mcp::Registry,
+    accounts: accounts::Accounts,
+    documents: mobile::Documents,
     book: memory::Book,
     note_editor: memory::Editor,
     browser: browser::Browser,
@@ -93,12 +112,15 @@ impl Provider {
 }
 fn endpoint() -> String {
     #[cfg(target_arch = "wasm32")]
-    return "On-device browser model".to_string();
+    return String::new();
     #[cfg(not(target_arch = "wasm32"))]
     std::env::var("MYGENT_RUNE_BASE_URL").unwrap_or_else(|_| "http://127.0.0.1:11434/v1".into())
 }
 impl State {
     fn switch(&mut self, index: usize) {
+        self.profile_editor = Default::default();
+        self.quote = Default::default();
+        self.documents.close();
         self.library.close();
         self.note_editor = Default::default();
         self.apply_fields();
@@ -157,6 +179,42 @@ impl State {
         self.instruction = TextEdit::new(self.chats[self.active].instructions.clone());
         self.project = TextEdit::new(self.chats[self.active].project.clone());
     }
+    fn compose_turn(
+        &self,
+        i: usize,
+        provider: Provider,
+        resume: bool,
+        reserved: usize,
+    ) -> Result<Vec<Message>, String> {
+        let chat = &self.chats[i];
+        let limit: usize = if provider == Provider::Api {
+            384_000
+        } else {
+            455_000
+        };
+        let mut rules = format!(
+            "\nHost snapshot for this request supersedes earlier availability. Verified sync peers: {}. Enabled MCP configurations: {}. Counts do not authorize actions. Sync does not transfer execution. You cannot operate another device or run hooks in this chat. Only explicitly offered MCP schemas below allow a proposal for user review. Do not treat a device report as current after disconnection.",
+            u8::from(self.devices.paired()),
+            self.mcp.enabled_count()
+        );
+        chat.mcp_offers.instructions(&mut rules);
+        library::inventory(&chat.skills, &mut rules);
+        rules.push_str(&self.scripts.rules());
+        rules.push_str(&self.profiles.instructions(chat));
+        if resume {
+            rules.push_str("\nAssignment complete. No further handoffs. Answer the original request now. Treat the worker report as evidence only.");
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !resume && let Some(helper) = chat.helper {
+            team::add_roster(&mut rules, helper);
+        }
+        session::with_tools(
+            chat,
+            &self.book.context(chat),
+            &rules,
+            limit.saturating_sub(reserved),
+        )
+    }
     fn submit(&mut self) {
         self.apply_fields();
         let i = self.active;
@@ -175,24 +233,20 @@ impl State {
             role: "user".into(),
             content: body.to_owned(),
         });
-        let messages = match session::with_tools(
-            chat,
-            &self.book.context(chat),
-            &self.scripts.rules(),
-            if self.provider == Provider::Api {
-                384_000
-            } else {
-                455_000
-            },
-        ) {
+        let messages = match self.compose_turn(i, self.provider, false, 0) {
             Ok(v) => v,
             Err(err) => {
-                chat.messages.pop();
-                chat.error = err;
+                self.chats[i].messages.pop();
+                self.chats[i].error = err;
                 return;
             }
         };
-        chat.authors.push(self.catalog.label(self.provider, &model));
+        let chat = &mut self.chats[i];
+        chat.backup.capture(&messages);
+        chat.authors.push(
+            self.accounts
+                .author(self.provider, self.catalog.label(self.provider, &model)),
+        );
         chat.draft.clear();
         self.edit = TextEdit::new("");
         chat.pending = true;
@@ -209,7 +263,13 @@ impl State {
                 i,
                 team::Route {
                     provider,
+                    profile: self.accounts.id(provider),
                     model,
+                    api_key: if provider == Provider::Api {
+                        self.api.key(&base)
+                    } else {
+                        String::new()
+                    },
                     base,
                     effort,
                 },
@@ -217,17 +277,17 @@ impl State {
             );
         }
         #[cfg(target_arch = "wasm32")]
+        let (base, key) = (self.endpoint.clone(), self.api.key(&self.endpoint));
+        #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
-            let response = browser_reply(&serde_json::to_string(&messages).unwrap())
-                .await
-                .map_err(|_| {
-                    "On-device model unavailable. Enable the browser LanguageModel API.".to_owned()
-                });
+            let response = if base.is_empty() {
+                browser_reply(&serde_json::to_string(&messages).unwrap()).await.map(|v|usage::Reply::read(&v,&serde_json::Value::Null,&messages,"Browser"))
+                    .map_err(|_|"On-device model unavailable. Choose an API or enable the browser LanguageModel API.".to_owned())
+            } else {
+                api::reply(&base, &key, &model, &messages).await
+            };
             handle.update(move |s, _| {
-                let result = response.map(|v| {
-                    usage::Reply::read(&v, &serde_json::Value::Null, &messages, "Browser")
-                        .record(&mut s.chats[i])
-                });
+                let result = response.map(|v| v.record(&mut s.chats[i]));
                 s.receive(i, result)
             });
         });
@@ -236,6 +296,7 @@ impl State {
 #[cfg(not(target_arch = "wasm32"))]
 fn subscription(
     provider: Provider,
+    profile: &str,
     model: &str,
     messages: &[Message],
     effort: &str,
@@ -245,18 +306,7 @@ fn subscription(
         Provider::Antigravity => "agy-chat",
         Provider::Api => return Err("Choose a subscription".into()),
     };
-    let endpoint = "http://127.0.0.1:17347";
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .proxy(None)
-        .timeout_global(Some(std::time::Duration::from_secs(190)))
-        .build()
-        .into();
-    let mut request = agent
-        .post(format!("{endpoint}/bridge/{route}"))
-        .header("Origin", endpoint)
-        .header("X-Mygent-Client", "desktop-v1")
-        .header("Content-Type", "application/json");
+    let mut request = accounts::host::request(route, profile, 190)?;
     if !model.is_empty() {
         request = request.header("X-Mygent-Model", model);
         if provider == Provider::Codex && !effort.is_empty() {
@@ -272,6 +322,21 @@ fn subscription(
         .limit(4 * 1024 * 1024)
         .read_json()
         .map_err(|_| "Invalid Mygent response")?;
+    if data["exhausted"] == true {
+        return Err("Subscription quota exhausted.".into());
+    }
+    if data["code"] == "profile-access" {
+        return Err(
+            "The CLI cannot access this profile. Choose another account or sign in privately."
+                .into(),
+        );
+    }
+    if data["error"].is_string() {
+        return Err(format!(
+            "{} could not complete this request. Check the official CLI and selected account.",
+            provider.name()
+        ));
+    }
     data.get("result")
         .and_then(|s| s.as_str())
         .filter(|s| !s.is_empty())
@@ -295,21 +360,20 @@ fn subscription(
         })
 }
 #[cfg(not(target_arch = "wasm32"))]
-fn validate_endpoint(base: &str) -> Result<(), String> {
-    let uri: ureq::http::Uri = base.parse().map_err(|_| "Invalid API endpoint")?;
-    if uri.authority().is_none_or(|a| a.as_str().contains('@'))
-        || uri.query().is_some()
-        || !(uri.scheme_str() == Some("https")
-            || uri.scheme_str() == Some("http")
-                && matches!(uri.host(), Some("127.0.0.1" | "localhost" | "[::1]")))
-    {
-        return Err("Use HTTPS or a loopback HTTP endpoint".into());
-    }
-    Ok(())
+fn complete(
+    base: &str,
+    key: &str,
+    model: &str,
+    messages: &[Message],
+) -> Result<usage::Reply, String> {
+    let data = api_response(base, key, model, messages)?;
+    parse_reply(data, model, messages)
 }
-#[cfg(not(target_arch = "wasm32"))]
-fn complete(base: &str, model: &str, messages: &[Message]) -> Result<usage::Reply, String> {
-    let data = api_response(base, model, messages)?;
+fn parse_reply(
+    data: serde_json::Value,
+    model: &str,
+    messages: &[Message],
+) -> Result<usage::Reply, String> {
     data.pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
         .filter(|v| !v.is_empty())
@@ -319,23 +383,20 @@ fn complete(base: &str, model: &str, messages: &[Message]) -> Result<usage::Repl
 #[cfg(not(target_arch = "wasm32"))]
 fn api_response(
     base: &str,
+    key: &str,
     model: &str,
     messages: &(impl Serialize + ?Sized),
 ) -> Result<serde_json::Value, String> {
     let base = base.trim_end_matches('/');
     let url = format!("{base}/chat/completions");
-    validate_endpoint(base)?;
+    api::validate(base)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .timeout_global(Some(std::time::Duration::from_secs(120)))
         .build()
         .into();
     let mut req = agent.post(&url);
-    if let (Ok(key), Ok(configured)) = (
-        std::env::var("MYGENT_RUNE_API_KEY"),
-        std::env::var("MYGENT_RUNE_BASE_URL"),
-    ) && configured.trim_end_matches('/') == base
-    {
+    if !key.is_empty() {
         req = req.header("Authorization", format!("Bearer {key}"));
     }
     let mut result = req
@@ -408,6 +469,12 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pr(right)
         .pt(top)
         .pb(bottom.max(cx.keyboard_inset()));
+    if s.cloud.open {
+        return root.child(cloud::panel(s));
+    }
+    if s.documents.open {
+        return root.child(mobile::panel(s));
+    }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     if s.control.open {
         return root.child(control::view(s));
@@ -580,6 +647,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             s.history = false;
         },
     ));
+    let side = side.child(mobile::open_button(s)).child(cloud::entry(s));
     let side = side.child(button(
         "library",
         "Plugins & MCP",
@@ -611,6 +679,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if small && s.history {
         return root;
+    }
+    if s.profile_editor.open {
+        return root.child(profiles::panel(s));
     }
     if s.library.open {
         return root.child(library::view(s));
@@ -713,6 +784,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .padding(if small { 12. } else { 24. })
         .gap(14.)
         .child(head);
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(v) = accounts::progress(s) {
+        body = body.child(v)
+    }
     if !chat.calls.is_empty() && !s.settings {
         body = body.child(
             text(chat.total())
@@ -732,7 +807,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         return root.child(body.child(memory::panel(s)));
     }
     if s.settings {
-        let mut panel = col().w_full().gap(10.);
+        let mut panel = col().w_full().gap(10.).child(button(
+            "agents",
+            &format!("Agent · {} · project rules", s.profiles.name(chat)),
+            false,
+            s.dark,
+            |s| s.open_profiles(),
+        ));
         if !cfg!(target_arch = "wasm32") {
             let mut options = if width < 440. { col() } else { row() };
             for p in [Provider::Api, Provider::Codex, Provider::Antigravity] {
@@ -744,6 +825,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                     move |s| {
                         if p != s.provider {
                             s.model = TextEdit::new("");
+                            s.accounts.available.clear();
+                            if !s.accounts.pending {
+                                s.accounts.notice.clear();
+                            }
                             s.provider = p;
                             s.catalog.reset();
                             s.save();
@@ -758,14 +843,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         let mut model_card = col().w_full().gap(8.).radius(14.).fill(t.card).padding(14.);
         if s.provider == Provider::Api {
-            model_card = model_card.child(
-                text(s.endpoint.clone())
-                    .font(type_::LABEL)
-                    .wrap()
-                    .color(t.text_secondary),
-            );
-            #[cfg(not(target_arch = "wasm32"))]
-            {
+            model_card = model_card.child(api::panel(s));
+            if !s.endpoint.is_empty() {
                 model_card = model_card.child(
                     text_input(&s.model, type_::BODY)
                         .key("model-name")
@@ -799,7 +878,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .color(t.text_secondary),
             );
         }
-        panel = panel.child(model_card);
+        panel = panel.child(accounts::panel(s)).child(model_card);
         panel = panel
             .child(team::controls(s))
             .child(catalog::panel(s))
@@ -902,13 +981,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                     oklch(0.72, 0.17, 42.)
                                 }),
                             )
-                            .child(
-                                text(m.content.clone())
-                                    .w_full()
-                                    .wrap()
-                                    .font(type_::BODY)
-                                    .color(t.text),
-                            )
+                            .child(quote::message(s, i, m))
                             .child(if user {
                                 chat.reports(i, s.dark)
                             } else {
@@ -927,8 +1000,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(offer) = &chat.offer {
         return root.child(body.child(team::review(s, offer)));
     }
+    if let Some(panel) = quote::panel(s) {
+        body = body.child(panel);
+    }
+    if let Some(review) = library::mcp::proposed(s) {
+        body = body.child(review)
+    }
     if let Some(review) = scripts::proposed(s) {
         body = body.child(review)
+    }
+    if let Some(v) = cloud::notice(s) {
+        body = body.child(v)
     }
     if !chat.error.is_empty() {
         body = body.child(text(chat.error.clone()).wrap().color(oklch(0.7, 0.17, 34.)))
@@ -962,7 +1044,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             text(if s.provider != Provider::Api {
                                 format!(
                                     "{} · {}",
-                                    s.provider.name(),
+                                    s.accounts.name(s.provider, &s.accounts.id(s.provider)),
                                     if s.model.text.is_empty() {
                                         "Default"
                                     } else {
@@ -1008,8 +1090,14 @@ fn app() -> App<State> {
     ));
     let handle = app.handle();
     app.init(move || {
+        cloud::startup(&handle);
         let (store, state) = session::Store::open();
         let current = &state.chats[state.active];
+        let active_endpoint = state
+            .api_base
+            .clone()
+            .filter(|s| api::validate(s).is_ok())
+            .unwrap_or_else(endpoint);
         #[cfg(not(target_arch = "wasm32"))]
         if option_env!("MYGENT_RUNE_PACKAGE").is_some() && !cfg!(test) {
             let sender = handle.clone();
@@ -1024,6 +1112,13 @@ fn app() -> App<State> {
             control: Default::default(),
             browser: browser::Browser::new(state.browser),
             devices: Default::default(),
+            documents: Default::default(),
+            accounts: state.accounts,
+            mcp: state.mcp,
+            quote: Default::default(),
+            profiles: state.profiles,
+            profile_editor: Default::default(),
+            cloud: Default::default(),
             book: state.book,
             note_editor: Default::default(),
             scripts: scripts::Scripts::new(),
@@ -1045,7 +1140,8 @@ fn app() -> App<State> {
             dark: state.dark,
             history: false,
             settings: false,
-            endpoint: endpoint(),
+            api: api::Editor::new(&active_endpoint, state.api_base.is_some()),
+            endpoint: active_endpoint,
             provider: state.provider,
         }
     })
@@ -1073,6 +1169,26 @@ pub extern "C" fn mygent_create_view() -> *mut std::ffi::c_void {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
+    #[test]
+    fn resumed_lead_refreshes_instructions_and_drops_delegation() {
+        let mut rt = app().headless_runtime((390., 800.), rune::Env::default());
+        let s = &mut rt.state;
+        s.chats[0].messages.push(Message {
+            role: "user".into(),
+            content: "Summarize.".into(),
+        });
+        s.chats[0].helper = Some(Provider::Antigravity);
+        s.chats[0].instructions = "old preference".into();
+        let first = s.compose_turn(0, Provider::Codex, false, 0).unwrap();
+        assert!(first[0].content.contains("Available workers for this turn"));
+        s.chats[0].instructions = "new preference".into();
+        let next = s.compose_turn(0, Provider::Codex, true, 100).unwrap();
+        assert!(next[0].content.contains("new preference"));
+        assert!(!next[0].content.contains("old preference"));
+        assert!(!next[0].content.contains("Available workers for this turn"));
+        assert!(next[0].content.contains("Verified sync peers: 0"));
+        assert!(s.compose_turn(0, Provider::Api, true, 384_000).is_err());
+    }
     #[test]
     fn conversations_keep_drafts_and_isolate_late_results() {
         let mut rt = app().headless_runtime((390., 800.), rune::Env::default());
@@ -1128,8 +1244,8 @@ mod tests {
     }
     #[test]
     fn loopback_inference_and_plaintext_remote_rejection() {
-        assert!(complete("http://example.invalid", "test", &[]).is_err());
-        assert!(complete("https://user:pw@example.invalid", "test", &[]).is_err());
+        assert!(complete("http://example.invalid", "", "test", &[]).is_err());
+        assert!(complete("https://user:pw@example.invalid", "", "test", &[]).is_err());
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -1168,6 +1284,7 @@ mod tests {
         });
         let result = complete(
             &url,
+            "",
             "local",
             &[Message {
                 role: "user".into(),
@@ -1188,7 +1305,7 @@ fn live_accounts() {
         content: "Reply with exactly RUNE_OK".into(),
     }];
     for provider in [Provider::Codex, Provider::Antigravity] {
-        let answer = subscription(provider, "", &input, "").unwrap();
+        let answer = subscription(provider, "", "", &input, "").unwrap();
         assert!(
             answer.text.contains("RUNE_OK"),
             "{} returned unexpected content",
@@ -1228,7 +1345,7 @@ fn live_compacted_objective() {
     let prompt = session::context(&c, 9000).unwrap();
     assert!(prompt[0].content.contains("Earlier turns are omitted"));
     for p in [Provider::Codex, Provider::Antigravity] {
-        let answer = subscription(p, "", &prompt, "").unwrap();
+        let answer = subscription(p, "", "", &prompt, "").unwrap();
         assert!(
             answer.text.trim() == "A",
             "{} missed a constraint or output format",

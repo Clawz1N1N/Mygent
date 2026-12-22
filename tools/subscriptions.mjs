@@ -24,7 +24,7 @@ export async function loadProfiles(path){
   }
   return list
 }
-export async function serve({port=17349,native,providerAllowed=()=>true,profiles=new Map([['',undefined]]),agyProfiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
+export async function serve({port=17349,native,rune,providerAllowed=()=>true,profiles=new Map([['',undefined]]),agyProfiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
   const files=new Set(await readdir(root))
   // The task board supports three independent conversations per profile.
   // Keep login, quota reads and catalog changes exclusive. Each chat request
@@ -39,6 +39,7 @@ export async function serve({port=17349,native,providerAllowed=()=>true,profiles
     }
     try{
       if(req.headers.host!==host)return send(403)
+      if(rune&&(!rune.token||req.headers['x-mygent-session']!==rune.token||!req.url.startsWith('/bridge/')))return send(403)
       if(req.method==='GET'){
         const path=req.url.split('?')[0]
         const name=path==='/'?'index.html':path.slice(1)
@@ -59,6 +60,29 @@ export async function serve({port=17349,native,providerAllowed=()=>true,profiles
         const {arg}=JSON.parse(Buffer.concat(chunks).toString())
         try{return send(200,await native.methods[op](arg))}
         catch{return send(400)}
+      }
+      const plugin=rune?.plugins && /^\/bridge\/plugin-(codex|agy)-(install|progress|pause|resume|cancel)$/.exec(req.url)
+      if(plugin){
+        const [,id,action]=plugin
+        if(!providerAllowed(id)||req.headers['content-length']!=='2')return send(403)
+        let body=''
+        for await(const chunk of req)body+=chunk
+        if(body!=='{}')return send(400)
+        if(action==='progress')return send(200,rune.plugins.progress().find(x=>x.id===id)??{phase:'idle'})
+        if(action==='install'){
+          if(busy.size)return send(409)
+          try{await rune.plugins.ensure(id);return send(200,{installed:true})}
+          catch{return send(200,{installed:false})}
+        }
+        return send(200,{changed:rune.plugins.download({id,action})})
+      }
+      if(rune&&['/bridge/create-profile','/bridge/agy-create-profile'].includes(req.url)){
+        const google=req.url.includes('/agy-')
+        if(!providerAllowed(google?'agy':'codex')||req.headers['content-length']!=='2')return send(403)
+        let body=''
+        for await(const chunk of req)body+=chunk
+        if(body!=='{}')return send(400)
+        return send(200,{profile:await rune.create(google?'antigravity':'codex')})
       }
       const match=/^\/bridge\/(profiles|agy-profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-models|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
       const id=match?.[2]||''

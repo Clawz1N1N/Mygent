@@ -132,10 +132,10 @@ export function initPanels(profile,idle){
     if(key==='skills')$('context').addEventListener('close',refresh)
     refresh()
   }
-  $('mcp').onclick=()=>{if(idle())manageMcp()}
+  $('mcp').onclick=()=>manageMcp()
   for(const id of ['plugins','backups'])$(id).onclick=async()=>{
-    if(!idle())return
-    await $('devices').onclick()
+    if(id!=='plugins'&&!idle())return
+    await $('devices').onclick({section:id})
     $('hub').selectSection?.(id)
   }
 }

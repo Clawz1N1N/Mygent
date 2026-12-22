@@ -408,6 +408,12 @@ function waitForReset(ms, signal) {
 /** Only opted-in fallbacks can receive the same turn. A shared API key requires a distinct model at the same endpoint. */
 // Keep inference independent of the plugin catalog. An approved transform
 // belongs to one turn and cannot read or change provider authentication.
+import {trackPrompt} from './chat-backup.js';
+const promptHooks = new WeakMap();
+export function setPromptRefresh(signal, prefix, render) {
+  if (!render) return promptHooks.delete(signal);
+  promptHooks.set(signal, {prefix, render});
+}
 const historyHooks = new WeakMap();
 export function setHistoryTransform(signal, transform) {
   if (transform) historyHooks.set(signal, transform);
@@ -423,7 +429,7 @@ export async function generate({accounts, worker, messages, image, media = [], m
       messages.some(m => !['system', 'assistant', 'user'].includes(m?.role) || typeof m.content !== 'string')) {
     throw new ProviderError('Expected text history ending with a user request.');
   }
-  const history = (historyHooks.get(signal)?.(messages)??messages).map(({role, content}) => ({role, content}));
+  const initial = messages.map(({role, content}) => ({role, content}));
   if (!Array.isArray(media)) throw new ProviderError('Invalid attachment list.');
   if (media.length && (mediaConfirmed !== true || image !== undefined)) {
     throw new ProviderError('Confirm media attachments in a separate chat request.');
@@ -432,7 +438,7 @@ export async function generate({accounts, worker, messages, image, media = [], m
   // attachments to history or inherit the filename as part of the prompt.
   media = media.map(({kind, mime, size, data}) => ({kind, mime, size, data}));
   const extraInput = image !== undefined ? 2048 : validateMedia(media, accounts[0]);
-  const input = history.reduce((n, m) => n + estimate(m.content), extraInput);
+
   const usedIds = new Set(), usedKeys = new Map();
   const route = accounts.filter((account, index) => {
     const key = account.key?.trim();
@@ -473,6 +479,18 @@ export async function generate({accounts, worker, messages, image, media = [], m
     account.onActive?.()
     onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
+      // Recompose only the original host prefix. Planner/worker requests have
+      // their own isolated prompts. Keep role-specific action protocols intact.
+      const hook = promptHooks.get(signal);
+      let current = messages;
+      if (hook && initial[0].role === 'system' && initial[0].content.startsWith(hook.prefix)) {
+        const content = await hook.render() + initial[0].content.slice(hook.prefix.length);
+        current = [{role:'system',content}, ...messages.slice(1)];
+      }
+      signal?.throwIfAborted();
+      const history = (historyHooks.get(signal)?.(current)??current).map(({role, content}) => ({role, content}));
+      const input = history.reduce((n, m) => n + estimate(m.content), extraInput);
+      trackPrompt(signal,history);
       return await attempt({account, worker, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
     } catch (error) {
       signal?.throwIfAborted();

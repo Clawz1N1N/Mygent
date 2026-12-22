@@ -234,6 +234,30 @@ impl Vm {
         self.call("__wasm_call_ctors", &[])?;
         self.call("mp_js_init", &[2048, 2 * 1024 * 1024])?;
         self.call("proxy_c_init", &[])?;
+        let mut decorated = false;
+        let body =
+            src.lines()
+                .map(|line| {
+                    let alias = match line.trim_end() {
+                        "from fastmcp import FastMCP"
+                        | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
+                        "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
+                        "from langchain_core.tools import tool"
+                        | "from langchain.tools import tool"
+                        | "from smolagents import tool" => "tool=_mg_tool",
+                        _ => return line,
+                    };
+                    decorated = true;
+                    alias
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+        let code = if decorated {
+            format!("{}\n__name__='mygent_tool'\n{body}", adapter(3))
+        } else {
+            body
+        };
+        let src = &code;
         if validate {
             self.py_exec(&format!(
                 "compile({},'plugin.py','exec')",
@@ -244,7 +268,12 @@ impl Vm {
         self.py_exec(src)?;
         self.call("fflush", &[0])?;
         self.store.data_mut().output.clear();
-        self.py_exec(&format!("fn=globals().get('transform') or globals().get('run') or globals().get('main')\nresult=fn({})\nif not isinstance(result,str): raise TypeError()\nprint(result,end='')",serde_json::json!(input)))?;
+        let entry = if decorated {
+            "_mg_invoke"
+        } else {
+            "globals().get('transform') or globals().get('run') or globals().get('main')"
+        };
+        self.py_exec(&format!("fn={entry}\nresult=fn({})\nif not isinstance(result,str): raise TypeError()\nprint(result,end='')",serde_json::json!(input)))?;
         self.call("fflush", &[0])?;
         self.output()
     }
@@ -254,35 +283,76 @@ impl Vm {
     }
 
     fn js(&mut self, src: &str, input: &str, validate: bool) -> Res<String> {
-        let adapter = include_str!("../../web/plugin-adapter.js")
-            .split_once('`')
-            .unwrap()
-            .1
-            .trim_end()
-            .trim_end_matches('`');
-        let mut code = adapter.to_owned();
+        let pi = src.contains("pi.registerTool(");
+        let mut code = adapter(1).to_owned();
+        let mut exports = String::new();
         for line in src.lines() {
-            let mut line = line.trim_start();
-            if line.starts_with("import")
-                && matches!(
-                    line.replace([' ', '\t', ';', '"'], "")
-                        .replace('\'', "")
-                        .as_str(),
+            let normalized = line.trim_start();
+            if normalized.starts_with("import") {
+                let key = line.replace([' ', '\t', ';', '"', '\''], "");
+                match key.as_str() {
                     "import{tool}from@opencode-ai/plugin"
-                )
-            {
-                continue;
+                    | "import{tool}from@opencode-ai/plugin/tool" => continue,
+                    "import{Type}from@earendil-works/pi-ai"
+                    | "import{Type}from@mariozechner/pi-ai"
+                    | "import{Type}from@sinclair/typebox"
+                    | "import{Type}fromtypebox" => {
+                        code.push_str("const Type=__mgType;\n");
+                        continue;
+                    }
+                    _ => {
+                        if let Some((
+                            binding,
+                            "@earendil-works/pi-coding-agent" | "@mariozechner/pi-coding-agent",
+                        )) = key.split_once("from")
+                        {
+                            match binding {
+                                "import{defineTool}" | "import{defineTool,typeExtensionAPI}" => {
+                                    code.push_str("const defineTool=value=>value;\n");
+                                    continue;
+                                }
+                                "importtype{ExtensionAPI}" | "import{typeExtensionAPI}" => continue,
+                                _ => (),
+                            }
+                        }
+                    }
+                }
             }
-            if let Some(body) = line.strip_prefix("export default ") {
+            if let Some(body) = normalized.strip_prefix("export default ") {
                 code.push_str("module.exports = ");
-                line = body
-            } else if let Some(body) = line.strip_prefix("export ") {
-                line = body
+                if pi {
+                    code.push_str(
+                        &body
+                            .replace("pi: ExtensionAPI", "pi")
+                            .replace("pi:ExtensionAPI", "pi"),
+                    );
+                } else {
+                    code.push_str(body)
+                }
+            } else if let Some(body) = normalized.strip_prefix("export ") {
+                if let Some((name, rhs)) =
+                    body.strip_prefix("const ").and_then(|v| v.split_once('='))
+                {
+                    let name = name.trim();
+                    if !name.is_empty()
+                        && name
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+                        && rhs.trim_start().starts_with("tool(")
+                    {
+                        exports.push_str(&format!("module.exports.{name}={name};"));
+                    }
+                }
+                code.push_str(body)
+            } else {
+                code.push_str(line)
             }
-            code.push_str(line);
             code.push('\n')
         }
-        code.push_str(&format!(";(()=>{{const p=module.exports,fn=typeof transform==='function'?transform:typeof run==='function'?run:typeof p==='function'?p:p.transform||p.run;const arg={};if(typeof fn==='function')return fn(arg);const t=typeof execute==='function'?{{execute}}:p;return t.execute(JSON.parse(arg))}})()",serde_json::json!(input)));
+        code.push_str(&format!(
+            ";{exports}__mgInvoke({},{pi})",
+            serde_json::json!(input)
+        ));
         self.call("_initialize", &[])?;
         if self.call("qjs_init", &[])? != 0 {
             return Err(err("JS initialization failed"));
@@ -328,6 +398,12 @@ impl Vm {
         }
         self.string(value, word(self.memory, &self.store, size as usize)?)
     }
+}
+fn adapter(index: usize) -> &'static str {
+    include_str!("../../web/plugin-adapter.js")
+        .split('`')
+        .nth(index)
+        .unwrap()
 }
 const JS: &[u8] = include_bytes!("../../web/plugin-quickjs.wasm");
 const PY: &[u8] = include_bytes!("../../web/plugin-micropython.wasm");
@@ -383,7 +459,9 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         },
     );
     store.limiter(|h| &mut h.limits);
-    store.set_fuel(25_000_000)?;
+    // Nested schemas and named exports add QuickJS compilation and validation
+    // work. Keep bytecode and Python under their original fuel ceiling.
+    store.set_fuel(if kind == "js" { 32_000_000 } else { 25_000_000 })?;
     let mut abi = None;
     let mut wasi = false;
     for imp in module.imports() {

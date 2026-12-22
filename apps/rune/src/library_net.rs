@@ -1,4 +1,4 @@
-//! Only caller-selected, fixed public origins. Never forward the model's headers or chat.
+//! Caller-selected origins. No redirects. Never forward the model's headers or chat.
 use serde_json::{Value, json};
 #[path = "portable.rs"]
 pub mod portable;
@@ -29,6 +29,7 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
         .timeout_global(Some(std::time::Duration::from_secs(18)))
         .build()
         .into();
+    let expected = body.as_ref().and_then(|b| b["id"].as_u64());
     let mut response = if let Some(payload) = body {
         let mut req = agent
             .post(url)
@@ -57,6 +58,40 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
         .and_then(|h| h.to_str().ok())
         .unwrap_or("")
         .to_owned();
+    // Many MCP servers leave the event stream open for later notifications.
+    // Stop at the reply for this request rather than waiting for EOF.
+    if let Some(expected) = expected
+        && response
+            .headers()
+            .get("Content-Type")
+            .and_then(|h| h.to_str().ok())
+            .is_some_and(|s| {
+                s.split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .eq_ignore_ascii_case("text/event-stream")
+            })
+    {
+        use std::io::{BufRead, BufReader};
+        let reader = BufReader::new(response.body_mut().with_config().limit(MAX).reader());
+        let mut event = String::new();
+        for line in reader.lines() {
+            let line = line.map_err(|_| "Invalid or oversized MCP stream.")?;
+            if line.is_empty() {
+                if serde_json::from_str::<Value>(&event)
+                    .is_ok_and(|v| v["id"] == expected && v["jsonrpc"] == "2.0")
+                {
+                    return Ok((id, event));
+                }
+                event.clear();
+            } else if let Some(part) = line.strip_prefix("data:") {
+                event.push_str(part);
+                event.push('\n');
+            }
+        }
+        return Ok((id, event));
+    }
     let body = response
         .body_mut()
         .with_config()
@@ -76,14 +111,33 @@ export async function libraryRequest(url,body,sid,version,max){
  const res=await fetch(url,{method:body?'POST':'GET',body:body||undefined,headers,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(18000)})
  if(!res.ok)throw Error('HTTP '+res.status)
  const chunks=[],reader=res.body?.getReader()
+ const id=body?JSON.parse(body).id:null
+ const decoder=Number.isSafeInteger(id)&&/^text\/event-stream(?:;|\s|$)/i.test(res.headers.get('content-type')||'')?new TextDecoder():null
+ let pending='',data=''
  let n=0
  while(reader){
   const {done,value}=await reader.read()
   if(done)break
   n+=value.length
   if(n>max){await reader.cancel();throw Error('Too large')}
-  chunks.push(value)
+  if(!decoder){chunks.push(value);continue}
+  const lines=(pending+decoder.decode(value,{stream:true})).split('\n')
+  pending=lines.pop()
+  for(const raw of lines){
+   const line=raw.replace(/\r$/,'')
+   if(line.startsWith('data:'))data+=line.slice(5)+'\n'
+   if(!line){
+    let v
+    try{v=JSON.parse(data)}catch{}
+    if(v?.jsonrpc==='2.0'&&v.id===id){
+     reader.cancel().catch(()=>{})
+     return JSON.stringify([res.headers.get('Mcp-Session-Id')||'',data])
+    }
+    data=''
+   }
+  }
  }
+ if(decoder)chunks.push(data+(pending.startsWith('data:')?pending.slice(5):''))
  return JSON.stringify([res.headers.get('Mcp-Session-Id')||'',await new Blob(chunks).text()])
 }"#)]
 extern "C" {
@@ -256,6 +310,72 @@ pub async fn browse(repo: String) -> Result<Catalog> {
         paths: paths(&files)?,
     })
 }
+fn script_path(raw: &str) -> Result<(String, String, String)> {
+    let bad = "Use a public GitHub file URL with a simple branch or commit and a JS, TS or Python filename.";
+    let raw = raw.trim();
+    let blob = raw.strip_prefix("https://github.com/");
+    let path = blob
+        .or_else(|| raw.strip_prefix("https://raw.githubusercontent.com/"))
+        .ok_or(bad)?;
+    let mut parts = path.split('/');
+    let repo = format!("{}/{}", parts.next().ok_or(bad)?, parts.next().ok_or(bad)?);
+    if blob.is_some() && parts.next() != Some("blob") {
+        return Err(bad.into());
+    }
+    let reference = parts.next().ok_or(bad)?;
+    let path = parts.collect::<Vec<_>>().join("/");
+    if !repo_ok(&repo)
+        || !valid(reference)
+        || path.len() > 512
+        || !path
+            .split('/')
+            .all(|v| valid(v) && !matches!(v, ".git" | "node_modules" | "vendor"))
+        || !matches!(
+            path.rsplit_once('.'),
+            Some((_, "js" | "ts" | "mjs" | "cjs" | "py"))
+        )
+    {
+        return Err(bad.into());
+    }
+    Ok((repo, reference.into(), path))
+}
+pub async fn script(raw: &str) -> Result<(String, String, String)> {
+    let (repo, mut rev, path) = script_path(raw)?;
+    if !sha_ok(&rev) {
+        let commit = get_json(&format!(
+            "https://api.github.com/repos/{repo}/commits/{rev}"
+        ))
+        .await?;
+        rev = commit["sha"]
+            .as_str()
+            .filter(|s| sha_ok(s))
+            .ok_or("Missing commit ID.")?
+            .to_owned();
+    }
+    let content = github(&format!(
+        "https://raw.githubusercontent.com/{repo}/{rev}/{path}"
+    ))
+    .await?;
+    Ok((
+        path.rsplit('/').next().unwrap().into(),
+        content,
+        format!("{repo} · {rev}\n{path}"),
+    ))
+}
+#[cfg(test)]
+#[test]
+fn script_paths_are_public_files_only() {
+    assert!(script_path("https://github.com/owner/repo/blob/main/demo/test.ts").is_ok());
+    for v in [
+        "https://github.com/owner/repo/blob/main/demo/../test.ts",
+        "https://github.com/owner/repo/blob/main/demo/test.py?token=x",
+        "https://github.com/owner/repo/blob/main/.env",
+        "https://raw.githubusercontent.com/owner/repo/main/%2f.ts",
+        "https://github.com.example/owner/repo/blob/main/test.ts",
+    ] {
+        assert!(script_path(v).is_err())
+    }
+}
 pub async fn preview(repo: &str, rev: &str, path: &str) -> Result<String> {
     if !repo_ok(repo) || kind(path).is_none() || !sha_ok(rev) {
         return Err("Invalid source.".into());
@@ -272,7 +392,8 @@ pub async fn preview(repo: &str, rev: &str, path: &str) -> Result<String> {
 
 #[derive(Default, Clone)]
 pub struct Server {
-    pub index: usize,
+    pub name: String,
+    pub url: String,
     id: String,
     version: String,
     pub tools: Vec<Value>,
@@ -309,8 +430,7 @@ impl Server {
             self.seq += 1;
             body["id"] = json!(self.seq)
         }
-        let (sid, text) =
-            request(SERVERS[self.index].1, Some(body), &self.id, &self.version).await?;
+        let (sid, text) = request(&self.url, Some(body), &self.id, &self.version).await?;
         if method == "initialize" {
             if sid.len() > 1024 || !sid.bytes().all(|c| c.is_ascii_graphic()) {
                 return Err("Invalid MCP session.".into());
@@ -324,8 +444,14 @@ impl Server {
         }
     }
     pub async fn connect(index: usize) -> Result<Self> {
+        let (name, url) = SERVERS.get(index).ok_or("Invalid MCP server.")?;
+        Self::custom(name, url).await
+    }
+    pub async fn custom(name: &str, address: &str) -> Result<Self> {
+        let endpoint = super::library::mcp::Endpoint::new(name, address)?;
         let mut s = Self {
-            index,
+            name: endpoint.name,
+            url: endpoint.url,
             ..Default::default()
         };
         let init=s.rpc("initialize",json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"Mygent","version":env!("CARGO_PKG_VERSION")}})).await?;

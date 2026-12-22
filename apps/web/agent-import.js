@@ -201,7 +201,7 @@ export function mountAgentImport(box,draw){
     input.type='file'
     input.multiple=true
     if(directory)input.setAttribute('webkitdirectory','')
-    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.wasm,.py,.js,.mjs,.cjs,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
+    else input.accept='.md,.mdc,.prompt,.toml,.yaml,.yml,.json,.jsonc,.wasm,.py,.js,.mjs,.cjs,.ts,.cursorrules,.windsurfrules,.clinerules,.roorules,.roomodes,.kilocoderules,.kilocodemodes'
     return input
   }
   const folder=picker('Plugin folder',true)
