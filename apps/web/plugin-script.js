@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {toolAdapter,pythonAdapter} from './plugin-adapter.js'
+import {toolAdapter,pythonAdapter,sdkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -38,8 +38,11 @@ async function javascript(module,source,input,validate){
   const body=source.split('\n').map(line=>{
     const key=line.replace(/[\s;'"]/g,'')
     if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain|ai)$/.test(key))return ''
-    if(/^import\{z\}fromzod(?:\/v[34])?$/.test(key))return 'const z=tool.schema;'
-    if(key==='import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js')return 'const McpServer=__mgMcpServer;'
+    if(/^import\{(?:Agent,tool|tool,Agent|tool)\}from@openai\/agents(?:-core)?$/.test(key))
+      return sdkAdapter+'tool=__mgSdkTool;const Agent=__mgAgent;'
+    if(key==='import{createTool}from@mastra/core/tools')return sdkAdapter+'const createTool=__mgSdkTool;'
+    if(/^import(?:z|\{z\}|\*asz)fromzod(?:\/v[34])?$/.test(key))return 'const z=__mgTool.schema;'
+    if(key==='import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js')return mcpAdapter+'const McpServer=__mgMcpServer;'
     if(/^import\{Type\}from(?:@earendil-works\/pi-ai|@mariozechner\/pi-ai|@sinclair\/typebox|typebox)$/.test(key))return 'const Type=__mgType;'
     if(/^import\{(?:defineTool(?:,typeExtensionAPI)?|typeExtensionAPI)\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return key.includes('defineTool')?'const defineTool=value=>value;':''
     if(/^importtype\{ExtensionAPI\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return ''
@@ -140,14 +143,15 @@ async function python(module,source,input,validate){
     'from smolagents import tool':'tool=_mg_tool',
     'from agents import function_tool':'function_tool=_mg_tool'
   }
-  let decorated=false
+  const claude=/^from claude_agent_sdk import /m.test(source)
+  let decorated=claude
   source=source.split('\n').map(line=>{
     const key=line.trimEnd()
     if(!Object.hasOwn(decorators,key))return line
     decorated=true
     return decorators[key]
   }).join('\n')
-  if(decorated)source=pythonAdapter+'\n__name__="mygent_tool"\n'+source
+  if(decorated)source=pythonAdapter+(claude?claudeAdapter:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')
     return 'MicroPython'

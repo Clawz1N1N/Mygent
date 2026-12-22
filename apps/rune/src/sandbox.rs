@@ -234,7 +234,10 @@ impl Vm {
         self.call("__wasm_call_ctors", &[])?;
         self.call("mp_js_init", &[2048, 2 * 1024 * 1024])?;
         self.call("proxy_c_init", &[])?;
-        let mut decorated = false;
+        let claude = src
+            .lines()
+            .any(|line| line.starts_with("from claude_agent_sdk import "));
+        let mut decorated = claude;
         let body =
             src.lines()
                 .map(|line| {
@@ -254,7 +257,11 @@ impl Vm {
                 .collect::<Vec<_>>()
                 .join("\n");
         let code = if decorated {
-            format!("{}\n__name__='mygent_tool'\n{body}", adapter(3))
+            let setup = if claude { adapter("claudeAdapter") } else { "" };
+            format!(
+                "{}\n{setup}\n__name__='mygent_tool'\n{body}",
+                adapter("pythonAdapter")
+            )
         } else {
             body
         };
@@ -285,7 +292,7 @@ impl Vm {
 
     fn js(&mut self, src: &str, input: &str, validate: bool) -> Res<String> {
         let pi = src.contains("pi.registerTool(");
-        let mut code = adapter(1).to_owned();
+        let mut code = adapter("toolAdapter").to_owned();
         let mut exports = String::new();
         for line in src.lines() {
             let normalized = line.trim_start();
@@ -297,11 +304,36 @@ impl Vm {
                     | "import{tool}from@langchain/core/tools"
                     | "import{tool}fromlangchain"
                     | "import{tool}fromai" => continue,
-                    "import{z}fromzod" | "import{z}fromzod/v3" | "import{z}fromzod/v4" => {
-                        code.push_str("const z=tool.schema;\n");
+                    "import{createTool}from@mastra/core/tools" => {
+                        code.push_str(adapter("sdkAdapter"));
+                        code.push_str("const createTool=__mgSdkTool;\n");
+                        continue;
+                    }
+                    _ if matches!(
+                        key.split_once("from"),
+                        Some((
+                            "import{Agent,tool}" | "import{tool,Agent}" | "import{tool}",
+                            "@openai/agents" | "@openai/agents-core"
+                        ))
+                    ) =>
+                    {
+                        code.push_str(adapter("sdkAdapter"));
+                        code.push_str("tool=__mgSdkTool;const Agent=__mgAgent;\n");
+                        continue;
+                    }
+                    _ if matches!(
+                        key.split_once("from"),
+                        Some((
+                            "import{z}" | "importz" | "import*asz",
+                            "zod" | "zod/v3" | "zod/v4"
+                        ))
+                    ) =>
+                    {
+                        code.push_str("const z=__mgTool.schema;\n");
                         continue;
                     }
                     "import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js" => {
+                        code.push_str(adapter("mcpAdapter"));
                         code.push_str("const McpServer=__mgMcpServer;\n");
                         continue;
                     }
@@ -411,11 +443,13 @@ impl Vm {
         self.string(value, word(self.memory, &self.store, size as usize)?)
     }
 }
-fn adapter(index: usize) -> &'static str {
+// Resolve the same named raw snippets imported by the browser worker.
+fn adapter(name: &str) -> &'static str {
     include_str!("../../web/plugin-adapter.js")
-        .split('`')
-        .nth(index)
-        .unwrap()
+        .split_once(format!("export const {name}=String.raw`").as_str())
+        .and_then(|(_, body)| body.split_once('`'))
+        .expect("Missing bundled plugin adapter")
+        .0
 }
 const JS: &[u8] = include_bytes!("../../web/plugin-quickjs.wasm");
 const PY: &[u8] = include_bytes!("../../web/plugin-micropython.wasm");
@@ -471,9 +505,23 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         },
     );
     store.limiter(|h| &mut h.limits);
-    // Nested schemas and named exports add QuickJS compilation and validation
-    // work. Keep bytecode and Python under their original fuel ceiling.
-    store.set_fuel(if kind == "js" { 32_000_000 } else { 25_000_000 })?;
+    // Charge the guest for both SDK parsing and execution. Only extend the
+    // budget for isolated interpreters loading the larger SDK declarations.
+    store.set_fuel(match kind {
+        "js" if src.contains("@openai/agents")
+            || src.contains("@mastra/core/tools")
+            || src.contains("@modelcontextprotocol/sdk") =>
+        {
+            44_000_000
+        }
+        "js" => 32_000_000,
+        // MicroPython's compile-only path parses the escaped source and then
+        // compiles the original module, including the uncalled SDK client.
+        "py" if src.contains("from claude_agent_sdk import ") => {
+            40_000_000 + 8_000 * src.len().min(5_000) as u64
+        }
+        _ => 25_000_000,
+    })?;
     let mut abi = None;
     let mut wasi = false;
     for imp in module.imports() {

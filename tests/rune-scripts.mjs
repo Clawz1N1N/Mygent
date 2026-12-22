@@ -6,13 +6,14 @@ import {chromium} from 'playwright-core'
 
 const url=process.env.MYGENT_TEST_URL
 test('Rune Web worker accepts the same isolated JS and Python tools as the native interpreter',
-  {skip:!url,timeout:30000},async()=>{
+  {skip:!url,timeout:60000},async()=>{
     const code=(await readFile('apps/rune/src/scripts.rs','utf8')).match(/inline_js\s*=\s*r#"([\s\S]*?)"#/)[1]
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
     try{
       const page=await browser.newPage()
       await page.goto(new URL('standard.json',url).href)
       await page.evaluate(async code=>{
+        await (await import('./kernel.js')).boot()
         window.api=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
       },code)
       const run=(lang,source,text='',validate=false)=>page.evaluate(
@@ -32,13 +33,23 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
         if(c.url){
-          const runtime=await page.evaluate(async ([source,name])=>{
-            const {inspect}=await import('./plugins.js')
-            return (await inspect(new File([source],name))).runtime
-          },[source,c.file])
-          assert.equal(runtime,c.lang==='js'?'QuickJS':'MicroPython')
+          const installed=await page.evaluate(async ([source,name,args])=>{
+            const {inspect,install,isolated,setEnabled}=await import('./plugins.js')
+            const pkg=await inspect(new File([source],name))
+            install(pkg)
+            const out=await isolated(pkg,args)
+            setEnabled([pkg.id],false)
+            const disabled=await isolated(pkg,args).then(()=>false,e=>e.message.includes('Plugin disabled'))
+            return {runtime:pkg.runtime,out,disabled}
+          },[source,c.file,args])
+          assert.deepEqual(installed,{runtime:c.lang==='js'?'QuickJS':'MicroPython',out:c.out,disabled:true})
         }
       }
+      const registration="import { tool, Agent } from '@openai/agents'\n"
+      for(const policy of ['needsApproval:true','inputGuardrails:[{}]','isEnabled:false']){
+        await assert.rejects(run('js',registration+"tool({name:'skip',execute:()=>42,"+policy+"})",'{}'))
+      }
+      await assert.rejects(run('js',registration+"tool({name:'hidden',execute:()=>42});new Agent({tools:[]})",'{}'))
       await assert.rejects(run('js','export default ()=>fetch("https://example.invalid")'))
       await assert.rejects(run('py','def main(x):\n return open("secrets").read()'))
     }finally{await browser.close()}

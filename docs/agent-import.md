@@ -37,6 +37,16 @@ def transform(text):
 
 Each invocation runs in a disposable worker. Limits are 128 KiB of source, 64 KiB each for UTF-8 input and output, and 2 seconds. These adapters provide no host files, network, timers, browser bridge, npm packages or native CPython modules. A valid syntax check does not guarantee runtime compatibility. Review tool output before acting on it.
 
+### Local SDK tools
+
+Install a standalone script directly in Mygent. Each enabled script runs locally after review. Every chat model can propose a call. When a file registers one tool, supply its JSON argument object directly. For several tools, specify the registered name and arguments, such as `{"name":"add","arguments":{"a":21,"b":13}}`.
+
+- OpenAI Agents JS `tool` and Mastra `createTool` run local functions with supported schema checks. The in-process adapter accepts simple agent declarations and rejects tools that depend on approval, guardrails or request context.
+- MCP JavaScript supports `registerTool` and the older `server.tool` form with text results. Python supports local FastMCP functions and Claude Agent SDK `@tool` declarations with basic typed arguments. Coroutines must finish without external I/O.
+- Keep imports on their own lines. Agent clients, SDK servers, model connections and dependencies outside the script remain unavailable. TypeScript support is limited to JS-compatible syntax and selected Pi annotations.
+
+[Shared cases](../tests/rune-script-cases.json) pin upstream examples by commit and SHA-256, including OpenAI's history tutor, Mastra's weather stub and Anthropic's calculator. Run the public cases with `MYGENT_LIVE_MARKET=1` in the Rune Web worker suite or select the ignored `public_guest_adapters` test in Rune.
+
 Bundled interpreters come from [quickjs-wasi 3.10.0](https://www.npmjs.com/package/quickjs-wasi/v/3.10.0) and [MicroPython WebAssembly PyScript 1.29.0-6](https://www.npmjs.com/package/@micropython/micropython-webassembly-pyscript/v/1.29.0-6). See [license notices](../apps/web/plugin-interpreters-license.txt).
 
 ## WASI text filters

@@ -485,7 +485,7 @@ pub fn view(s: &State) -> El {
         page = page
             .child(label(&p.tools[i].name))
             .child(label(
-                "This tool receives only your text below. Pi, OpenCode and decorated Python tools take JSON arguments. For multiple tools use {\"name\":\"…\",\"arguments\":{}}.",
+                "Standalone functions receive text. SDK tools take JSON arguments. For multiple tools use {\"name\":\"…\",\"arguments\":{}}.",
             ))
             .child(
                 text_input(&p.input, type_::BODY)
@@ -544,7 +544,7 @@ pub fn view(s: &State) -> El {
                     match res{Ok(Some(file))=>s.check_tool(Source::File(file)),Ok(None)=>(),Err(_)=>s.scripts.note="Unable to open the file picker.".into()}
                 })
             }));
-        page=page.child(label("Public GitHub file · one standalone script. Supports text-only Pi tools with simple TypeScript annotations, OpenCode tools and synchronous Python MCP functions. No dependencies or server processes."))
+        page=page.child(label("One standalone GitHub file. Supports local text tools from Pi, OpenCode, MCP, OpenAI Agents, Mastra and Claude Agent SDK. External dependencies, model calls and servers are unavailable."))
             .child(text_input(&p.url,type_::BODY).key("tool-url").w_full().min_h(40.).label("GitHub file URL").placeholder("https://github.com/owner/repo/blob/main/tool.ts",t.text_secondary).color(t.text).on_edit(|s:&mut State|&mut s.scripts.url))
             .child(button("tool-fetch","Download for review",false,s.dark,|s|s.check_tool(Source::Public(s.scripts.url.text.clone()))));
         if !p.inbox.is_empty() {
@@ -697,7 +697,7 @@ mod tests {
     }
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    #[ignore = "Downloads hash-pinned upstream Pi and MCP SDK examples"]
+    #[ignore = "Downloads hash-pinned upstream tool examples"]
     fn public_guest_adapters() {
         adapters(true)
     }

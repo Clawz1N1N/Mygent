@@ -16,7 +16,7 @@ function __mgParse(spec,value){
 function __mgArgs(schema,args){
   return typeof schema?.parse==="function"?schema.parse(args):__mgParse(schema,args)
 }
-function tool(spec,options){
+function __mgTool(spec,options){
   const fn=typeof spec==="function"?spec:spec.execute
   const schema=options?.schema??spec.inputSchema??spec.parameters??spec.args
   return {async execute(args){
@@ -34,11 +34,11 @@ function __mgField(parse){
     min(min){return this.refine(v=>(typeof v==="number"?v:v.length)>=min)},
     max(max){return this.refine(v=>(typeof v==="number"?v:v.length)<=max)},
     int(){return this.refine(Number.isInteger)},
-    array(){return tool.schema.array(this)}
+    array(){return __mgTool.schema.array(this)}
   }
 }
 const __mgScalar=check=>__mgField(v=>v).refine(check)
-tool.schema={
+__mgTool.schema={
   string:()=>__mgScalar(v=>typeof v==="string"),
   number:()=>__mgScalar(Number.isFinite),
   boolean:()=>__mgScalar(v=>typeof v==="boolean"),
@@ -49,6 +49,7 @@ tool.schema={
   object:fields=>__mgField(v=>__mgParse(fields,v)),
   union:fields=>__mgField(v=>{for(const field of fields){try{return field.parse(v)}catch{}}throw Error("Invalid union")})
 }
+let tool=__mgTool
 const __mgType={
   Object:tool.schema.object, Optional:tool.schema.optional, Array:tool.schema.array,
   Union:tool.schema.union, Literal:tool.schema.literal, Boolean:tool.schema.boolean,
@@ -66,11 +67,10 @@ function __mgContent(result){
 }
 // An in-guest registry only. No MCP transport is exposed to this module.
 const __mgTools=new Map()
-class __mgMcpServer {
-  registerTool(name,spec,execute){
-    if(typeof name!=="string"||!name||__mgTools.has(name)||typeof execute!=="function")throw Error("Invalid registration")
-    __mgTools.set(name,{execute:async args=>__mgContent(await execute(__mgArgs(spec.inputSchema,args)))})
-  }
+function __mgRegister(name,cmd){
+  if(typeof name!=="string"||!name||__mgTools.has(name))throw Error("Invalid or duplicate tool name")
+  __mgTools.set(name,cmd)
+  return cmd
 }
 async function __mgPi(register,arg){
   const map=new Map()
@@ -130,4 +130,72 @@ def _mg_invoke(text):
         except StopIteration as done: value=done.value
         else: raise TypeError()
     return value if isinstance(value,str) else _mg_json.dumps(value)
+`
+export const sdkAdapter=String.raw`
+// SDK declarations only. A guest cannot run another model, grant approval,
+// supply a privileged request context, or silently ignore a guardrail.
+function __mgSdkTool(spec){
+  if(typeof spec.execute!=="function"||spec.needsApproval||spec.requireApproval||spec.inputGuardrails?.length||
+    spec.outputGuardrails?.length||spec.requestContextSchema||spec.isEnabled!==undefined)
+    throw Error("Tool requires its original policy or context")
+  return __mgRegister(spec.name??spec.id,{async execute(args){
+    const value=await spec.execute(__mgArgs(spec.parameters??spec.inputSchema,args))
+    const out=spec.outputSchema?spec.outputSchema.parse(value):value
+    return typeof out==="string"?out:JSON.stringify(out)
+  }})
+}
+class __mgAgent {
+  constructor(spec){
+    if(!Array.isArray(spec.tools)||new Set(spec.tools).size!==__mgTools.size||
+      spec.tools.some(v=>![...__mgTools.values()].includes(v))||
+      spec.inputGuardrails?.length||spec.outputGuardrails?.length||spec.handoffs?.length)
+      throw Error("Unsupported agent runtime")
+    this.tools=spec.tools
+  }
+}
+`
+export const claudeAdapter=String.raw`
+def _mg_claude_tool(name,description,input_schema):
+    def register(fn):
+        async def invoke(**args):
+            if len(args)!=len(input_schema): raise TypeError()
+            for k,t in input_schema.items():
+                if not (type(args[k]) is t or t is float and type(args[k]) is int): raise TypeError()
+            result=await fn(args)
+            if result.get("is_error") or result.get("isError"): raise ValueError()
+            parts=[]
+            for c in result["content"]:
+                if c["type"]!="text": raise TypeError()
+                parts.append(c["text"])
+            return "\n".join(parts)
+        _mg_tool(invoke,name)
+        return fn
+    return register
+def _mg_claude():
+    import sys
+    class Module: pass
+    def unavailable(*a,**kw): raise TypeError()
+    mod=Module()
+    mod.tool=_mg_claude_tool
+    mod.ClaudeAgentOptions=mod.create_sdk_mcp_server=unavailable
+    sys.modules["claude_agent_sdk"]=mod
+    types=Module()
+    types.Any=object
+    sys.modules["typing"]=types
+    sys.modules["asyncio"]=Module()
+_mg_claude()
+`
+export const mcpAdapter=String.raw`
+class __mgMcpServer {
+  tool(name,...parts){
+    const execute=parts.pop()
+    if(typeof parts[0]==="string")parts.shift()
+    if(parts.length>1)throw Error("Unsupported registration")
+    this.registerTool(name,{inputSchema:parts[0]},execute)
+  }
+  registerTool(name,spec,execute){
+    if(typeof execute!=="function")throw Error("Invalid registration")
+    __mgRegister(name,{execute:async args=>__mgContent(await execute(__mgArgs(spec.inputSchema,args)))})
+  }
+}
 `

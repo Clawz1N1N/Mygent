@@ -158,5 +158,102 @@
     "bad": {
       "secret": 0
     }
+  },
+  {
+    "lang": "js",
+    "file": "agentWithTools.ts",
+    "url": "https://raw.githubusercontent.com/openai/openai-agents-js/0913649b86fe484dcc4e26f569e142502d7bca55/examples/docs/quickstart/agentWithTools.ts",
+    "sha256": "7b7c1a619cd04879cc455326b956d587044a01a6850baab289b376e03e227444",
+    "params": {},
+    "out": "Sharks are older than trees.",
+    "bad": []
+  },
+  {
+    "lang": "js",
+    "file": "get_weather.ts",
+    "url": "https://raw.githubusercontent.com/mastra-ai/mastra/520b73ee6b774d1ab53c35a06767e9d2285ce3a6/examples/agent/src/mastra/agents/weather-fs/tools/get_weather.ts",
+    "sha256": "b657e487eada31b5cecf6869c5bd3043aff4793e173b5f2bc12ad2ceff89651c",
+    "params": {
+      "city": "Kyiv"
+    },
+    "out": "{\"city\":\"Kyiv\",\"conditions\":\"sunny\",\"temperatureCelsius\":21}",
+    "bad": {
+      "city": 42
+    }
+  },
+  {
+    "lang": "py",
+    "file": "mcp_calculator.py",
+    "url": "https://raw.githubusercontent.com/anthropics/claude-agent-sdk-python/bbfbf1633434b6470b5974fa69c9b75d9d0fb8a9/examples/mcp_calculator.py",
+    "sha256": "444df6810e8fcbb1a092601737723f7ebf6ea4de4ff5f1e6b94576ed864c4968",
+    "params": {
+      "name": "add",
+      "arguments": {
+        "a": 21,
+        "b": 13
+      }
+    },
+    "out": "21 + 13 = 34",
+    "bad": {
+      "name": "divide",
+      "arguments": {
+        "a": 1,
+        "b": 0
+      }
+    }
+  },
+  {
+    "lang": "js",
+    "source": "import { tool } from '@openai/agents'\nimport z from 'zod'\nexport const plus = tool({name:'add',parameters:z.object({a:z.number(),b:z.number()}),execute:({a,b})=>a+b})\nexport const minus = tool({name:'subtract',parameters:z.object({a:z.number(),b:z.number()}),execute:({a,b})=>a-b})",
+    "params": {
+      "name": "subtract",
+      "arguments": {
+        "a": 4,
+        "b": 2
+      }
+    },
+    "out": "2",
+    "bad": {
+      "name": "minus",
+      "arguments": {
+        "a": 4,
+        "b": 2
+      }
+    }
+  },
+  {
+    "lang": "js",
+    "source": "import {createTool} from '@mastra/core/tools'\nimport {z} from 'zod'\nexport const test = createTool({id:'quantity',inputSchema:z.object({value:z.string()}),outputSchema:z.object({amount:z.number()}),execute:({value})=>({amount:Number(value)})})",
+    "params": {
+      "value": "12"
+    },
+    "out": "{\"amount\":12}",
+    "bad": {
+      "value": "NaN"
+    }
+  },
+  {
+    "lang": "py",
+    "source": "from claude_agent_sdk import tool\n@tool(\"join\", \"Join strings\", {\"a\":str,\"b\":str})\nasync def join(args):\n    return {\"content\":[{\"type\":\"text\",\"text\":args[\"a\"]+args[\"b\"]}]}",
+    "params": {
+      "a": "x",
+      "b": "y"
+    },
+    "out": "xy",
+    "bad": {
+      "a": 1,
+      "b": 2
+    }
+  },
+  {
+    "lang": "js",
+    "source": "import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'\nimport { z } from 'zod'\nconst server = new McpServer({name:'local',version:'1.0'})\nserver.tool('double','Double a number',{n:z.number()},({n})=>({content:[{type:'text',text:String(n*2)}]}))",
+    "params": {
+      "n": 5
+    },
+    "bad": {
+      "n": "five"
+    },
+    "out": "10"
   }
 ]
