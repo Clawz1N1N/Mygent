@@ -78,7 +78,7 @@ public final class RuneTests extends Activity {
         id = field("View resource ID", 80, 1);
         sample = field("Sample text only, no secrets", 100, 1);
         expected = field("Expected view ID after action (optional)", 80, 1);
-        TextView guide = label("2–6 lines. Write one operation and view ID per line. Follow tap, longPress, forward or backward with enabled, disabled, checked, unchecked or selected.");
+        TextView guide = label("2–6 lines. Write one operation and view ID per line. Follow tap, longPress, forward or backward with visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only after interacting with or observing that ID.");
         plan = field("tap save_button\nenabled saved", 640, 4);
         action.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> list, View view, int i, long key) {

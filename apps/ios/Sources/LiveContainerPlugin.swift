@@ -1,4 +1,5 @@
 import UIKit
+import GuestKit
 
 typealias PluginReply = @MainActor @Sendable (Any?, String?) -> Void
 
@@ -48,29 +49,15 @@ enum LiveContainerPlugin {
             url = URL(string: "https://livecontainer.github.io/docs/installation")!
             message = "Open the official installation guide at livecontainer.github.io? This does not install an app."
         } else {
-            guard let name = fields["name"] as? String, name.utf8.count <= 128,
-                  name.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9_ .-]*\.app\z"#,
-                             options: .regularExpression) != nil, !name.contains(".."),
-                  fields["container"] == nil || fields["container"] is String else {
-                reply(["error": "Invalid guest filename."], nil)
+            guard fields["op"] as? String == "liveContainer",
+                  let name = fields["name"] as? String,
+                  fields["container"] == nil || fields["container"] is String,
+                  let target = GuestLaunch(name: name, container: fields["container"] as? String ?? "") else {
+                reply(["error": "Invalid guest filename or data container."], nil)
                 return
             }
-            let folder = fields["container"] as? String ?? ""
-            var query = [URLQueryItem(name: "bundle-name", value: name)]
-            if !folder.isEmpty {
-                guard folder.utf8.count <= 128,
-                      folder.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9_ .-]*\z"#,
-                                   options: .regularExpression) != nil, !folder.contains("..") else {
-                    reply(["error": "Invalid data container."], nil)
-                    return
-                }
-                query.append(URLQueryItem(name: "container-folder-name", value: folder))
-            }
-            var parts = URLComponents()
-            parts.scheme = "livecontainer"
-            parts.host = "livecontainer-launch"
-            parts.queryItems = query
-            guard let launch = parts.url, app.canOpenURL(launch) else {
+            let folder = target.container
+            guard let launch = target.url, app.canOpenURL(launch) else {
                 reply(["error": "LiveContainer is unavailable. Open the official setup guide."], nil)
                 return
             }

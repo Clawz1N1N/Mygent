@@ -22,6 +22,7 @@ public struct GuestProfile: Codable, Sendable {
     public let build: String
     public let minimumOS: String
     public let executable: String
+    public let appFilename: String?
     public let hasCodeResources: Bool
     public let hasProvisioningFile: Bool
     public let created: Date
@@ -76,7 +77,7 @@ public struct GuestProfile: Codable, Sendable {
         return Self(id: id, title: field("CFBundleDisplayName") ?? field("CFBundleName") ?? bundle,
                     bundle: bundle, version: field("CFBundleShortVersionString") ?? "—",
                     build: field("CFBundleVersion") ?? "—", minimumOS: field("MinimumOSVersion") ?? "—",
-                    executable: executable,
+                    executable: executable, appFilename: GuestLaunch(name: manifest.path.components(separatedBy: "/")[1])?.name,
                     hasCodeResources: entries.contains(prefix + "_CodeSignature/CodeResources"),
                     hasProvisioningFile: entries.contains(prefix + "embedded.mobileprovision"),
                     created: Date())
@@ -167,5 +168,27 @@ public actor GuestLibrary {
         let destination = directory(id).appendingPathComponent("Files").appendingPathComponent(name)
         try copy(selected, to: destination, ipa: false)
     }
+    public func launchTarget(_ id: UUID) throws -> GuestLaunch? {
+        guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
+        let url = directory(id).appendingPathComponent("livecontainer.url")
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard info.isRegularFile == true, info.isSymbolicLink != true,
+              let size = info.fileSize, size <= 1024,
+              let target = GuestLaunch(link: try String(contentsOf: url, encoding: .utf8)) else { throw GuestError.file }
+        return target
+    }
+
+    public func setLaunchTarget(_ target: GuestLaunch?, for id: UUID) throws {
+        guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
+        let url = directory(id).appendingPathComponent("livecontainer.url")
+        if let target {
+            guard let link = target.url else { throw GuestError.file }
+            try link.absoluteString.write(to: url, atomically: true, encoding: .utf8)
+        } else if fm.fileExists(atPath: url.path) {
+            try fm.removeItem(at: url)
+        }
+    }
+
     public func remove(_ id: UUID) throws { try fm.removeItem(at: directory(id)) }
 }

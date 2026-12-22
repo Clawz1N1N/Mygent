@@ -321,6 +321,8 @@ public final class TestActionService extends AccessibilityService {
         banner = bar;
     }
 
+    private int observedWindow;
+
     private void scheduleRead(Runnable read, int delay) {
         if (pendingRead != null) main.removeCallbacks(pendingRead);
         pendingRead = read;
@@ -341,9 +343,9 @@ public final class TestActionService extends AccessibilityService {
             operation = step.operation();
             boolean ok = perform();
             if (expired()) { finishAction("Test expired."); return; }
-            int delay = plan.observe(ok, SystemClock.elapsedRealtime());
+            int delay = plan.observe(ok, SystemClock.elapsedRealtime(), observedWindow);
             if (delay <= 0) {
-                String summary = (ok ? "PASS" : "FAIL") + " · " + progress + " · " + plan.times() + " ms";
+                String summary = (delay == 0 ? "PASS" : "FAIL") + " · " + progress + " · " + plan.times() + " ms";
                 finishAction(summary);
                 android.widget.Toast.makeText(this, summary, android.widget.Toast.LENGTH_SHORT).show();
             } else if (plan.step().observes()) {
@@ -397,6 +399,13 @@ public final class TestActionService extends AccessibilityService {
         }
         List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(resource);
         if (plan != null && found.size() > 1) throw new IllegalStateException();
+        if (plan != null && "gone".equals(operation)) {
+            AccessibilityNodeInfo active = getRootInActiveWindow();
+            if (active == null || active.getWindowId() != root.getWindowId() ||
+                    !target.equals(active.getPackageName())) throw new IllegalStateException();
+            observedWindow = active.getWindowId();
+            return found.isEmpty() && active.isVisibleToUser() && active.getChildCount() > 0 && !expired();
+        }
         if (found.size() != 1) return false;
         AccessibilityNodeInfo node = found.get(0);
         if (!node.refresh() || !node.isVisibleToUser()) return false;
@@ -405,9 +414,11 @@ public final class TestActionService extends AccessibilityService {
             if (plan != null) throw new IllegalStateException();
             return false;
         }
-        if (onCheck != null || "assert".equals(operation) || assertions.contains(operation)) {
+        if (onCheck != null || "assert".equals(operation) || assertions.contains(operation) ||
+                (plan != null && "visible".equals(operation))) {
             AccessibilityNodeInfo active = getRootInActiveWindow();
             boolean matches = switch (operation) {
+                case "visible" -> true;
                 case "assert", "enabled" -> node.isEnabled();
                 case "disabled" -> !node.isEnabled();
                 case "checked" -> node.isCheckable() && node.isChecked();

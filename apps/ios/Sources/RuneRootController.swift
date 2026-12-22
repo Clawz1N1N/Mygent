@@ -19,7 +19,9 @@ final class RuneRootController: UIViewController {
                 },
                 UIAction(title: "IPA library and LiveContainer") { [weak self] _ in
                     guard let self, presentedViewController == nil else { return }
-                    present(UINavigationController(rootViewController: GuestLibraryController()), animated: true)
+                    let library = GuestLibraryController()
+                    library.testRunner = runner
+                    present(UINavigationController(rootViewController: library), animated: true)
                 },
                 UIAction(title: "Workspace and device tests") { [weak self] _ in self?.openWorkspace() }
             ]))

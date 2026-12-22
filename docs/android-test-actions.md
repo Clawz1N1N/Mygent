@@ -8,7 +8,9 @@ Choose **Long press** for a control that supports the Android long-click action.
 
 ## Freefall sequences
 
-Use **Freefall · Run a sequence** for two to six local steps against your own debuggable app. Enter one operation and one resource ID per line. Follow every tap, longPress, forward or backward with an enabled, disabled, selected, checked or unchecked assertion. A sequence can also be entirely read-only. The model may draft a sequence from a separately confirmed screenshot and allowed IDs. Review it in the editor, choose **Review sequence in Android**, then confirm each listed step together in the native banner.
+Use **Freefall · Run a sequence** for two to six local steps against your own debuggable app. Enter one operation and one resource ID per line. Follow every tap, longPress, forward or backward with a visible, gone, enabled, disabled, selected, checked or unchecked assertion. A sequence can also be entirely read-only. The model may draft a sequence from a separately confirmed screenshot and allowed IDs. Review it in the editor, choose **Review sequence in Android**, then confirm each listed step together in the native banner.
+
+Use **visible** for labels or disabled controls. Use **gone** to verify removal from the current accessibility tree after an earlier action or observation on the same ID. Mygent checks for absence over at least 96 ms in a populated window. Reappearance or a window change restarts that interval. A hidden node still present in the tree does not qualify.
 
 ```text
 tap show_settings

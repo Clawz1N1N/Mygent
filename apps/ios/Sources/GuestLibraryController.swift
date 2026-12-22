@@ -14,6 +14,10 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
     private let inspector = NativeInspector()
     private var handoff: UIDocumentInteractionController?
     private var selected: UUID?
+    private var launchTarget: GuestLaunch?
+#if MYGENT_RUNE
+    var testRunner: WebDriverAgentPlugin?
+#endif
     private var fileTarget: UUID?
     private var expanded = false
     private var busy = false
@@ -164,9 +168,11 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
                 selected = item?.id
                 var files = [URL]()
                 var ipa: URL?
+                launchTarget = nil
                 if let item {
                     files = try await Self.library.files(item.id)
                     ipa = await Self.library.package(item.id)
+                    launchTarget = try? await Self.library.launchTarget(item.id)
                 }
                 status.text = "On this device · \(profiles.count) profiles. Packages are stored as data. Mygent cannot execute imported apps."
                 draw(profiles, current: item, ipa: ipa, files: files)
@@ -226,8 +232,86 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
             host.openIn(ipa)
         }
         _ = button("Export original IPA", "library.export") { $0.export(ipa) }
+        if job == nil {
+            liveContainer(item)
+#if MYGENT_RUNE
+            if let runner = testRunner {
+                label("WebDriverAgent tests a separately installed app with this bundle ID. Verify the target before starting.")
+                _ = button("Test installed build", "library.wda") { host in
+                    let tests = RuneTestsController(runner: runner, testBundle: item.bundle)
+                    host.navigationController?.pushViewController(tests, animated: true)
+                }
+            }
+#endif
+        }
         let remove = button("Delete this profile", "library.delete") { $0.confirmRemoval(item) }
         remove.tintColor = .systemRed
+    }
+
+    private func liveContainer(_ item: GuestProfile) {
+        label("LiveContainer", heading: true)
+        if !UIApplication.shared.canOpenURL(URL(string: "livecontainer://livecontainer-launch")!) {
+            label("No launch handler detected. After setup, return here and refresh.")
+            _ = button("Open setup guide", "library.guide") { $0.send(["op": "liveContainerHelp"]) }
+            for store in ["SideStore", "AltStore"] where UIApplication.shared.canOpenURL(URL(string: "\(store.lowercased())://install")!) {
+                _ = button("Install via " + store, "library." + store) {
+                    $0.send(["op": "liveContainerInstall", "store": store.lowercased()])
+                }
+            }
+        } else if let guest = launchTarget {
+            label("\(guest.name) · \(guest.container.isEmpty ? "Default container" : guest.container)")
+            _ = button("Launch in LiveContainer", "library.launch") {
+                $0.send(["op": "liveContainer", "name": guest.name, "container": guest.container])
+            }
+        }
+        _ = button(launchTarget == nil ? "Link installed guest" : "Edit guest link", "library.configure") {
+            $0.editTarget(item)
+        }
+    }
+
+    private func send(_ fields: [String: Any]) {
+        guard job == nil else { return }
+        LiveContainerPlugin.handle(fields, from: self) { [weak self] value, error in
+            let result = value as? [String: String]
+            self?.status.text = error ?? result?["error"] ?? result?["message"]
+        }
+    }
+
+    private func editTarget(_ item: GuestProfile) {
+        guard presentedViewController == nil, job == nil else { return }
+        let id = item.id
+        let form = UIAlertController(title: "Link LiveContainer guest",
+            message: "Paste a launch link or enter the installed .app filename and optional data folder. Links apply only to this profile.",
+            preferredStyle: .alert)
+        form.addTextField { field in
+            field.placeholder = "Guest.app or launch link"
+            field.text = self.launchTarget?.name ?? item.appFilename
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+        }
+        form.addTextField { field in
+            field.placeholder = "Data folder (optional)"
+            field.text = self.launchTarget?.container
+            field.autocorrectionType = .no
+            field.autocapitalizationType = .none
+        }
+        form.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak form] _ in
+            guard let self, let fields = form?.textFields, fields.count == 2 else { return }
+            let name = (fields[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let folder = (fields[1].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let guest = GuestLaunch(link: name) ?? GuestLaunch(name: name, container: folder) else {
+                status.text = "Invalid guest. Check the .app filename, folder or LiveContainer launch link."
+                return
+            }
+            reload { library in try await library.setLaunchTarget(guest, for: id); return id }
+        })
+        if launchTarget != nil {
+            form.addAction(UIAlertAction(title: "Unlink", style: .destructive) { [weak self] _ in
+                self?.reload { library in try await library.setLaunchTarget(nil, for: id); return id }
+            })
+        }
+        form.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        present(form, animated: true)
     }
 
     private func openIn(_ ipa: URL) {

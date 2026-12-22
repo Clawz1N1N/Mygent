@@ -36,6 +36,36 @@ final class GuestKitTests: XCTestCase {
         return file
     }
 
+    func testLiveContainerLinkStaysWithItsOwnProfile() async throws {
+        let dir = try scratch()
+        let root = dir.appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let ipa = try fixture(dir)
+        let first = try await library.importPackage(ipa)
+        let second = try await library.importPackage(ipa)
+        let link = "livecontainer://livecontainer-launch?bundle-name=My%20Test.app&container-folder-name=Work"
+        let target = try XCTUnwrap(GuestLaunch(link: link))
+        XCTAssertEqual(first.appFilename, "Test.app")
+        XCTAssertEqual(target.name, "My Test.app")
+        XCTAssertEqual(target.container, "Work")
+        XCTAssertEqual(target.url?.absoluteString, link)
+        for invalid in [link + "&open-url=malicious", link + "&bundle-name=Test.app",
+                        link + "#frag", link + "%2F..", link.replacingOccurrences(of: "launch?", with: "launch/path?")] {
+            XCTAssertNil(GuestLaunch(link: invalid))
+        }
+        try await library.setLaunchTarget(target, for: first.id)
+        let reopened = GuestLibrary(root: root)
+        let selected = try await reopened.launchTarget(first.id)
+        let other = try await reopened.launchTarget(second.id)
+        let fixtures = try await reopened.files(first.id)
+        XCTAssertEqual(selected, target)
+        XCTAssertNil(other)
+        XCTAssertTrue(fixtures.isEmpty)
+        try await reopened.setLaunchTarget(nil, for: first.id)
+        let cleared = try await library.launchTarget(first.id)
+        XCTAssertNil(cleared)
+    }
+
     func testDataStaysWithItsOwnProfile() async throws {
         let dir = try scratch()
         let root = dir.appendingPathComponent("library")

@@ -112,12 +112,15 @@ export function androidSteps(text, allowed) {
   const lines = text.trim().split(/\r?\n/)
   if (lines.length < 2 || lines.length > 6) invalid()
   let needsCheck = false
+  const seen = new Set()
   const steps = lines.map(line => {
     const fields = line.trim().split(/[ \t]+/)
     const [op, id] = fields
     if (fields.length !== 2 || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(id) ||
         (allowed && !allowed.includes(id))) invalid()
-    const observes = ['enabled','disabled','checked','unchecked','selected'].includes(op)
+    const observes = ['visible','enabled','disabled','checked','unchecked','selected','gone'].includes(op)
+    if (op === 'gone' && !seen.has(id)) invalid()
+    seen.add(id)
     if (!observes && (needsCheck || !['tap','forward','backward','longPress'].includes(op))) invalid()
     needsCheck = !observes
     return op+' '+id
@@ -333,7 +336,7 @@ export function mountMobile(root) {
     }
     const batch = append(test,'details')
     append(batch,'summary','Freefall · Run a sequence')
-    append(batch,'p','Use 2–6 lines. Follow each tap, longPress, forward or backward with a check for enabled, disabled, checked, unchecked or selected. Only checks can retry.')
+    append(batch,'p','Use 2–6 lines. Follow each tap, longPress, forward or backward with visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only for an ID seen earlier. Only checks can retry.')
     const steps = append(append(batch,'label','Action and resource ID per line'),'textarea')
     steps.rows = 5
     steps.maxLength = 640
@@ -421,7 +424,7 @@ export function mountMobile(root) {
       if (!confirm('Send the displayed screenshot, test goal and these view IDs to '+new URL(account.baseUrl).host+' · '+account.model+'?\n'+allowed.join(', ')+'\nMake sure the image contains no personal information. No backup provider will receive it.')) return
       const before = {id:viewId.value,op:op.value,sample:sample.value,multiple:multiple.checked,steps:steps.value}
       const instruction = before.multiple
-        ? 'Draft a UI test for a debug app. Output 2 to 6 plain lines, each exactly an operation, a space and an ID from allowed. Follow every tap, longPress, forward or backward with a check using enabled, disabled, checked, unchecked or selected. Return none if unsure. '
+        ? 'Draft a UI test for a debug app. Output 2 to 6 plain lines, each exactly an operation, a space and an ID from allowed. Follow every tap, longPress, forward or backward with a check using visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only to verify removal of an ID seen earlier in the same test. Return none if unsure. '
         : 'Suggest one UI test action for a debug app. Use exactly one allowed view ID. Return only a JSON object with viewId (exact string from allowed) and operation (tap, forward or backward). '+(before.sample?'You can also choose text. The user supplies all test input locally. ':'')
       const entries = []
       const controller = session = new AbortController()

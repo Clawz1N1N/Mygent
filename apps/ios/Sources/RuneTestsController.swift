@@ -25,9 +25,10 @@ final class RuneTestsController: UIViewController {
     private var mode = "find"
     private var pending = false
 
-    init(runner: WebDriverAgentPlugin) {
+    init(runner: WebDriverAgentPlugin, testBundle: String? = nil) {
         self.runner = runner
         super.init(nibName: nil, bundle: nil)
+        bundle.text = testBundle
     }
 
     required init?(coder: NSCoder) { nil }
@@ -186,6 +187,10 @@ final class RuneTestsController: UIViewController {
 
     private func setPending(_ busy: Bool) {
         pending = busy
+        navigationController?.isModalInPresentation = busy
+        for field in [bundle, element, expected, sample] { field.isEnabled = !busy }
+        script.isEditable = !busy
+        direction.isEnabled = !busy
         run.isEnabled = !busy
         ping.isEnabled = !busy
         tool.isEnabled = !busy
@@ -195,7 +200,9 @@ final class RuneTestsController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         clearPreview()
-        if isMovingFromParent && pending { runner.cancelLocal() }
+        if pending && (isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true) {
+            runner.cancelLocal()
+        }
     }
 }
 #endif

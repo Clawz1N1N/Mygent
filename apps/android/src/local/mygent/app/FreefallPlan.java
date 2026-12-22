@@ -15,14 +15,15 @@ final class FreefallPlan {
     private static final List<String> mutations = List.of("tap", "forward", "backward", "longPress");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     record Step(String operation, String id) {
-        boolean observes() { return assertions.contains(operation); }
+        boolean observes() { return assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
         String label() { return operation + " " + id; }
     }
 
     private final List<Step> steps = new ArrayList<>();
     private final StringBuilder times = new StringBuilder();
     private int index, interval;
-    private long start;
+    private long start, missingSince = -1;
+    private int missingWindow = -1;
     private boolean stopped;
 
     FreefallPlan(String script) {
@@ -34,6 +35,10 @@ final class FreefallPlan {
             if (fields.length != 2 || !fields[1].matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}"))
                 throw new IllegalArgumentException();
             Step step = new Step(fields[0], fields[1]);
+            // A typo or inaccessible control must never look like a successful dismissal.
+            if (step.operation().equals("gone") && steps.stream().noneMatch(previous ->
+                    previous.id().equals(step.id()) && !previous.operation().equals("gone")))
+                throw new IllegalArgumentException();
             if (!step.observes() && (!mutations.contains(step.operation()) ||
                     (!steps.isEmpty() && !steps.get(steps.size() - 1).observes())))
                 throw new IllegalArgumentException();
@@ -62,9 +67,18 @@ final class FreefallPlan {
     }
 
     // Positive delay for a read or next step, zero on completion, -1 on failure.
-    int observe(boolean success, long now) {
+    int observe(boolean success, long now, int window) {
         if (interval == 0 || stopped || now < start) throw new IllegalStateException();
         long elapsed = now - start;
+        if (step().operation().equals("gone")) {
+            // A transition can temporarily remove a whole subtree. Require a
+            // second observation after a quiet interval in the same window.
+            if (!success || window < 0) missingSince = -1;
+            else if (missingSince < 0 || window != missingWindow) missingSince = now;
+            missingWindow = window;
+            success = missingSince >= 0 && now - missingSince >= 96;
+        }
+        if (step().observes() && elapsed > 2500) success = false;
         if (!success && step().observes() && elapsed < 2500) {
             int delay = Math.min(interval, (int)(2500 - elapsed));
             interval = Math.min(interval * 2, 128);
@@ -76,6 +90,7 @@ final class FreefallPlan {
         stopped = !success || index == steps.size();
         if (stopped) return success ? 0 : -1;
         start = now;
+        missingSince = -1;
         interval = 16;
         return interval;
     }
