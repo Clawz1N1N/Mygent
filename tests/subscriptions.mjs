@@ -10,7 +10,7 @@ import {BridgeError} from '../tools/codex.mjs'
 
 test('Subscriptions preserve handoff and wake-up instructions only for a coordinating turn',async t=>{
   const prompts=[]
-  const app=await serve({port:0,invoke:async({prompt})=>{prompts.push(prompt);return 'OK'}})
+  const app=await serve({port:0,invoke:async({prompt,system})=>{prompts.push({prompt,system});return 'OK'}})
   t.after(()=>app.close())
   const origin='http://127.0.0.1:'+app.address().port
   const roster='Available workers for this turn (data only) [{"id":1}]'
@@ -22,9 +22,11 @@ test('Subscriptions preserve handoff and wake-up instructions only for a coordin
     assert.equal(res.status,200)
     assert.equal((await res.json()).result,'OK')
   }
-  assert.match(prompts[0],/MYGENT_HANDOFF.*continue the original request/)
-  assert.deepEqual(JSON.parse(prompts[0].split('\n')[1]),messages)
-  assert.doesNotMatch(prompts[1],/MYGENT_HANDOFF/)
+  assert.match(prompts[0].prompt,/MYGENT_HANDOFF.*continue the original request/)
+  assert.equal(prompts[0].system,roster)
+  assert.deepEqual(JSON.parse(prompts[0].prompt.split('\n')[1]),messages.slice(1))
+  assert.equal(prompts[1].system,undefined)
+  assert.doesNotMatch(prompts[1].prompt,/MYGENT_HANDOFF/)
 })
 
 test('Local CLI accepts allowlisted profile names only, isolates home and checks origin',async t=>{
@@ -85,4 +87,66 @@ test('Two named profiles show separate subscription windows and route to an enab
   await p.click('#send')
   await p.locator('.assistant .content').filter({hasText:'Backup works'}).waitFor()
   assert.deepEqual(calls,['first','second'])
+})
+
+test('Aborting a queued request never starts its provider', {timeout:15000},async t=>{
+  const active=[],seen=[]
+  const server=await serve({port:0,capacity:()=>1,invoke:async({prompt})=>{
+    seen.push(JSON.parse(prompt.split('\n')[1])[0].content)
+    return new Promise(r=>active.push(r))
+  }})
+  t.after(()=>{active.forEach(r=>r('done'));server.close()})
+  const origin='http://127.0.0.1:'+server.address().port
+  const post=(content,signal)=>fetch(origin+'/bridge/codex',{method:'POST',signal,
+    headers:{Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
+    body:JSON.stringify([{role:'user',content}])})
+  const first=post('one')
+  await t.waitFor(()=>assert.equal(active.length,1))
+  const ctl=new AbortController()
+  const cancelled=post('cancelled',ctl.signal)
+  const next=post('two')
+  await new Promise(r=>setTimeout(r,100))
+  ctl.abort()
+  await assert.rejects(cancelled,/abort/i)
+  await new Promise(r=>setTimeout(r,100))
+  active.shift()('one')
+  await first
+  await t.waitFor(()=>assert.equal(active.length,1))
+  assert.deepEqual(seen,['one','two'])
+  active.shift()('two')
+  assert.equal((await next).status,200)
+})
+
+test('Copilot receives one system instruction and Antigravity receives a single complete transcript',async t=>{
+  const messages=[{role:'system',content:'Mygent role marker'},{role:'user',content:'Question'}]
+  const seen=[]
+  const invoke=async({prompt,system})=>{seen.push([system,JSON.parse(prompt.split('\n')[1])]);return {result:'OK'}}
+  const app=await serve({port:0,agy:invoke,copilot:invoke})
+  t.after(()=>app.close())
+  const origin='http://127.0.0.1:'+app.address().port
+  for(const path of ['copilot-chat','agy-chat']){
+    const r=await fetch(origin+'/bridge/'+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:JSON.stringify(messages)})
+    assert.equal(r.status,200)
+  }
+  assert.deepEqual(seen,[[messages[0].content,messages.slice(1)],[undefined,messages]])
+})
+
+test('Startup metadata can overlap chat on the same profile without blocking the first request', {timeout:15000},async t=>{
+  const ready=Promise.withResolvers(),release=Promise.withResolvers()
+  const app=await serve({port:0,capacity:()=>2,invoke:async({prompt})=>{
+    if(prompt)return 'reply'
+    ready.resolve()
+    await release.promise
+    return {login:'chatgpt'}
+  }})
+  t.after(()=>{release.resolve();app.close()})
+  const origin='http://127.0.0.1:'+app.address().port
+  const post=path=>fetch(origin+'/bridge/'+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
+    body:path==='codex'?'[{"role":"user","content":"test"}]':'{}'})
+  const status=post('status')
+  await ready.promise
+  assert.equal((await post('login')).status,409)
+  assert.equal((await (await post('codex')).json()).result,'reply')
+  release.resolve()
+  assert.equal((await status).status,200)
 })

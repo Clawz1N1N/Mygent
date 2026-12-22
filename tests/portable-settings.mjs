@@ -77,3 +77,9 @@ test('Opt-in settings backup and startup review stage prompts without enabling t
   assert.equal(await page.getAttribute('html','data-theme'),'light')
   assert.deepEqual(errors,[])
 })
+
+test('Agent backup review uses a byte budget instead of a profile count',()=>{
+  const agents=Array.from({length:100},(_,i)=>({name:'Agent '+i,prompt:'Check claims'}))
+  assert.equal(reviewSettings({...settings,agents}).agents.length,100)
+  assert.throws(()=>reviewSettings({...settings,agents:agents.map(a=>({...a,prompt:'A'.repeat(32768)}))}))
+})

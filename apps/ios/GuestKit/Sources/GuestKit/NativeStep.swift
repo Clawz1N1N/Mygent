@@ -26,14 +26,14 @@ public struct NativeStep: Equatable {
 
     public struct InvalidPlan: LocalizedError {
         public var errorDescription: String? {
-            "Use 1–16 lines. Each line needs an action and one exact ID."
+            "Use a script of up to 16 KiB. Each line needs an action and one exact ID."
         }
     }
 
     public static func parse(_ text: String) throws -> [Self] {
-        guard text.utf8.count <= 4096 else { throw InvalidPlan() }
+        guard text.utf8.count <= 16 * 1024 else { throw InvalidPlan() }
         let lines = text.split(whereSeparator: { $0.isNewline })
-        guard (1...16).contains(lines.count) else { throw InvalidPlan() }
+        guard !lines.isEmpty else { throw InvalidPlan() }
         return try lines.map { line in
             let parts = line.split(whereSeparator: { $0.isWhitespace })
             guard parts.count == 2, let action = Action(rawValue: String(parts[0])),

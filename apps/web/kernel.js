@@ -1,4 +1,4 @@
-let runtime, standard
+let runtime, standard, compactStandard
 export async function boot() {
   const [binary,manifest] = await Promise.all(['kernel.wasm','standard.json'].map(async path=>{
     const r=await fetch(new URL(path,import.meta.url))
@@ -7,6 +7,21 @@ export async function boot() {
   }))
   runtime=(await WebAssembly.instantiate(binary)).instance.exports
   standard=call({op:'resolve',modules:manifest})
+  // Optional on an upgrade from an older offline cache. Retain the full
+  // prompt if this particular asset is not yet available.
+  compactStandard=standard
+  try{
+    const response=await fetch(new URL('small-model.txt',import.meta.url))
+    if(!response.ok)return
+    const text=(await response.text()).trim().replaceAll('\r\n','\n')
+    if(text.startsWith('You are Mygent.'))compactStandard=standard.map(m=>{
+      if(m.id==='mygent.agent')return {...m,text:''}
+      if(m.id==='mygent.permissions')return {...m,text:m.text+'\n\n'+text}
+      if(m.id==='mygent.completion'||m.id==='mygent.quality')return {...m,text:''}
+      return m
+    })
+  }catch{}
+
 }
 export function call(message){
   if(!runtime) throw Error('Ядро ще не готове')
@@ -38,7 +53,11 @@ export function recall(goal){
   return facts().map(text=>({text,score:words.filter(w=>text.toLowerCase().includes(w)).length}))
     .filter(m=>m.score).sort((a,b)=>b.score-a.score).slice(0,5).map(m=>m.text)
 }
-export function compose({instructions='',memory='',skill='',extensions=''}){
-  const modules=extensions?[...standard,{id:'mygent.extensions',api:1,kind:'prompt',requires:['mygent.permissions'],text:extensions}]:standard
+export function smallModel(model=''){
+  return model.split(/[-_/: ]/).some(part=>/^\d+(?:\.\d+)?b$/i.test(part)&&Number(part.slice(0,-1))>0&&Number(part.slice(0,-1))<=1)
+}
+export function compose({instructions='',memory='',skill='',extensions='',model=''}) {
+  const active=smallModel(model)?compactStandard:standard
+  const modules=extensions?[...active,{id:'mygent.extensions',api:1,kind:'prompt',requires:['mygent.permissions'],text:extensions}]:active
   return call({op:'compose',modules,instructions,memory,skill})
 }

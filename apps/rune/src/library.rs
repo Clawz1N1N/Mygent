@@ -334,12 +334,8 @@ impl State {
         if let Some(i) = existing {
             skill.enabled = skills[i].enabled;
             skills[i] = skill;
-        } else if skills.len() < 12 {
-            skills.push(skill)
         } else {
-            self.library.preview = Some(skill);
-            self.library.error = "Remove an item before adding another (12 per chat).".into();
-            return;
+            skills.push(skill)
         }
         self.save()
     }
@@ -860,6 +856,15 @@ pub fn view(s: &State) -> El {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn more_than_twelve_reviewed_items_can_be_installed() {
+        let mut rt = app().headless_runtime((375., 812.), rune::Env::default());
+        for n in 0..20 {
+            rt.state.library.preview = Some(entry(&format!("commands/a{n}.md"), "Summarize"));
+            rt.state.install_preview();
+        }
+        assert_eq!(rt.state.chats[0].skills.len(), 20);
+    }
     fn entry(path: &str, content: &str) -> Skill {
         Skill {
             source: "team/example".into(),

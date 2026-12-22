@@ -43,7 +43,7 @@ const libraryIds=['library.import','library.refresh','library.details','library.
 // operation or target. Even the selector drafts live only in this modal.
 function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,scene=null){
   const choices=batch?new Map([...checks,['tap','Tap once']]):guest?guestChecks:checks
-  const limit=batch?6:4
+  const limit=batch?Infinity:4
   const ids=scene?.controls??(guest?guestIds:library?libraryIds:null)
   return new Promise(resolve=>{
     const dialog=document.createElement('dialog')
@@ -58,7 +58,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
     add(dialog,'h2','Check a test app')
     add(dialog,'p','Local test app · '+bundle)
     add(dialog,'p',scene?'A fresh instance inside Mygent. No external runner. Results stay on this device.':
-      batch?'Local batch · up to six steps in one runner session. Never enter secrets.':'Agent request. Choose checks yourself. Never enter secrets.')
+      batch?'Local batch · one reviewed sequence per session, up to 16 KiB. Never enter secrets.':'Agent request. Choose checks yourself. Never enter secrets.')
     const description=add(dialog,'pre',String(goal||'').slice(0,500).replace(/[\p{Cc}\p{Cf}]/gu,' '))
     description.dir='auto'
     if(batch)add(dialog,'p','Follow each tap with a check. Mygent retries observations only and stops at the first failed check. Taps can change app data.')
@@ -112,6 +112,10 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
       if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||
         expect==='tap'&&(i+1===values.length||values[i+1].expect==='tap')))){
         info.textContent='Use at least two steps and follow every tap with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
+        return
+      }
+      if(batch&&new TextEncoder().encode(JSON.stringify({op:'batch',checks:values})).length>16*1024){
+        info.textContent='The review exceeds 16 KiB. Split the sequence and review each part.'
         return
       }
       if(scene&&values.some(({element,expect})=>expect==='tap'&&!scene.tappable.includes(element))){

@@ -76,11 +76,18 @@ impl Book {
         result
     }
     pub(crate) fn stage(&self, items: Vec<Shared>) -> Result<Vec<Shared>, ()> {
-        if items.len() > 32 {
-            return Err(());
-        }
+        let mut seen: std::collections::HashSet<_> = self
+            .agents
+            .iter()
+            .map(|a| (a.name.as_str(), a.prompt.as_str()))
+            .chain(
+                self.incoming
+                    .iter()
+                    .map(|a| (a.name.as_str(), a.prompt.as_str())),
+            )
+            .collect();
         let mut result = vec![];
-        for v in items {
+        for v in &items {
             if v.name.trim().is_empty()
                 || v.name.chars().count() > 48
                 || v.name.chars().any(char::is_control)
@@ -91,17 +98,19 @@ impl Book {
             {
                 return Err(());
             }
-            if !self
-                .agents
-                .iter()
-                .any(|a| a.name == v.name && a.prompt == v.prompt)
-                && !self.incoming.contains(&v)
-                && !result.contains(&v)
-            {
-                result.push(v)
+            if seen.insert((&v.name, &v.prompt)) {
+                result.push(v.clone())
             }
         }
-        if self.incoming.len() + result.len() > 64 {
+        // A remote peer may supply many definitions. Bound stored data, not names.
+        if self
+            .incoming
+            .iter()
+            .chain(&result)
+            .map(|v| v.name.len() + v.prompt.len() + 32)
+            .sum::<usize>()
+            > 2 * 1024 * 1024
+        {
             return Err(());
         }
         Ok(result)
@@ -357,10 +366,6 @@ impl State {
             a.prompt = prompt.to_owned();
             id.clone()
         } else {
-            if b.agents.len() >= 32 {
-                e.notice = "Remove an agent to add another (32 per device).".into();
-                return;
-            }
             b.sequence += 1;
             let id = format!("role-{}", b.sequence);
             b.agents.push(Agent {
@@ -1083,6 +1088,20 @@ pub fn panel(s: &State) -> El {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn many_small_profiles_import_without_a_count_limit() {
+        let mut b = Book::default();
+        let roles: Vec<_> = (0..100)
+            .map(|n| Shared {
+                name: format!("Agent {n}"),
+                prompt: "Evaluate".into(),
+            })
+            .collect();
+        let pending = b.stage(roles.clone()).unwrap();
+        assert_eq!(pending.len(), 100);
+        b.receive(pending);
+        assert!(b.stage(roles).unwrap().is_empty());
+    }
     #[test]
     fn mentions_are_scoped_to_one_turn_plus_an_optional_followup() {
         let mut rt = app().headless_runtime((375., 812.), rune::Env::default());

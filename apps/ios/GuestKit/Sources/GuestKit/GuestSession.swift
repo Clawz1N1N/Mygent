@@ -80,15 +80,18 @@ public struct GuestTestPlan {
     /// The local WDA batch dialect resolves exact IDs inside one registered scene.
     /// Both "unique" and "visible" require a single visible UIKit control here.
     public init(batch: [[String: String]], controls: Set<String>, tappable: Set<String>) throws {
-        guard (2...6).contains(batch.count) else { throw NativeStep.InvalidPlan() }
+        guard batch.count >= 2 else { throw NativeStep.InvalidPlan() }
         var lines = [String]()
         var needsCheck = false
+        var remaining = 16 * 1024 + 1
         for item in batch {
             guard item.count == 2, let id = item["element"], controls.contains(id),
                   !id.contains(where: { $0.isWhitespace }), let command = item["expect"],
                   ["unique", "visible", "enabled", "disabled", "selected", "absent", "tap"].contains(command),
                   !(needsCheck && command == "tap")
             else { throw NativeStep.InvalidPlan() }
+            remaining -= command.utf8.count + id.utf8.count + 2
+            guard remaining >= 0 else { throw NativeStep.InvalidPlan() }
             needsCheck = command == "tap"
             let action = ["unique", "visible"].contains(command) ? "find" : command
             lines.append(action + " " + id)

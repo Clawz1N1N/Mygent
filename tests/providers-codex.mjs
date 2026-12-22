@@ -3,9 +3,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { codex } from '../tools/codex.mjs';
+import { codex, bridgeFailure } from '../tools/codex.mjs';
 
-function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask, idle, supportedReasoningEfforts } = {}) {
+function fixture({ pages, login = 'chatgpt', email='secret', allowed = true, error, ask, idle, supportedReasoningEfforts } = {}) {
   const calls = [];
   const child = new EventEmitter();
   const launch = (_file, args, options) => {
@@ -31,7 +31,7 @@ function fixture({ login = 'chatgpt', email='secret', allowed = true, error, ask
       const result = {
         'initialize': {},
         'account/read': { account: login ? { type: login, email } : null },
-        'model/list': msg.params.cursor
+        'model/list': pages ? pages(msg.params.cursor) : msg.params.cursor
           ? {data:[{id:'other'},{id:'model-test'},{id:'unsafe name'}]}
           : {data:[{model:'model-test',id:'old',internal:'secret',supportedReasoningEfforts},{id:'hidden',hidden:true}],nextCursor:'cursor'},
         'account/rateLimits/read': {
@@ -155,4 +155,33 @@ test('Codex catalog exposes only explicit identity and supported efforts, turn/s
   await codex({...chat,prompt:'ok',selection:'model-test',effort:'xhigh'})
   assert.equal(chat.calls.at(-1).params.effort,'xhigh')
   assert.equal(chat.calls.at(-2).params.model,'model-test')
+})
+
+test('Codex replaces the base prompt with Mygent instructions once',async()=>{
+  const mock=fixture()
+  const system='Mygent. Synthetic role marker ABC-128.'
+  await codex({launch:mock.launch,system,prompt:'User request'})
+  const start=mock.calls.find(m=>m.method==='thread/start').params
+  assert.equal(start.baseInstructions,system)
+  assert.equal(start.ephemeral,true)
+  assert.equal(start.sandbox,'read-only')
+  assert.equal(JSON.stringify(mock.calls).split('ABC-128').length,2)
+})
+
+test('Model discovery uses the cursor and response budget, rejecting cycles without a page-count cutoff',async()=>{
+  const pages=cursor=>{
+    const p=Number(cursor||0)
+    return {data:Array.from({length:25},(_,i)=>({id:'item-'+(25*p+i)})),nextCursor:p===23?null:String(p+1)}
+  }
+  const catalog=await codex({...fixture({pages}),listModels:true})
+  assert.equal(catalog.models.at(-1),'item-599')
+  const loop=fixture({pages:()=>({data:[],nextCursor:'again'})})
+  await assert.rejects(codex({...loop,listModels:true}),/Incomplete model list/)
+})
+
+test('Temporary directory denial is distinct from provider login and never leaks a path',()=>{
+  const report=bridgeFailure(Object.assign(new Error('private path'),{syscall:'mkdtemp',code:'EPERM'}))
+  assert.equal(report.code,'temporary-directory')
+  assert.equal(report.exhausted,false)
+  assert.doesNotMatch(JSON.stringify(report),/private path/)
 })

@@ -1,11 +1,13 @@
 #if MYGENT_RUNE
 import UIKit
+import GuestKit
 
 /// Native front-end to the same reviewed WDA operations as the workspace.
 /// Targets, typed samples and resulting screenshots never enter a URL or a web view.
 @MainActor
 final class RuneTestsController: UIViewController {
     private let runner: WebDriverAgentPlugin
+    private let linkedGuest: GuestLaunch?
     private let stack = UIStackView()
     private let result = UILabel()
     private let tool = UIButton(configuration: .bordered())
@@ -25,10 +27,12 @@ final class RuneTestsController: UIViewController {
     private var mode = "find"
     private var pending = false
 
-    init(runner: WebDriverAgentPlugin, testBundle: String? = nil) {
+    init(runner: WebDriverAgentPlugin, testBundle: String? = nil, linkedGuest: GuestLaunch? = nil) {
+        self.linkedGuest = linkedGuest
         self.runner = runner
         super.init(nibName: nil, bundle: nil)
         bundle.text = testBundle
+        if linkedGuest != nil { mode = "batch" }
     }
 
     required init?(coder: NSCoder) { nil }
@@ -63,7 +67,7 @@ final class RuneTestsController: UIViewController {
             label.adjustsFontForContentSizeCategory = true
         }
         result.text = "Use a dedicated, signed WebDriverAgent runner on 127.0.0.1:8100. Test your own apps only."
-        help.text = "2–6 lines. Enter an operation and accessibility ID per line. Follow each tap with unique, visible, enabled, disabled, selected or absent."
+        help.text = "At least two lines, 16 KiB and 21 seconds per session. Enter an operation and accessibility ID per line. Follow each tap with unique, visible, enabled, disabled, selected or absent."
         for (field, hint) in [(bundle, "Test app bundle ID"), (element, "Accessibility ID"),
                               (expected, "Expected enabled control ID (optional)"),
                               (sample, "Sample text only, no secrets")] {
@@ -73,6 +77,16 @@ final class RuneTestsController: UIViewController {
             field.autocapitalizationType = .none
             field.spellCheckingType = .no
             field.borderStyle = .roundedRect
+        }
+        if let target = linkedGuest {
+            title = "Test LiveContainer guest"
+            tool.isHidden = true
+            bundle.placeholder = "Signed LiveContainer host bundle ID"
+            bundle.accessibilityLabel = bundle.placeholder
+            element.placeholder = "Guest-only visible accessibility ID"
+            element.accessibilityLabel = element.placeholder
+            result.text = "Use a signed WDA runner with your own guest. Enter the host bundle ID from your signing profile, not the guest ID."
+            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible at launch and before every tap.\n" + (help.text ?? "")
         }
         script.accessibilityLabel = "Freefall sequence"
         script.font = .preferredFont(forTextStyle: .body)
@@ -129,7 +143,7 @@ final class RuneTestsController: UIViewController {
 
     private func updateFields() {
         view.endEditing(true)
-        element.isHidden = mode == "capture" || mode == "batch"
+        element.isHidden = mode == "capture" || (mode == "batch" && linkedGuest == nil)
         sample.isHidden = mode != "type"
         expected.isHidden = !["tap", "type", "swipe"].contains(mode)
         direction.isHidden = mode != "swipe"
@@ -150,9 +164,9 @@ final class RuneTestsController: UIViewController {
             if action == "batch" {
                 let lines = script.text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
                 let checks = lines.map { $0.split(whereSeparator: { $0.isWhitespace }) }
-                guard script.text.utf8.count <= 1024, (2...6).contains(checks.count),
+                guard script.text.utf8.count <= 16 * 1024, checks.count >= 2,
                       checks.allSatisfy({ $0.count == 2 }) else {
-                    result.text = "Enter two to six lines with one operation and ID per line."
+                    result.text = "Enter at least two lines with an operation and ID per line, up to 16 KiB."
                     return
                 }
                 fields["checkId"] = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
@@ -163,7 +177,7 @@ final class RuneTestsController: UIViewController {
         recovery.isHidden = true
         setPending(true)
         result.text = "Waiting for local review and runner response…"
-        runner.handle(fields, from: self) { [weak self] value, error in
+        runner.handle(fields, from: self, linkedGuest: action == "batch" ? linkedGuest : nil) { [weak self] value, error in
             guard let self else { return }
             setPending(false)
             let data = value as? [String: Any]

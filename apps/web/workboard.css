@@ -35,3 +35,12 @@
 .hubTabs{display:flex;gap:4px;flex-wrap:wrap;background:var(--bg);padding:6px 0 12px;position:sticky;top:0;z-index:2}
 .hubTabs button{padding:6px 12px;border-radius:12px;font-size:13px}
 .hubTabs button[aria-pressed=true]{color:var(--accent);background:var(--tint)}
+
+#agentReview[open]{display:flex;flex-direction:column;gap:12px;width:min(560px,94vw);max-height:90dvh;overflow:hidden;padding:clamp(14px,3vw,24px)}
+#agentReview :is(h2,p,ol){margin:0}
+#agentReview p{color:var(--muted);font-size:13px}
+#agentReview ol{min-height:0;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain;padding-inline-start:2.5em}
+#agentReview li{padding:8px 0}
+#agentReview li+li{border-top:1px solid var(--border)}
+#agentReview li div{white-space:pre-wrap;margin-top:5px}
+#agentReview .row{justify-content:flex-end}

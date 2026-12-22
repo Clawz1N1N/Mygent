@@ -23,6 +23,9 @@ export class BridgeError extends Error {
 // Shared with the embedded desktop bridge. Only the pre-flight quota check
 // can authorize recovery. Never send the raw App Server error or account.
 export function bridgeFailure(error) {
+  if(error?.syscall==='mkdtemp'&&['EPERM','EACCES','EROFS'].includes(error.code)){
+    return {error:'The provider cannot create its private working folder.',code:'temporary-directory',exhausted:false};
+  }
   if (!(error instanceof BridgeError)) return {error:'Помилка Codex CLI', exhausted:false};
   const result = {error:error.message, exhausted:error.exhausted};
   if(error.code==='profile-access')result.code=error.code;
@@ -97,19 +100,19 @@ export async function loginCodex({launch = spawn, timeout = 165000} = {}) {
 }
 
 /** Use one private stdio connection per invocation. The CLI owns all authentication state. */
-export async function codex({ prompt, selection, effort, listModels=false, includeIdentity=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
+export async function codex({ prompt, system, selection, effort, listModels=false, includeIdentity=false, launch = spawn, timeout = 180_000, onDetails } = {}) {
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
   // Keep login and provider settings in the chosen profile. Never let a CLI
   // discover the Mygent checkout, its project rules or the user's project.
   const cwd = await mkdtemp(join(tmpdir(), 'mygent-model-'));
   try {
-    return await inDirectory(cwd, {prompt, selection, effort, listModels, includeIdentity, launch, timeout, onDetails});
+    return await inDirectory(cwd, {prompt, system, selection, effort, listModels, includeIdentity, launch, timeout, onDetails});
   } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 4 }).catch(() => {});
   }
 }
 
-async function inDirectory(cwd, {prompt, selection, effort, listModels, includeIdentity, launch, timeout, onDetails}) {
+async function inDirectory(cwd, {prompt, system, selection, effort, listModels, includeIdentity, launch, timeout, onDetails}) {
   const child = launch(codexBinary(), [
     'app-server', '--stdio',
     '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
@@ -176,12 +179,13 @@ async function inDirectory(cwd, {prompt, selection, effort, listModels, includeI
     if(listModels){
       if(account?.type!=='chatgpt')throw new BridgeError('Sign in to ChatGPT first.');
       const ids=new Set(),seen=new Set(),efforts={};
-      let cursor;
+      let cursor, catalogBytes=0;
       do{
-        if(seen.has(cursor)||seen.size>=20)throw new BridgeError('Incomplete model list.');
+        if(seen.has(cursor))throw new BridgeError('Incomplete model list.');
         seen.add(cursor);
         const page=await request('model/list',{limit:100,includeHidden:false,...(cursor?{cursor}:{})});
-        if(!Array.isArray(page.data))throw new BridgeError('Invalid model list.');
+        catalogBytes+=Buffer.byteLength(JSON.stringify(page));
+        if(catalogBytes>4*1024*1024||!Array.isArray(page.data))throw new BridgeError('Invalid model list.');
         for(const m of page.data){
           const id=m?.model||m?.id;
           if(!m?.hidden&&typeof id==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(id)){
@@ -194,7 +198,7 @@ async function inDirectory(cwd, {prompt, selection, effort, listModels, includeI
           }
         }
         cursor=page.nextCursor;
-        if(ids.size>500||(cursor&&(typeof cursor!=='string'||cursor.length>2048)))throw new BridgeError('Invalid model list.');
+        if(cursor&&(typeof cursor!=='string'||cursor.length>2048))throw new BridgeError('Invalid model list.');
       }while(cursor);
       return {models:[...ids], ...identity, ...(Object.keys(efforts).length?{efforts}:{})};
     }
@@ -222,8 +226,8 @@ async function inDirectory(cwd, {prompt, selection, effort, listModels, includeI
     const { thread, model } = await request('thread/start', {
       ...(selection?{model:selection}:{}), ephemeral: true, modelProvider: 'openai', sandbox: 'read-only', approvalPolicy: 'never',
       cwd,
-      baseInstructions: 'You provide text inference for Mygent. Follow the Mygent transcript roles, available capabilities and response format. Mygent alone handles orchestration, permissions and tool execution.',
-      developerInstructions: 'Reply to the supplied text only. Do not use tools or inspect files. Mygent action requests are plain text for host review. Never simulate a tool result.',
+      baseInstructions: system?.trim() || 'You provide text inference for Mygent. Follow the supplied transcript roles and response format.',
+      developerInstructions: 'Mygent owns orchestration and approvals. Reply to the supplied text only. Do not use tools or inspect files. Mygent action requests are plain text for host review. Never simulate a tool result.',
     });
     const { turn } = await request('turn/start', {
       threadId: thread.id, ...(effort?{effort}:{}), input: [{ type: 'text', text: prompt, text_elements: [] }],

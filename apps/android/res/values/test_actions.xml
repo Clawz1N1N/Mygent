@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="test_actions_description">Optional developer testing only. Mygent checks up to six reviewed steps in your chosen debug app. It can click, scroll or replace sample text. The service does not send app content over the network. Turn it off when finished.</string>
+    <string name="test_actions_description">Optional developer testing only. Mygent checks a reviewed sequence in your chosen debug app. It can click, scroll or replace sample text. The service does not send app content over the network. Turn it off when finished.</string>
 </resources>

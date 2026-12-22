@@ -45,6 +45,10 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
           assert.deepEqual(installed,{runtime:c.lang==='js'?'QuickJS':'MicroPython',out:c.out,disabled:true})
         }
       }
+      const strands='from strands import tool\n@tool(name="echo",description="Read back")\ndef echo(value): return value'
+      assert.equal(await run('py',strands,'{"value":"ok"}'),'ok')
+      await assert.rejects(run('py',strands.replace('name="echo"','context=True'),'{"value":"no"}'))
+      await assert.rejects(run('py',strands.replace('name="echo"','hooks=[]'),'{"value":"no"}'))
       const registration="import { tool, Agent } from '@openai/agents'\n"
       for(const policy of ['needsApproval:true','inputGuardrails:[{}]','isEnabled:false']){
         await assert.rejects(run('js',registration+"tool({name:'skip',execute:()=>42,"+policy+"})",'{}'))

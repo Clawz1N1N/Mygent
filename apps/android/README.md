@@ -26,7 +26,7 @@ In **Devices → Android → Computer Use → Test a debug app**, open **Suggest
 
 The default draft is a single action targeting one of the exact IDs you supplied. The allowed operations are tap, scroll forward, scroll back, and replacement with pre-entered local test text. The model cannot set the text. Select **Choose test app** separately, review the target, then approve **Run once** in the Android banner or cancel. Only non-system debug launcher builds are eligible. Enable the optional service only for the test and disable it afterwards.
 
-Enable **Draft a Freefall sequence** for 2–6 steps. You can also enter a local script directly under **Freefall · Run a sequence**. Inspect all steps and choose **Review sequence in Android**. Each tap, long press or scroll requires an observation afterwards. The service reports per-step elapsed times and stops on the first failure.
+Enable **Draft a Freefall sequence** for a reviewed script of at least two steps. You can also enter a local script directly under **Freefall · Run a sequence**. Inspect all steps and choose **Review sequence in Android**. Each tap, long press or scroll requires an observation afterwards. The service reports per-step elapsed times and stops on the first failure.
 
 ## Other device controls
 

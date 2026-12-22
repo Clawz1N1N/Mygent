@@ -29,12 +29,14 @@ export function portableSettings(dark){
 export function reviewSettings(data){
   const invalid=()=>Error('Invalid Mygent settings.')
   if(data?.kind!=='mygent-settings'||data.version!==1||typeof data.dark!=='boolean'||
-    !Array.isArray(data.agents)||data.agents.length>32)throw invalid()
+    !Array.isArray(data.agents))throw invalid()
   const names=new Set(['mygent'])
+  let budget=2*1024*1024
   const agents=data.agents.map(a=>{
     if(typeof a?.name!=='string'||typeof a.prompt!=='string'||!a.name.trim()||!a.prompt.trim()||
       a.name!==a.name.trim()||[...a.name].length>48||/[\0-\x1f\x7f]/.test(a.name)||bytes(a.prompt)>32768||
       a.prompt.includes('\0')||names.has(a.name.toLowerCase()))throw invalid()
+    if((budget-=bytes(a.name)+bytes(a.prompt)+32)<0)throw invalid()
     names.add(a.name.toLowerCase())
     return {name:a.name,prompt:a.prompt}
   })
@@ -45,9 +47,13 @@ export function reviewSettings(data){
 export function stageAgents(agents){
   const data=read()
   const waiting=data.waiting||[]
+  const keyOf=a=>JSON.stringify([a.name,a.prompt])
+  const seen=new Set([...data.agents,...waiting].map(keyOf))
+  let remaining=2*1024*1024-waiting.reduce((n,a)=>n+bytes(a.name)+bytes(a.prompt)+32,0)
   for(const a of agents){
-    if([...data.agents,...waiting].some(b=>a.name===b.name&&a.prompt===b.prompt))continue
-    if(waiting.length>=32)throw Error('Review pending agent prompts before importing more.')
+    if(seen.has(keyOf(a)))continue
+    if((remaining-=bytes(a.name)+bytes(a.prompt)+32)<0)throw Error('Review pending agent prompts before importing more.')
+    seen.add(keyOf(a))
     waiting.push(a)
   }
   localStorage.setItem(key,JSON.stringify({...data,waiting}))
@@ -316,7 +322,6 @@ export function initProfiles({current,project,idle,folder,notify}){
       const n=name.value.trim(),p=prompt.value.trim()
       if(!n||[...n].length>48||/[\0-\x1f]/.test(n)||!p||bytes(p)>32768||p.includes('\0'))throw Error(say('Enter a name up to 48 characters and a prompt up to 32 KiB.','Ім’я до 48 символів. Промпт до 32 КіБ.'))
       if(n.toLowerCase()==='mygent'||data.agents.some(a=>a.id!==editing?.id&&a.name.toLowerCase()===n.toLowerCase()))throw Error(say('Choose a unique name.','Оберіть унікальне ім’я.'))
-      if(!editing&&data.agents.length>=32)throw Error('32 agents maximum')
       const item={id:editing?.id||uid(),name:n,prompt:p,cloud:cloud.checked}
       if(pending)data.waiting=data.waiting.filter(a=>a!==pending)
       if(editing)Object.assign(editing,item)

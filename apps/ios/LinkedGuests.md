@@ -15,7 +15,7 @@ During a pending observation a half-second heartbeat refreshes the preview.
 Frame reuse never reuses a button or authorizes another tap.
 
 **Freefall · Choose linked app** lists the registered scenes and their exact
-control IDs. Compose two to six WDA-style steps and follow each tap with an
+control IDs. Compose at least two WDA-style steps within the 16 KiB review budget and follow each tap with an
 observation. Approve the plan in the native scene. The local driver treats
 both visible and unique as one visible matching control. Only registered
 buttons can receive a tap. Timings, results and skipped steps return to the

@@ -1,4 +1,5 @@
 import UIKit
+import GuestKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -34,7 +35,7 @@ final class WebDriverAgentPlugin {
         cancelReview?()
     }
 
-    func handle(_ fields: [String: Any], from host: UIViewController, reply: @escaping PluginReply) {
+    func handle(_ fields: [String: Any], from host: UIViewController, linkedGuest: GuestLaunch? = nil, reply: @escaping PluginReply) {
         guard fields["scene"] == nil else {
             reply(nil, "Choose a linked scene in the local inspector.")
             return
@@ -51,7 +52,7 @@ final class WebDriverAgentPlugin {
             return
         }
         let step: WDAStep
-        do { step = try WDAStep(fields) }
+        do { step = try WDAStep(fields, linkedGuest: linkedGuest) }
         catch { reply(["error": error.localizedDescription], nil); return }
         let confirm = UIAlertController(title: "WebDriverAgent · local test",
             message: step.review + "\nUse only your own build and trusted runner on this device. Never enter secrets.",
@@ -130,10 +131,11 @@ private struct WDAStep {
     let direction: String
     let expected: String
     let review: String
+    private let guestTest: GuestRunnerTarget?
     private(set) var checkID: String? = nil
     private var checks = [(element: String, expect: String)]()
 
-    init(_ fields: [String: Any]) throws {
+    init(_ fields: [String: Any], linkedGuest: GuestLaunch?) throws {
         action = fields["action"] as? String ?? ""
         bundle = fields["bundleId"] as? String ?? ""
         guest = Bundle.main.bundleIdentifier ?? ""
@@ -141,6 +143,17 @@ private struct WDAStep {
         text = fields["text"] as? String ?? ""
         direction = fields["direction"] as? String ?? ""
         expected = fields["expected"] as? String ?? ""
+        // A web request cannot supply a launch URL. The target is a typed
+        // value from the native IPA library and never comes from JSON.
+        if let linkedGuest {
+            guard action == "batch", bundle != guest,
+                  let target = GuestRunnerTarget(guest: linkedGuest, host: bundle, marker: element) else {
+                throw LabError("Check the LiveContainer host ID and enter an exact guest-only marker.")
+            }
+            guestTest = target
+        } else {
+            guestTest = nil
+        }
         if action == "status" || action == "recover" {
             review = action == "status" ? "Check the dedicated runner at 127.0.0.1:8100?"
                 : "End the interrupted Mygent session on 127.0.0.1:8100? No actions will be replayed."
@@ -149,7 +162,10 @@ private struct WDAStep {
         guard !guest.isEmpty, bundle.utf8.count <= 200, !bundle.lowercased().hasPrefix("com.apple."),
               bundle.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil
         else { throw LabError("Enter the bundle ID of your own installed test app.") }
-        let heading = "Launch or activate \(bundle).\n"
+        var heading = "Launch or activate \(bundle).\n"
+        if let linkedGuest {
+            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\nVerify visible guest marker \(element) before testing and before each tap.\n"
+        }
         if action == "capture" {
             review = heading + "Capture the whole device screen, including overlays, for local preview?"
             return
@@ -161,9 +177,10 @@ private struct WDAStep {
             guard let id = fields["checkId"] as? String,
                   id.range(of: #"\A[a-f0-9]{32}\z"#, options: .regularExpression) != nil,
                   let list = fields["checks"] as? [[String: String]],
-                  (batch ? 2...6 : 1...4).contains(list.count)
+                  (batch ? list.count >= 2 : (1...4).contains(list.count))
             else { throw LabError("Invalid number of test steps.") }
             var labels = [String]()
+            var budget = 16 * 1024
             for (index, item) in list.enumerated() {
                 guard let name = item["element"], let expectation = item["expect"],
                       item.count == 2,
@@ -173,6 +190,8 @@ private struct WDAStep {
                       name.utf8.count <= 128, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       name.rangeOfCharacter(from: forbidden) == nil
                 else { throw LabError("Invalid assertion.") }
+                budget -= name.utf8.count + expectation.utf8.count + 2
+                guard budget >= -1 else { throw LabError("Review one script of up to 16 KiB at a time.") }
                 checks.append((name, expectation))
                 labels.append("• \(expectation) · \(name)")
             }
@@ -276,7 +295,11 @@ private struct WDAStep {
         if action == "status" || action == "recover" {
             return ["message": "Ready · " + diagnostics, "ready": true]
         }
-        let capabilities: JSON = ["bundleId": bundle, "forceAppLaunch": false, "shouldTerminateApp": false]
+        var options: JSON = ["bundleId": bundle, "forceAppLaunch": false, "shouldTerminateApp": false]
+        // WDA opens this deep link against the specified signed host. Never
+        // retry a failed guest launch by activating the host without the link.
+        if let guestTest { options["initialUrl"] = guestTest.launchURL.absoluteString }
+        let capabilities = options
         try Task.checkCancellation()
         // Once session creation is sent, recover its ID even during a stop so
         // the dedicated runner can be released. No assertion runs after stop.
@@ -337,10 +360,28 @@ private struct WDAStep {
                     try await foreground()
                     return ok
                 }
+                if let guestTest {
+                    // The host may show its own UI while preparing a guest.
+                    // Wait for the guest itself before checking its controls.
+                    let until = ContinuousClock.now.advanced(by: .seconds(6))
+                    var interval = 32
+                    while !(try await inspect((guestTest.marker, "visible"))) {
+                        guard ContinuousClock.now < until else {
+                            throw LabError("Guest marker not visible. No taps were sent. Check the launch in LiveContainer.")
+                        }
+                        try await Task.sleep(for: .milliseconds(interval))
+                        interval = min(320, interval * 2)
+                    }
+                }
                 var passed = [Bool]()
                 var times = [Int]()
                 for item in checks {
                     let start = ContinuousClock.now
+                    if item.expect == "tap", let guestTest {
+                        guard try await inspect((guestTest.marker, "visible")) else {
+                            throw LabError("Guest marker lost. Remaining actions cancelled.")
+                        }
+                    }
                     // Share the preceding foreground guard only for adjacent observations.
                     var ok = try await inspect(item, checked: !passed.isEmpty && item.expect != "tap")
                     var interval = 16

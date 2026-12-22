@@ -209,6 +209,17 @@ pub mod host {
         }
         Ok(req)
     }
+    pub fn connection_error(v: &Value) -> Option<&'static str> {
+        match v["code"].as_str()? {
+            "temporary-directory" => Some(
+                "The account service cannot create a private temporary folder. Check write access or open Mygent through its desktop launcher.",
+            ),
+            "profile-access" => Some(
+                "The CLI cannot access this profile. Open Mygent through its desktop launcher or choose another account.",
+            ),
+            _ => None,
+        }
+    }
     pub fn call(key: &str, id: &str) -> Result<Value, String> {
         let mut r = request(
             key,
@@ -232,6 +243,9 @@ pub mod host {
             .limit(1024 * 1024)
             .read_json()
             .map_err(|_| "Invalid account response")?;
+        if let Some(reason) = connection_error(&v) {
+            return Err(reason.into());
+        }
         if v["error"].is_string() {
             return Err(
                 "Account unavailable. Check the official provider plugin and sign-in.".into(),

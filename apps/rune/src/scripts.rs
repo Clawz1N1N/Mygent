@@ -155,7 +155,6 @@ impl Scripts {
             .and_then(|s| serde_json::from_str::<Vec<Tool>>(&s).ok())
             .unwrap_or_default()
             .into_iter()
-            .take(16)
             .filter(|t| t.bytes().is_ok())
             .collect();
         let inbox = prefs
@@ -163,7 +162,6 @@ impl Scripts {
             .and_then(|data| serde_json::from_str::<Vec<Shared>>(&data).ok())
             .unwrap_or_default()
             .into_iter()
-            .take(16)
             .filter(|p| {
                 p.checked().is_ok()
                     && !tools
@@ -190,16 +188,33 @@ impl Scripts {
     pub fn waiting(&self) -> usize {
         self.inbox.len()
     }
-    pub fn exports(&self, known: &mut std::collections::HashSet<(String, String)>) -> Vec<Shared> {
-        self.tools
-            .iter()
-            .filter(|t| known.insert((t.name.clone(), t.digest.clone())))
-            .map(|t| Shared {
-                name: t.name.clone(),
-                digest: t.digest.clone(),
-                data: t.data.clone(),
-            })
-            .collect()
+    pub fn exports(
+        &self,
+        known: &mut std::collections::HashSet<(String, String)>,
+        budget: usize,
+    ) -> Vec<Shared> {
+        // The next acknowledgement resumes at the first unsent tool. Use the
+        // base64 length directly. Filename validation excludes JSON escapes.
+        let mut left = budget.saturating_sub(2);
+        let mut out = vec![];
+        for tool in &self.tools {
+            let id = (tool.name.clone(), tool.digest.clone());
+            if known.contains(&id) {
+                continue;
+            }
+            let size = tool.name.len() + tool.data.len() + tool.digest.len() + 64;
+            if size > left {
+                break;
+            }
+            left -= size;
+            known.insert(id);
+            out.push(Shared {
+                name: tool.name.clone(),
+                digest: tool.digest.clone(),
+                data: tool.data.clone(),
+            });
+        }
+        out
     }
     fn keep_inbox(&mut self, items: Vec<Shared>) -> Result<(), ()> {
         self.prefs
@@ -209,26 +224,29 @@ impl Scripts {
         Ok(())
     }
     pub fn stage(&mut self, items: Vec<Shared>) -> Result<(), ()> {
-        if items.len() > 16 {
-            return Err(());
-        }
+        let mut known: std::collections::HashSet<_> = self
+            .tools
+            .iter()
+            .map(|t| (t.name.clone(), t.digest.clone()))
+            .chain(
+                self.inbox
+                    .iter()
+                    .map(|t| (t.name.clone(), t.digest.clone())),
+            )
+            .collect();
         let mut inbox = self.inbox.clone();
         for item in items {
             item.checked()?;
-            if self
-                .tools
-                .iter()
-                .any(|t| t.name == item.name && t.digest == item.digest)
-                || inbox
-                    .iter()
-                    .any(|t| t.name == item.name && t.digest == item.digest)
-            {
-                continue;
+            if known.insert((item.name.clone(), item.digest.clone())) {
+                inbox.push(item)
             }
-            if inbox.len() >= 16 {
-                return Err(());
-            }
-            inbox.push(item)
+        }
+        if inbox.len() == self.inbox.len() {
+            return Ok(());
+        }
+        // A peer cannot indefinitely grow the unreviewed local inbox.
+        if serde_json::to_vec(&inbox).unwrap().len() > 16 * 1024 * 1024 {
+            return Err(());
         }
         self.keep_inbox(inbox)
     }
@@ -277,11 +295,8 @@ impl Scripts {
         let mut next = self.tools.clone();
         if let Some(i) = next.iter().position(|t| t.name == tool.name) {
             next[i] = tool
-        } else if next.len() < 16 {
-            next.push(tool)
         } else {
-            self.note = "Remove a tool before installing another (16 per device).".into();
-            return;
+            next.push(tool)
         }
         self.commit(next)
     }
@@ -652,6 +667,29 @@ pub fn view(s: &State) -> El {
 mod tests {
     use super::*;
     #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn script_batches_fill_space_without_losing_the_next_tool() {
+        let mut s = Scripts::new();
+        for i in 0..60 {
+            s.candidate =
+                Some(Tool::new(format!("example{i}.js"), b"module.exports=s=>s").unwrap());
+            s.install();
+        }
+        assert_eq!(s.tools.len(), 60);
+        let mut seen = std::collections::HashSet::new();
+        assert!(s.exports(&mut seen, 1).is_empty() && seen.is_empty());
+        let mut dest = Scripts::new();
+        while seen.len() < 60 {
+            let chunk = s.exports(&mut seen, 1200);
+            assert!(!chunk.is_empty() && serde_json::to_vec(&chunk).unwrap().len() <= 1200);
+            dest.stage(chunk.clone()).unwrap();
+            dest.stage(chunk).unwrap();
+        }
+        assert!(s.exports(&mut seen, 1200).is_empty());
+        assert_eq!(dest.waiting(), 60);
+        assert!(dest.rules().is_empty());
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     fn adapters(public: bool) {
         let cases: Vec<serde_json::Value> =
             serde_json::from_str(include_str!("../../../tests/rune-script-cases.json")).unwrap();
@@ -712,7 +750,14 @@ mod tests {
             content: "Transform text".into(),
         });
         let prompt = |s: &State| {
-            s.compose_turn(0, Provider::Codex, true, 0).unwrap()[0]
+            let resume = super::super::team::Resume {
+                pins: &Default::default(),
+                helper: Provider::Antigravity,
+                round: 1,
+                omitted: 0,
+                english: false,
+            };
+            s.compose_turn(0, Provider::Codex, Some(resume), 0).unwrap()[0]
                 .content
                 .clone()
         };

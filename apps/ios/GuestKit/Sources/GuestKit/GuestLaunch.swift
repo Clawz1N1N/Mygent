@@ -40,3 +40,19 @@ public struct GuestLaunch: Equatable, Sendable {
         return parts.url
     }
 }
+
+/// Native WDA tests always launch a linked guest in a named, signed host.
+/// The marker is an accessibility ID chosen by the tester, not proof of identity.
+public struct GuestRunnerTarget: Sendable {
+    public let marker: String
+    public let launchURL: URL
+
+    public init?(guest: GuestLaunch, host: String, marker: String) {
+        guard host.utf8.count <= 200, !host.lowercased().hasPrefix("com.apple."),
+              host.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil,
+              marker.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil,
+              let link = guest.url else { return nil }
+        self.marker = marker
+        self.launchURL = link
+    }
+}

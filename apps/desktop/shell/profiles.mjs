@@ -20,7 +20,7 @@ export async function profileStore(home){
     if(!['codex','antigravity'].includes(provider))throw Error('Unknown profile type')
     const google=provider==='antigravity'
     const store=google?agyProfiles:profiles
-    if(creating||store.size>=33)throw Error('Cannot create another profile')
+    if(creating)throw Error('Cannot create another profile')
     creating=true
     try{
       const id=(google?'a-':'p-')+randomUUID().replaceAll('-','')

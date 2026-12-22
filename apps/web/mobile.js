@@ -107,17 +107,17 @@ export function androidProposal(text, allowed, sample) {
 }
 
 export function androidSteps(text, allowed) {
-  const invalid = () => { throw Error('Use 2–6 steps with exact view IDs. Follow every action with a check.') }
-  if (typeof text !== 'string' || text.length > 640) invalid()
+  const invalid = () => { throw Error('Use at least two steps with exact view IDs, up to 16 KiB. Follow every action with a check.') }
+  if (typeof text !== 'string' || text.length > 16 * 1024) invalid()
   const lines = text.trim().split(/\r?\n/)
-  if (lines.length < 2 || lines.length > 6) invalid()
+  if (lines.length < 2) invalid()
   let needsCheck = false
-  const seen = new Set()
+  const seen = new Set(), permitted = allowed && new Set(allowed)
   const steps = lines.map(line => {
     const fields = line.trim().split(/[ \t]+/)
     const [op, id] = fields
     if (fields.length !== 2 || !/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(id) ||
-        (allowed && !allowed.includes(id))) invalid()
+        (permitted && !permitted.has(id))) invalid()
     const observes = ['visible','enabled','disabled','checked','unchecked','selected','gone'].includes(op)
     if (op === 'gone' && !seen.has(id)) invalid()
     seen.add(id)
@@ -336,10 +336,10 @@ export function mountMobile(root) {
     }
     const batch = append(test,'details')
     append(batch,'summary','Freefall · Run a sequence')
-    append(batch,'p','Use 2–6 lines. Follow each tap, longPress, forward or backward with visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only for an ID seen earlier. Only checks can retry.')
+    append(batch,'p','Use at least two lines. Keep within the 16 KiB bridge budget and 30-second session. Follow each tap, longPress, forward or backward with visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only for an ID seen earlier. Only checks can retry.')
     const steps = append(append(batch,'label','Action and resource ID per line'),'textarea')
     steps.rows = 5
-    steps.maxLength = 640
+    steps.maxLength = 16 * 1024
     steps.placeholder = 'tap save_button\nenabled success_banner'
     steps.spellcheck = false
     const runSteps = button('Review sequence in Android', () =>
@@ -350,7 +350,7 @@ export function mountMobile(root) {
     append(plan,'p','Enter the resource IDs from your test build. Capture an app and choose Open in Mygent in the preview. Check the frame before sharing it. A suggestion only fills the editable fields above. Choose the app and confirm in Android to run it.')
     const ids = append(append(plan,'label','Allowed view IDs'),'input')
     ids.placeholder = 'save_button, title_field, list'
-    ids.maxLength = 1500
+    ids.maxLength = 16 * 1024
     const task = append(append(plan,'label','Test goal'),'textarea')
     task.placeholder = 'Which of these views should I tap to save?'
     task.maxLength = 1200
@@ -412,8 +412,8 @@ export function mountMobile(root) {
     button('Suggest test',async()=>{
       if (session || !visible() || frame.hidden || !frame.naturalWidth) throw Error('Capture and review a test frame first.')
       const allowed = [...new Set(ids.value.trim().split(/[,\s]+/))]
-      if (allowed.length > 16 || !allowed.every(id=>/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(id)))
-        throw Error('Enter between 1 and 16 exact view IDs.')
+      if (!allowed.every(id=>/^[a-zA-Z_][a-zA-Z0-9_]{0,79}$/.test(id)))
+        throw Error('Enter exact view IDs.')
       const goal = task.value.trim()
       if (!goal) throw Error('Describe the expected test behavior.')
       const {supportsMedia} = await import('./media-input.js')
@@ -424,7 +424,7 @@ export function mountMobile(root) {
       if (!confirm('Send the displayed screenshot, test goal and these view IDs to '+new URL(account.baseUrl).host+' · '+account.model+'?\n'+allowed.join(', ')+'\nMake sure the image contains no personal information. No backup provider will receive it.')) return
       const before = {id:viewId.value,op:op.value,sample:sample.value,multiple:multiple.checked,steps:steps.value}
       const instruction = before.multiple
-        ? 'Draft a UI test for a debug app. Output 2 to 6 plain lines, each exactly an operation, a space and an ID from allowed. Follow every tap, longPress, forward or backward with a check using visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only to verify removal of an ID seen earlier in the same test. Return none if unsure. '
+        ? 'Draft a UI test for a debug app. Use the shortest sufficient sequence within a 30-second session, at least two plain lines, each exactly an operation, a space and an ID from allowed. Follow every tap, longPress, forward or backward with a check using visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only to verify removal of an ID seen earlier in the same test. Return none if unsure. '
         : 'Suggest one UI test action for a debug app. Use exactly one allowed view ID. Return only a JSON object with viewId (exact string from allowed) and operation (tap, forward or backward). '+(before.sample?'You can also choose text. The user supplies all test input locally. ':'')
       const entries = []
       const controller = session = new AbortController()

@@ -485,7 +485,7 @@ export async function generate({accounts, worker, messages, image, media = [], m
       const hook = !translation && promptHooks.get(signal);
       let current = messages;
       if (hook && initial[0].role === 'system' && initial[0].content.startsWith(hook.prefix)) {
-        const content = await hook.render() + initial[0].content.slice(hook.prefix.length);
+        const content = await hook.render(account) + initial[0].content.slice(hook.prefix.length);
         current = [{role:'system',content}, ...messages.slice(1)];
       }
       signal?.throwIfAborted();

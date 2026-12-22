@@ -263,6 +263,14 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
             _ = button("Launch in LiveContainer", "library.launch") {
                 $0.send(["op": "liveContainer", "name": guest.name, "container": guest.container])
             }
+#if MYGENT_RUNE
+            if let runner = testRunner {
+                _ = button("Test guest in LiveContainer", "library.testGuest") { host in
+                    let tests = RuneTestsController(runner: runner, linkedGuest: guest)
+                    host.navigationController?.pushViewController(tests, animated: true)
+                }
+            }
+#endif
         }
         _ = button(launchTarget == nil ? "Link installed guest" : "Edit guest link", "library.configure") {
             $0.editTarget(item)

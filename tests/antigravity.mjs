@@ -54,6 +54,7 @@ test('Antigravity only passes one user event on stdin with strict permissions, s
   assert.notEqual(cwd,process.cwd())
   assert.equal(JSON.parse(input).message.content,prompt)
   assert.ok(args.includes('--disable-slash-commands'))
+  assert.ok(args.includes('--no-server'))
   const settings=JSON.parse(args.at(-1))
   assert.equal(settings.toolPermission,'strict')
   assert.equal(settings.useG1Credits,false)
@@ -182,24 +183,29 @@ test('Private Antigravity operations use one isolated CLI home and carry identit
   assert.ok(calls.at(-1).includes('--no-server'))
 })
 
-test('Three agents may share one subscription. Profile mutation stays exclusive until the last response', {timeout:12000}, async t=>{
+test('Shared profiles queue excess workers and keep login exclusive', {timeout:20000}, async t=>{
   const pending=[]
   const wait=()=>new Promise(resolve=>pending.push(resolve))
-  const server=await serve({port:0,invoke:wait,agy:wait})
+  const server=await serve({port:0,capacity:()=>4,invoke:wait,agy:wait})
   t.after(()=>{for(const finish of pending)finish('cleanup');server.close()})
   const origin='http://127.0.0.1:'+server.address().port
   const post=(path,chat=true)=>fetch(origin+'/bridge/'+path,{method:'POST',
     headers:{Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},
     body:chat?'[{"role":"user","content":"test"}]':'{}'})
   for(const provider of ['codex','agy-chat']){
-    const attempts=[post(provider),post(provider),post(provider)]
-    await t.waitFor(()=>assert.equal(pending.length,3))
-    assert.equal((await post(provider)).status,409)
-    pending.shift()('first')
-    await Promise.race(attempts)
+    const attempts=Array.from({length:40},()=>post(provider))
+    await t.waitFor(()=>assert.equal(pending.length,4))
     assert.equal((await post(provider==='codex'?'login':'agy-login',false)).status,409)
-    pending.shift()('second')
-    pending.shift()('third')
-    assert.deepEqual((await Promise.all(attempts)).map(r=>r.status),[200,200,200])
+    for(let n=40;n>0;n--){
+      await t.waitFor(()=>assert.equal(pending.length,Math.min(n,4)))
+      pending.shift()('ok')
+    }
+    assert.deepEqual((await Promise.all(attempts)).map(r=>r.status),Array(40).fill(200))
   }
+})
+
+test('Antigravity catalog retains later models', async()=>{
+  const execute=async()=>Array.from({length:700},(_,i)=>'test-'+i+'\tExample').join('\n')
+  const {result}=await antigravity({action:'models',execute})
+  assert.equal(result.models.at(-1),'test-699')
 })

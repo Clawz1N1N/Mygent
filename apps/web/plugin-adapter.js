@@ -110,6 +110,11 @@ def _mg_tool(fn=None, name=None, **kw):
         _mg_tools[key]=f
         return f
     return register(fn) if fn else register
+# Only accept standalone declarations. Reject context injection and hooks.
+def _mg_strands(fn=None, *, name=None, description=None):
+    if fn is not None and not callable(fn): raise TypeError()
+    if name is not None and (not isinstance(name,str) or not name): raise ValueError()
+    return _mg_tool(fn,name)
 class _MgMCP:
     def __init__(self,*a,**kw): pass
     def tool(self,*a,**kw): return _mg_tool(*a,**kw)

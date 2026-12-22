@@ -136,6 +136,8 @@ async function python(module,source,input,validate){
   // Decorators collect callable functions. No MCP listener, resources or host tools.
   const decorators={
     'from fastmcp import FastMCP':'FastMCP=_MgMCP',
+    'from mcp.server import FastMCP':'FastMCP=_MgMCP',
+    'from strands import tool':'tool=_mg_strands',
     'from mcp.server.fastmcp import FastMCP':'FastMCP=_MgMCP',
     'from mcp.server.mcpserver import MCPServer':'MCPServer=_MgMCP',
     'from langchain_core.tools import tool':'tool=_mg_tool',

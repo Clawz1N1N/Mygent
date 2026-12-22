@@ -30,3 +30,26 @@ test('Agent can read an attached file but cannot execute unknown tools',async()=
  assert.match(res.text,/ok/)
  await assert.rejects(agent({...data,invoke:async()=>({text:'{"tool":"remember","query":"test"}'})}))
 })
+
+test('Users and models can request more than three tasks and reuse a profile',async()=>{
+  const {parallel}=await import('../apps/web/parallel.js')
+  const {explicitPlan}=await import('../apps/web/dispatcher-core.js')
+  const count=12
+  const p={...profiles[0],provider:'local-hf'}
+  const {accounts}=plan('/team '+Array(count).fill(1).join(',')+' review',[p])
+  assert.equal(accounts.length,count)
+  const named=explicitPlan('ask '+Array(count).fill('agent-1 review').join(', '),[p])
+  assert.equal(named.accounts.length,count)
+  const messages=[{role:'system',content:'Base'},{role:'user',content:'Work'}]
+  const sequential=await team({accounts,messages,onStage:()=>{},invoke:async()=>({accountId:1,text:'ok'})})
+  assert.equal(sequential.text.match(/\nok/g).length,count)
+  let running=0,peak=0
+  const result=await parallel({accounts,messages,invoke:async()=>{
+    peak=Math.max(peak,++running)
+    await new Promise(resolve=>setTimeout(resolve,1))
+    running--
+    return {text:'ok'}
+  }})
+  assert.equal(peak,1)
+  assert.equal(result.text.match(/\nok/g).length,count)
+})

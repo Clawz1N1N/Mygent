@@ -2,9 +2,13 @@ package local.mygent.app;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashSet;
 
 /** A bounded, single-use sequence. Only observations can be retried. */
 final class FreefallPlan {
+    // Under the Android bridge's 20,000-char JSON budget even with escaped newlines.
+    static final int SCRIPT_LIMIT = 16 * 1024;
+
     // Accessibility events already reflect a change. Wake a pending observation
     // early, at most once per 120 Hz frame, without postponing earlier reads.
     static int wakeDelay(long now, long scheduled, long previous) {
@@ -27,21 +31,22 @@ final class FreefallPlan {
     private boolean stopped;
 
     FreefallPlan(String script) {
-        if (script == null || script.length() > 640) throw new IllegalArgumentException();
+        if (script == null || script.length() > SCRIPT_LIMIT) throw new IllegalArgumentException();
         String[] lines = script.trim().split("\\r?\\n");
-        if (lines.length < 2 || lines.length > 6) throw new IllegalArgumentException();
+        if (lines.length < 2) throw new IllegalArgumentException();
+        HashSet<String> observed = new HashSet<>();
         for (String line : lines) {
             String[] fields = line.trim().split("[ \\t]+");
             if (fields.length != 2 || !fields[1].matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}"))
                 throw new IllegalArgumentException();
             Step step = new Step(fields[0], fields[1]);
             // A typo or inaccessible control must never look like a successful dismissal.
-            if (step.operation().equals("gone") && steps.stream().noneMatch(previous ->
-                    previous.id().equals(step.id()) && !previous.operation().equals("gone")))
+            if (step.operation().equals("gone") && !observed.contains(step.id()))
                 throw new IllegalArgumentException();
             if (!step.observes() && (!mutations.contains(step.operation()) ||
                     (!steps.isEmpty() && !steps.get(steps.size() - 1).observes())))
                 throw new IllegalArgumentException();
+            observed.add(step.id());
             steps.add(step);
         }
         if (!steps.get(steps.size() - 1).observes()) throw new IllegalArgumentException();

@@ -53,7 +53,7 @@ export function runner(bundleId,send=fetch){
     check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
     const batch=op==='batch'
     if(batch){
-      check(Array.isArray(checks)&&checks.length>=2&&checks.length<=6&&checks.every((item,i)=>
+      check(Array.isArray(checks)&&checks.length>=2&&Buffer.byteLength(JSON.stringify({op,checks}))<=16*1024&&checks.every((item,i)=>
         typeof item?.element==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(item.element)&&Object.keys(item).length===2&&
         (['unique','visible','enabled','disabled','selected','absent'].includes(item.expect)||
          item.expect==='tap'&&i+1<checks.length&&checks[i+1]?.expect!=='tap')),'Invalid batch. Follow every tap with a check.')
@@ -227,7 +227,7 @@ export async function serve({bundleId,origin,port=17351,send}){
     const controller=new AbortController()
     res.once('close',()=>controller.abort())
     try{
-      const input=await parse(req,2048)
+      const input=await parse(req,16*1024)
       reply(200,await run(input,['check','batch'].includes(input.op)||input.expected?controller.signal:undefined))
     }
     catch(e){reply(400,{error:e.message})}

@@ -95,3 +95,125 @@ test('Blank task before selecting a model, per-profile limits, automatic handoff
   assert.equal(await limits.getByLabel('Tokens').inputValue(),'50000')
   assert.deepEqual(errors,[])
 })
+
+test('A proposal can open many workers, ordered isolated results and further rounds',async()=>{
+  const many=Array.from({length:30},(_,i)=>({...worker,id:String(i)}))
+  assert.equal(assistants('compare',lead,many).length,30)
+  const tasks=many.map((_,i)=>({to:i%2,task:'job '+i}))
+  const exchange=[],statuses=[]
+  let rounds=0,calls=0,active=0,peak=0
+  const batch=tasks=>'MYGENT_HANDOFF '+JSON.stringify({tasks,resume:true})
+  const output=await coordinate({accounts:[lead],peers,messages,signal:new AbortController().signal,
+    onAssignment:()=>{},onExchange:e=>exchange.push(e),onWorker:(id,detail,status)=>statuses.push([id,status]),onToken:()=>{},
+    authorize:()=>true,authorizeBatch:()=>true,invoke:async args=>{
+      if(!args.worker){
+        if(rounds===1){
+          const reports=JSON.parse(args.messages.at(-1).content.split('\n')[1])
+          assert.equal(reports.length,tasks.length)
+          assert.equal(reports[8].failed,true)
+          assert.equal(reports[0].result,'ok job 0')
+          assert.equal(reports.at(-1).result,'ok job 29')
+        }
+        return {text:rounds++===0?batch(tasks):rounds<6?batch([{to:0,task:'next '+rounds}]):'Done'}
+      }
+      calls++
+      const task=args.messages.at(-1).content
+      assert.equal(args.messages.length,2)
+      assert.doesNotMatch(JSON.stringify(args.messages),/Private notes|My question/)
+      peak=Math.max(peak,++active)
+      await new Promise(r=>setTimeout(r,task==='job 0'?10:1))
+      active--
+      if(task==='job 8')throw Error('synthetic failure')
+      return {text:'ok '+task}
+    }})
+  assert.ok(peak>=2)
+  assert.ok(peak<=navigator.hardwareConcurrency+1)
+  assert.equal(calls,34)
+  assert.ok(statuses.some(([,s])=>s==='Failed'))
+  assert.equal(exchange.length,69)
+  assert.match(output.text,/Done$/)
+})
+
+test('Malformed and declined batches are atomic. Cancellation skips all pending slots.',async()=>{
+  const json=tasks=>'MYGENT_HANDOFF '+JSON.stringify({tasks,resume:true})
+  const jobs=Array.from({length:3},(_,i)=>({to:0,task:'work '+i}))
+  assert.equal(readHandoff(json([...jobs,{to:3,task:'wrong'}]),peers,lead),undefined)
+  assert.equal(readHandoff(json(jobs).replace('true','false'),peers,lead),undefined)
+  let n=0
+  await coordinate({accounts:[lead],peers,messages,signal:new AbortController().signal,onToken:()=>{},
+    authorizeBatch:()=>false,onExchange:()=>{},invoke:async()=>{n++;return{text:json(jobs)}}})
+  assert.equal(n,1)
+  const ctl=new AbortController()
+  await assert.rejects(coordinate({accounts:[lead],peers,messages,signal:ctl.signal,onToken:()=>{},
+    authorizeBatch:()=>true,onExchange:()=>{},onWorker:()=>{},onAssignment:()=>{},
+    invoke:async args=>{
+      if(!args.worker)return {text:json(jobs)}
+      n++
+      ctl.abort()
+      return {text:'stopped'}
+    }}),{name:'AbortError'})
+  assert.equal(n,2)
+})
+
+test('Browser approval dispatches a batch to independent workers on the selected model', {skip:!url,timeout:90000},async t=>{
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+  t.after(()=>browser.close())
+  const page=await browser.newPage({viewport:{width:1280,height:850},serviceWorkers:'block'})
+  const requests=[],errors=[]
+  page.on('pageerror',e=>errors.push(e.message))
+  page.on('dialog',d=>d.accept())
+  const tasks=Array.from({length:6},(_,i)=>({to:0,task:'focus '+(i+1)}))
+  await page.route('https://worker.invalid/**',async route=>{
+    if(route.request().method()==='GET')return route.fulfill({json:{data:[]}})
+    const {messages}=route.request().postDataJSON()
+    requests.push(messages)
+    const content=requests.length===1?'MYGENT_HANDOFF '+JSON.stringify({tasks,resume:true}):
+      requests.length===tasks.length+2?'Finished all agents':'Reviewed '+messages.at(-1).content
+    await route.fulfill({json:{choices:[{message:{content}}]}})
+  })
+  await page.goto(url)
+  await page.waitForFunction(()=>!!document.getElementById('composer').onsubmit)
+  await page.click('#models')
+  await page.click('[data-tab=api]')
+  await page.click('#add')
+  await page.selectOption('#provider','custom')
+  await page.fill('#nickname','Alpha')
+  await page.fill('#modelName','alpha')
+  await page.fill('#base','https://worker.invalid/v1')
+  await page.click('#account .primary')
+  await page.waitForSelector('#account',{state:'hidden'})
+  await page.click('#settings [data-close]')
+  await page.selectOption('#mode','auto')
+  await page.fill('#prompt','Prepare six independent checks')
+  await page.click('#send')
+  await page.waitForSelector('#agentReview[open]')
+  assert.equal(await page.locator('#agentReview li').count(),6)
+  assert.equal(requests.length,1)
+  await page.click('#agentReview .primary')
+  await page.locator('.parallelTurn').filter({hasText:'Finished all agents'}).waitFor()
+  const jobs=await page.evaluate(async()=>{
+    const {readPlan}=await import('./workboard.js')
+    const tasks=Array.from({length:12},(_,i)=>({goal:'goal '+i,order:[1]}))
+    return readPlan(JSON.stringify({parallel:true,tasks}),[{id:'a'}]).jobs.length
+  })
+  assert.equal(jobs,12)
+  assert.equal(requests.length,8)
+  assert.deepEqual(requests.slice(1,-1).map(x=>x.at(-1).content).sort(),tasks.map(t=>t.task))
+  assert.equal(await page.locator('.parallelTurn').count(),13)
+  assert.deepEqual(errors,[])
+})
+
+test('Context pressure retires only old rounds. Every round keeps the original task and latest evidence.',async()=>{
+  const ctl=new AbortController()
+  let n=0,retired=0
+  await coordinate({accounts:[{...lead,maxInput:1150}],peers,messages,signal:ctl.signal,
+    onAssignment:()=>{},onExchange:()=>{},onWorker:()=>{},onToken:()=>{},onCompact:k=>retired+=k,
+    authorize:()=>true,invoke:async args=>{
+      if(args.worker)return {text:'result '+n}
+      assert.deepEqual(args.messages[1],messages[1])
+      if(n)assert.match(args.messages.at(-1).content,new RegExp('result '+n))
+      return {text:++n<=20?handoff:'Done'}
+    }})
+  assert.equal(n,21)
+  assert.ok(retired>0)
+})

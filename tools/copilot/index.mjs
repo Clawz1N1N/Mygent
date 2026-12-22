@@ -47,7 +47,7 @@ export function createCopilot(factory=runtime){
     if(state.client)await bounded(state.client.stop(),5000).catch(()=>{})
     await rmdir(state.cwd).catch(()=>{})
   }
-  return async({action,prompt,ticket,model,signal})=>{
+  return async({action,prompt,system,ticket,model,signal})=>{
     let state,retain=false
     try{
       if(action==='finish'){
@@ -83,7 +83,7 @@ export function createCopilot(factory=runtime){
       if(action==='models'){
         const available=await bounded(client.listModels(),10000)
         return {result:{models:available.filter(m=>m?.policy?.state!=='disabled'&&typeof m?.id==='string'&&
-          /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(m.id)).map(m=>m.id).slice(0,500)}}
+          /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(m.id)).map(m=>m.id)}}
       }
       if(action==='status'||action==='finish'){
         const raw=await bounded(client.rpc.account.getQuota({}),6500).catch(()=>null)
@@ -92,6 +92,8 @@ export function createCopilot(factory=runtime){
       if(action!=='chat'||!prompt)throw Error()
       signal?.throwIfAborted()
       const session=await bounded(client.createSession({
+        systemMessage:{mode:'replace',content:(system?.trim()||'You provide text inference for Mygent.')+
+          '\nMygent alone handles permissions and execution. Reply in text. Never run tools or simulate observations.'},
         availableTools:[],excludedTools:['builtin:*','mcp:*','custom:*'],enableConfigDiscovery:false,
         onPermissionRequest:()=>({kind:'reject'}),workingDirectory:state.cwd,
         infiniteSessions:{enabled:false},...(model?{model}:{})

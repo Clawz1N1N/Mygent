@@ -321,7 +321,7 @@ final class LinkedGuestController: UIViewController {
         do {
             if let peer { plan = peer.plan }
             else { plan = try GuestTestPlan(script: script.text, controls: guest.ids, tappable: guest.tappable) }
-        } catch { report.text = "Use 1–16 commands with a registered ID.\n" + guest.ids.sorted().joined(separator: " · "); return }
+        } catch { report.text = "Use a script up to 16 KiB with registered IDs.\n" + guest.ids.sorted().joined(separator: " · "); return }
         scene.isUserInteractionEnabled = false
         script.isEditable = false
         controls.isEnabled = false

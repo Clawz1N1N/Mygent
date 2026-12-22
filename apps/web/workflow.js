@@ -5,7 +5,7 @@ import {generate} from './providers.js'
 import {runLocal} from './local.js'
 
 export function plan(text,profiles){
-  const match=text.match(/^\/team\s+(\d+,\d+(?:,\d+)?)\s+([\s\S]+)$/u)
+  const match=text.match(/^\/team\s+(\d+(?:,\d+)+)\s+([\s\S]+)$/u)
   if(!match)throw Error('Use /team 1,2,3 task. Find profile numbers in /models.')
   const accounts=match[1].split(',').map(n=>profiles[Number(n)-1])
   if(accounts.some(a=>!a?.enabled))throw Error('Check active profile numbers in /models.')
@@ -20,8 +20,8 @@ const tasks=new Map([
   ['Testing','Test boundaries and concrete examples. Separate proposed tests from observed results.']
 ])
 export async function team({accounts,messages,roles,routes,goals,onWorker,teamFallback=false,onExchange,signal,onStatus,onStage,onUsage,onLimits,onRecovery,invoke=generate}){
-  roles??=['Research','Solution','Review'].slice(0,accounts.length)
-  if(!accounts.length||accounts.length>3||roles.length!==accounts.length||roles.some(role=>!tasks.has(role))||
+  roles??=accounts.map((_,i)=>!i&&accounts.length>1?'Research':i>=2&&i===accounts.length-1?'Review':'Solution')
+  if(!accounts.length||roles.length!==accounts.length||roles.some(role=>!tasks.has(role))||
     accounts.some(a=>!a?.enabled))throw Error('Check roles and enabled team profiles.')
   const shared=[]
   let accountId

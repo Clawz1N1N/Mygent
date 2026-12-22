@@ -192,3 +192,23 @@ test('participants can address other current aliases only',async()=>{
     assert.doesNotMatch(text,/private-label|"ask":\d/)
   }
 })
+
+test('Only explicit small parameter counts select the shared compact prompt, preserving permissions and extensions',async t=>{
+  const {readFile}=await import('node:fs/promises')
+  const {boot,compose,smallModel}=await import('../apps/web/kernel.js')
+  t.mock.method(globalThis,'fetch',async url=>new Response(await readFile(url)))
+  await boot()
+  const compact=(await readFile('apps/web/small-model.txt','utf8')).trim().replaceAll('\r\n','\n')
+  const permissions=JSON.parse(await readFile('apps/web/standard.json','utf8')).find(p=>p.id==='mygent.permissions').text
+  for(const model of ['Qwen2.5-0.5B-Instruct','local:1b','lab/0.8B_model']){
+    assert.ok(smallModel(model))
+    assert.equal(compose({model}),permissions+'\n\n'+compact)
+    const prompt=compose({model,extensions:'Live roster',instructions:'User preferences'})
+    assert.match(prompt,/Live roster/)
+    assert.match(prompt,/User preferences/)
+    assert.ok(prompt.length<compose({}).length)
+  }
+  for(const model of ['chat-1.0','qwen2.5-7B','repo/12b','v1b','']){
+    assert.equal(compose({model}),compose({}))
+  }
+})

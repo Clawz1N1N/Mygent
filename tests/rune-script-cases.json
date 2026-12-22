@@ -255,5 +255,23 @@
       "n": "five"
     },
     "out": "10"
+  },
+  {
+    "lang": "py",
+    "file": "say_tool.py",
+    "url": "https://raw.githubusercontent.com/strands-agents/sdk-python/a0fcc14dc99af9a99aa061d543dbfe549622fa8c/strands-py/tests/fixtures/say_tool.py",
+    "sha256": "26457a5abaa11041ac70fe170ef1dc21ab51c57d942ed381587173ec18abb69e",
+    "params": {"name": "say", "arguments": {"input": "Mygent"}},
+    "bad": {"name": "not_a_tool", "arguments": {}},
+    "out": "Hello Mygent!"
+  },
+  {
+    "lang": "py",
+    "file": "calculator_server.py",
+    "url": "https://raw.githubusercontent.com/strands-agents/samples/7f8564d5fcda40cc79d1438f5184c450bd9daf16/python/07-ux-demos/triage-agent/backend/mcp_servers/calculator_server.py",
+    "sha256": "2d97e3d7cb5ce4c7242f76a3f11923fac8ad57368e5ba0521b8f2e212bfe7cd5",
+    "params": {"name": "multiply", "arguments": {"x": 6, "y": 7}},
+    "bad": {"name": "divide", "arguments": {"x": 3, "y": 0}},
+    "out": "42"
   }
 ]

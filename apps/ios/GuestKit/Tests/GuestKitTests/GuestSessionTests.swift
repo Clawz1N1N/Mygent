@@ -10,10 +10,13 @@ final class GuestSessionTests: XCTestCase {
         let unique = ["element": "board.add", "expect": "unique"]
         let plan = try GuestTestPlan(batch: [unique, add, visible], controls: controls, tappable: ["board.add"])
         XCTAssertEqual(plan.steps.map(\.action), [.find, .tap, .find])
+        let long = try GuestTestPlan(batch: Array(repeating: unique, count: 32),
+                                     controls: controls, tappable: [])
+        XCTAssertEqual(long.steps.count, 32)
         let invalid: [[[String: String]]] = [[add], [unique, add], [add, add, visible],
             [add, ["element": "board.add", "expect": "disabled", "text": "x"]],
             [add, ["element": "unknown", "expect": "visible"]],
-            [["element": "board.complete", "expect": "tap"], unique], Array(repeating: unique, count: 7)]
+            [["element": "board.complete", "expect": "tap"], unique], Array(repeating: unique, count: 2048)]
         for sequence in invalid {
             XCTAssertThrowsError(try GuestTestPlan(batch: sequence, controls: controls, tappable: ["board.add"]))
         }

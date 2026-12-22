@@ -18,8 +18,15 @@ public final class FreefallPlanTest {
         check(FreefallPlan.wakeDelay(103, 108, 100) == -1);
         check(FreefallPlan.wakeDelay(110, 108, 100) == -1);
         for (String text : new String[]{null, "", "tap ok", "tap a\ntap b\nenabled c", "enabled a\ntap b",
-                "tap a\nenabled A:b", "tap a\ntext b", "tap x\n\nenabled y", "enabled a\n".repeat(7),
+                "tap a\nenabled A:b", "tap a\ntext b", "tap x\n\nenabled y", "enabled a\n".repeat(2000),
                 "enabled a\nenabled " + "a".repeat(81)}) invalid(text);
+        String extended = "tap save\nenabled saved\n".repeat(50);
+        invalid(extended + "tap final");
+        FreefallPlan large = new FreefallPlan(extended);
+        large.begin(0);
+        for (int i = 1; i <= 100; i++)
+            check(large.observe(true, i * 16, 1) == (i == 100 ? 0 : 16));
+        stopped(large);
         String script = "tap save\nenabled toggle\ntap toggle\nchecked toggle";
         FreefallPlan plan = new FreefallPlan(script.replace("\n", "\r\n"));
         check(plan.review().equals("\n"+script));

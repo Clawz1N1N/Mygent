@@ -4,6 +4,20 @@ import ZIPFoundation
 @testable import GuestKit
 
 final class GuestKitTests: XCTestCase {
+    func testGuestRunnerTargetsAreLocalAndRequireVisibleMarkerIDs() throws {
+        let guest = try XCTUnwrap(GuestLaunch(name: "Test Guest.app", container: "Debug-2"))
+        let host = "org.example.LiveContainer"
+        let target = try XCTUnwrap(GuestRunnerTarget(guest: guest, host: host, marker: "app.tests.ready"))
+        XCTAssertEqual(GuestLaunch(link: target.launchURL.absoluteString), guest)
+        XCTAssertEqual(target.marker, "app.tests.ready")
+        for id in ["", " ", "one\ntwo", "abc\u{202e}def", String(repeating: "x", count: 129)] {
+            XCTAssertNil(GuestRunnerTarget(guest: guest, host: host, marker: id))
+        }
+        for bundle in ["", "host", "com.Apple.UIKit", "app..host", "org.host&url=error"] {
+            XCTAssertNil(GuestRunnerTarget(guest: guest, host: bundle, marker: "ready"))
+        }
+    }
+
     private func scratch() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
@@ -155,7 +169,7 @@ final class GuestKitTests: XCTestCase {
         XCTAssertFalse(tap.passes(matches: 1, enabled: false, selected: true, approved: true))
         XCTAssertTrue(tap.passes(matches: 1, enabled: true, selected: false, approved: true))
         XCTAssertTrue(plan[2].passes(matches: 1, enabled: true, selected: true, approved: false))
-        for bad in ["", "run test", "tap *", "tap one two", String(repeating: "find ok\n", count: 17)] {
+        for bad in ["", "run test", "tap *", "tap one two", String(repeating: "find ok\n", count: 2049)] {
             XCTAssertThrowsError(try NativeStep.parse(bad))
         }
     }

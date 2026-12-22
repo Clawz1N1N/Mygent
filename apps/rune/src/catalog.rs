@@ -41,10 +41,11 @@ impl Catalog {
 }
 fn parse(p: Provider, data: &Value) -> Vec<Model> {
     let mut list: Vec<Model> = Vec::new();
+    let mut index = std::collections::HashMap::new();
     let levels = [
         "none", "off", "minimal", "low", "medium", "high", "xhigh", "max",
     ];
-    for v in data["models"].as_array().into_iter().flatten().take(500) {
+    for v in data["models"].as_array().into_iter().flatten() {
         let Some(id) = v.as_str() else { continue };
         if id.is_empty()
             || id.len() > 120
@@ -58,7 +59,7 @@ fn parse(p: Provider, data: &Value) -> Vec<Model> {
             p == Provider::Antigravity && !base.is_empty() && levels.contains(s)
         });
         let key = variant.map_or(id, |(name, _)| name);
-        let i = list.iter().position(|m| m.id == key).unwrap_or_else(|| {
+        let i = *index.entry(key).or_insert_with(|| {
             list.push(Model {
                 id: key.into(),
                 options: vec![],
@@ -81,7 +82,7 @@ fn parse(p: Provider, data: &Value) -> Vec<Model> {
                     options.push((e.into(), id.into()))
                 }
             }
-        } else if p == Provider::Antigravity {
+        } else if p == Provider::Antigravity && !options.iter().any(|(_, v)| v == id) {
             options.push(("default".into(), id.into()))
         }
     }
@@ -146,12 +147,7 @@ fn discover(
                 ))
             }
         }
-        for part in account["additional"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .take(24)
-        {
+        for part in account["additional"].as_array().into_iter().flatten() {
             let Some(used) = part["primary"]["usedPercent"].as_f64() else {
                 continue;
             };
@@ -241,7 +237,6 @@ impl State {
                                 .filter(|s| !s.is_empty() && valid(s))
                                 .map(String::from)
                         })
-                        .take(32)
                         .collect()
                 };
                 let result = discover(provider, &base, &profile, &key);
@@ -356,4 +351,12 @@ fn effort_groups_keep_original_ids() {
         &serde_json::json!({"models":["a"],"efforts":{"a":["high","wrong","low"]}}),
     );
     assert_eq!(codex[0].options.len(), 2)
+}
+
+#[test]
+fn large_catalog_preserves_provider_order_and_last_model() {
+    let models: Vec<_> = (0..1500).map(|i| format!("model-{i}")).collect();
+    let rows = parse(Provider::Api, &serde_json::json!({"models":models}));
+    assert_eq!(rows.len(), 1500);
+    assert_eq!(rows.last().unwrap().id, "model-1499");
 }

@@ -6,7 +6,7 @@ Open **iOS test lab → Open IPA library & UI inspector** in the iPhone or iPad 
 
 * **Import IPA as a new profile** copies one app package (up to 2 GiB) from Files. GuestKit reads the top-level app's binary or XML Info.plist, checks its CRC and requires its executable entry. The library displays the app ID, version, minimum OS and whether signing resources exist. This does not authenticate the publisher or verify a signature. Only the bounded plist is decompressed in memory.
 * Importing the same IPA twice creates two profiles. Each holds the original archive and its own test files (up to 128 MiB per file) in private Application Support storage excluded from backup. Select a profile to add or export files, export its original IPA, or delete that copy and its test files after confirmation. These files belong to Mygent. Imported apps cannot read or run them.
-* **Native UI inspector → List controls** discovers UIKit buttons in the library by accessibility ID. Edit up to 16 lines and choose **Run checks**. Each line contains one of `find`, `enabled`, `disabled`, `selected`, `absent` or `tap` followed by an exact ID. The driver re-resolves each target after updates, stops on failure and permits taps only on marked navigation, refresh and detail controls. File pickers, deletion and confirmation prompts stay under manual control.
+* **Native UI inspector → List controls** discovers UIKit buttons in the library by accessibility ID. Edit a script up to 16 KiB and choose **Run checks**. Each line contains one of `find`, `enabled`, `disabled`, `selected`, `absent` or `tap` followed by an exact ID. The driver re-resolves each target after updates, stops on failure and permits taps only on marked navigation, refresh and detail controls. File pickers, deletion and confirmation prompts stay under manual control.
 * **Allow reviewed library checks from verified coordinators** temporarily selects the native sheet for peer requests. This choice expires after 15 minutes and is exclusive with checks of external apps. The coordinator can supply only a goal. Choose up to four read-only assertions on this device, review them in Mygent's native sheet and choose **Run & share** or **Cancel**. Only the assertion type and pass/fail result are shared. No file names, profile IDs, screenshots or taps are available to the coordinator.
 
 The built-in tools implement a subset of package management and UI testing. They do not include upstream runtimes. [WDA](https://github.com/appium/appium-ios/tree/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent) starts its automation server in an XCTest runner. An ordinary iOS application lacks that runner's control over other apps. [LiveContainer](https://github.com/LiveContainer/LiveContainer/tree/3.8.0) separates guest packages from data containers and has its own specialized guest loader. Public APIs for a standard signed iOS app do not provide a general-purpose native IPA loader. Mygent keeps imported executables as data.
@@ -16,6 +16,15 @@ GuestKit links [ZIPFoundation 0.9.21](https://github.com/weichsel/ZIPFoundation/
 ## Optional external tools
 
 [WebDriverAgentPlugin](../apps/ios/Sources/WebDriverAgentPlugin.swift) talks to a dedicated XCTest runner and [LiveContainerPlugin](../apps/ios/Sources/LiveContainerPlugin.swift) selects a guest already installed in LiveContainer. A signed WDA runner can test an ordinary development build with **no LiveContainer installed**.
+
+## Test a linked guest in Rune on iOS
+
+1. Import your own development IPA and link its installed LiveContainer guest to the library profile. Choose **Test guest in LiveContainer**. Use **Test installed build** only for a separate app installed directly on iOS.
+2. Enter the signed **host** bundle ID of your LiveContainer installation. Use a unique accessibility ID from the guest as the marker. It must be visible at launch and before each tap. Choose a marker specific to your test profile if you need to distinguish several accounts. An ID cannot authenticate the guest.
+3. Enter at least two steps and review the host, guest, data folder, marker and actions. The native controller passes the validated guest launch link through [WDA's initialUrl capability](https://github.com/appium/appium-ios/blob/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/WebDriverAgentLib/Commands/FBSessionCommands.m). The runner opens it in the named host. Mygent never accepts arbitrary deep links from a model or a remote peer.
+4. Mygent checks the reported foreground bundle and waits up to six seconds for a unique, visible marker. Loss of the marker before a tap aborts further actions. If the host presents its launcher, requests a relaunch, changes the reported bundle, or hides guest accessibility controls, inspect the guest manually. The client never retries a tap. The iOS session budget is 21 seconds. Results stay on the device.
+
+This route requires an installed LiveContainer guest and a compatible signed WDA runner. It cannot load IPA code in the Mygent process.
 
 ## Connect to an existing signed runner
 
@@ -57,7 +66,7 @@ For **Tap once**, **Swipe** and **Type text**, you can enter the accessibility I
 
 ## Run a fast batch
 
-Choose **Run fast batch** in the iOS test lab. Select two to six local steps and review the exact target before starting. Use a single accessibility ID with ASCII letters, digits, underscores, dots or hyphens for each step. Follow every tap with an assertion. A tap needs a unique, visible, enabled control and fires once. A missing or disabled tap target stops the batch. Only observations retry, with backoff starting at 40 ms for up to about 2.5 seconds. Ambiguous IDs stop immediately. The result shows milliseconds for each attempted step.
+Choose **Run fast batch** in the iOS test lab. Select at least two local steps (16 KiB review budget) and review the exact target before starting. Use a single accessibility ID with ASCII letters, digits, underscores, dots or hyphens for each step. Follow every tap with an assertion. A tap needs a unique, visible, enabled control and fires once. A missing or disabled tap target stops the batch. Only observations retry, with backoff starting at 16 ms for up to about 2.5 seconds. Ambiguous IDs stop immediately. The result shows milliseconds for each attempted step.
 
 The phone creates a dedicated session per approved batch. The Mac uses the already active session. Neither path captures screenshots during a batch. **Stop batch** cancels pending steps. An action already submitted can still complete. Inspect the target before retrying. Remote requests for a WDA check remain read-only.
 

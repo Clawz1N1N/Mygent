@@ -9,8 +9,11 @@ test('Android Freefall drafts are restricted to the reviewed view IDs and postco
   assert.equal(androidSteps('  disabled  saved\nunchecked\tlist '), 'disabled saved\nunchecked list')
   assert.equal(androidSteps('visible list\ntap save\ngone list', allow), 'visible list\ntap save\ngone list')
   assert.throws(()=>androidSteps('tap save\ngone list', allow))
+  const long='tap save\nenabled saved\n'.repeat(50).trim()
+  assert.equal(androidSteps(long, allow),long)
+  assert.throws(()=>androidSteps(long+'\ntap list',allow))
   for (const text of [null,'','tap save','tap save\nenabled unknown','enabled list\nlongPress saved',
-    'tap save\ntap list\nchecked saved','text save\nselected list','enabled list\n'.repeat(7),
+    'tap save\ntap list\nchecked saved','text save\nselected list','enabled list\n'.repeat(2000),
     'enabled list\nselected list\n\ntap list\ndisabled saved','enabled list\nenabled saved extra',
     'enabled list\nselected saved\u202e']) assert.throws(()=>androidSteps(text,allow))
 })

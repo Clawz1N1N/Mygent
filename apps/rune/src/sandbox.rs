@@ -243,9 +243,11 @@ impl Vm {
                 .map(|line| {
                     let alias = match line.trim_end() {
                         "from fastmcp import FastMCP"
+                        | "from mcp.server import FastMCP"
                         | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
                         "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
                         "from agents import function_tool" => "function_tool=_mg_tool",
+                        "from strands import tool" => "tool=_mg_strands",
                         "from langchain_core.tools import tool"
                         | "from langchain.tools import tool"
                         | "from smolagents import tool" => "tool=_mg_tool",

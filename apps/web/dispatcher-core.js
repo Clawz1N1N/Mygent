@@ -41,8 +41,8 @@ export function explicitPlan(goal,profiles){
   // Don't treat a comparison or a mention in ordinary chat as a delegation.
   if(!delegation.test(text)&&!(named.length>=2&&named.every(m=>hasTask(m.task))))return null
   const negated=named.some(m=>/(?:^|\s)(?:не|без|except|without|not)\s+(?:\S+\s+){0,3}$/u.test(text.slice(0,m.start)))
-  if(named.length>3||negated)
-    throw Error('Specify up to three stages with /team. Find profile numbers in /models.')
+  if(negated)
+    throw Error('Specify the intended order with /team. Find profile numbers in /models.')
   const accounts=[],roles=[]
   for(const [i,{name,profiles,task}] of named.entries()){
     const active=profiles.filter(a=>a.enabled)
@@ -54,7 +54,7 @@ export function explicitPlan(goal,profiles){
       analysis.test(task)||i===0&&!last?'Research':i===2?'Review':'Solution'
     accounts.push(active[0])
     roles.push(role)
-    if(last&&improve.test(task)&&test.test(task)&&accounts.length<3){
+    if(last&&improve.test(task)&&test.test(task)){
       accounts.push(active[0])
       roles.push('Testing')
     }

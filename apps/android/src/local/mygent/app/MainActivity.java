@@ -415,7 +415,7 @@ public final class MainActivity extends Activity {
             switch (op) {
                 case "testSettings" -> new AlertDialog.Builder(this)
                         .setTitle("Optional debug app testing")
-                        .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent runs one reviewed action or up to six reviewed steps in a selected debug build. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
+                        .setMessage("Android accessibility access can inspect other windows and perform actions. Mygent runs one reviewed action or a reviewed sequence in a selected debug build. No view text or app list is sent to a model. Enable Mygent test actions manually if you agree. Disable it when finished.")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Open accessibility settings", (dialog, which) -> {
                             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }

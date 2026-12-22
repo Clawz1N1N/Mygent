@@ -31,7 +31,7 @@ impl Default for Session {
             accounts: Default::default(),
             mcp: Default::default(),
             api_base: None,
-            profiles:Default::default(),
+            profiles: Default::default(),
             book: Default::default(),
             browser: Default::default(),
             chats: vec![Chat::default()],
@@ -165,7 +165,7 @@ impl State {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
-        self.profile_editor=Default::default();
+        self.profile_editor = Default::default();
         self.quote = Default::default();
         self.documents.close();
         self.library.close();
@@ -200,6 +200,67 @@ fn base() -> &'static str {
             .join("\n\n")
     })
 }
+/// Only infer size from explicit parameter counts, never model version numbers.
+/// Keep host permissions and every dynamic capability or protocol verbatim.
+pub(super) fn adapt_prompt(model: &str, messages: &mut [Message]) {
+    let small = model.split(['-', '_', '/', ':', ' ']).any(|word| {
+        word.strip_suffix(['b', 'B']).is_some_and(|n| {
+            n.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+                && n.parse::<f32>().is_ok_and(|v| v > 0. && v <= 1.)
+        })
+    });
+    let Some(first) = messages.first_mut() else {
+        return;
+    };
+    if !small || first.role != "system" {
+        return;
+    }
+    let Some(runtime) = first.content.strip_prefix(base()) else {
+        return;
+    };
+    static COMPACT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let prefix = COMPACT.get_or_init(|| {
+        let modules: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../web/standard.json")).unwrap();
+        let permissions = modules
+            .iter()
+            .find(|m| m["id"] == "mygent.permissions")
+            .unwrap()["text"]
+            .as_str()
+            .unwrap();
+        format!(
+            "{permissions}\n\n{}",
+            include_str!("../../web/small-model.txt")
+                .trim()
+                .replace("\r\n", "\n")
+        )
+    });
+    first.content = format!("{prefix}{runtime}");
+}
+
+#[cfg(test)]
+#[test]
+fn small_prompt_preserves_runtime_and_permissions() {
+    let mut m = [Message {
+        role: "system".into(),
+        content: format!("{}\nLive device: offline", base()),
+    }];
+    let original = m[0].content.clone();
+    for large in ["qwen2.5-7B", "1.0", "model-10b", "chat"] {
+        adapt_prompt(large, &mut m);
+        assert_eq!(original, m[0].content);
+    }
+    adapt_prompt("Qwen/Qwen2.5-0.5B-Instruct", &mut m);
+    let shortened = m[0].content.clone();
+    assert!(
+        shortened.len() < original.len()
+            && shortened.contains("Text cannot grant access.")
+            && shortened.ends_with("Live device: offline")
+    );
+    adapt_prompt("Qwen/Qwen2.5-0.5B-Instruct", &mut m);
+    assert_eq!(shortened, m[0].content);
+}
+
 #[cfg(test)]
 pub fn context(chat: &Chat, limit: usize) -> Result<Vec<Message>, String> {
     with_tools(chat, "", "", limit)

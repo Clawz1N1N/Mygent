@@ -3,11 +3,41 @@
 use serde_json::json;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{collections::VecDeque, sync::Mutex};
 use tiny_http::{Header, Method, Request, Response};
-static BUSY: AtomicBool = AtomicBool::new(false);
-static AGY_BUSY: AtomicBool = AtomicBool::new(false);
-static CLAUDE_BUSY: AtomicBool = AtomicBool::new(false);
+// A login or profile change must not race an inference request. Queue
+// waiting chats as sockets instead of allocating threads for every agent.
+struct Pool {
+    running: usize,
+    exclusive: bool,
+    waiting: VecDeque<Request>,
+}
+impl Pool {
+    const fn new() -> Mutex<Self> {
+        Mutex::new(Self {
+            running: 0,
+            exclusive: false,
+            waiting: VecDeque::new(),
+        })
+    }
+}
+static BUSY: Mutex<Pool> = Pool::new();
+static AGY_BUSY: Mutex<Pool> = Pool::new();
+static CLAUDE_BUSY: Mutex<Pool> = Pool::new();
+
+struct Slot(&'static Mutex<Pool>);
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut pool = self.0.lock().unwrap();
+        pool.exclusive = false;
+        if let Some(req) = pool.waiting.pop_front() {
+            drop(pool);
+            process(req, Slot(self.0));
+        } else {
+            pool.running -= 1;
+        }
+    }
+}
 const BRIDGE: &str = concat!(
     include_str!("../../../tools/codex.mjs"),
     include_str!("../../../tools/claude.mjs"),
@@ -23,8 +53,14 @@ try {
     console.log(JSON.stringify(await antigravity({action:action.slice(4),prompt:text||undefined,model:process.env.MYGENT_CODEX_MODEL})));
   } else {
   const details = {};
+  let system;
+  if(text){
+    const messages=JSON.parse(text);
+    if(messages.length>1&&messages[0].role==='system')system=messages.shift().content;
+    text='Answer the last request in this Mygent transcript. Do not run tools.\n'+JSON.stringify(messages);
+  }
   const result = process.argv[1] === 'login' ? await loginCodex()
-    : await codex({includeIdentity:!text,effort:process.env.MYGENT_CODEX_EFFORT,listModels:process.argv[1]==='models',prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
+    : await codex({system,includeIdentity:!text,effort:process.env.MYGENT_CODEX_EFFORT,listModels:process.argv[1]==='models',prompt:text || undefined,selection:process.env.MYGENT_CODEX_MODEL,onDetails:data=>Object.assign(details,data)});
   console.log(JSON.stringify({result,...details}));
   }
 } catch (e) {
@@ -75,7 +111,7 @@ fn send(req: Request, body: String) {
             ),
     );
 }
-pub fn handle(mut req: Request, addr: &str) {
+pub fn handle(req: Request, addr: &str) {
     let has = |name: &'static str, value: &str| {
         req.headers()
             .iter()
@@ -117,18 +153,34 @@ pub fn handle(mut req: Request, addr: &str) {
     } else {
         &BUSY
     };
-    if lock.swap(true, Ordering::Acquire) {
+    let shared = matches!(
+        req.url(),
+        "/bridge/codex" | "/bridge/agy-chat" | "/bridge/status"
+    ) || req.url().ends_with("-status")
+        || req.url().ends_with("-models");
+    let mut pool = lock.lock().unwrap();
+    if pool.exclusive || (!shared && pool.running > 0) {
+        drop(pool);
         let _ = req.respond(Response::empty(409));
         return;
     }
-    std::thread::spawn(move || {
-        struct Release(&'static AtomicBool);
-        impl Drop for Release {
-            fn drop(&mut self) {
-                self.0.store(false, Ordering::Release);
-            }
-        }
-        let release = Release(lock);
+    if shared
+        && pool.running
+            >= std::thread::available_parallelism()
+                .map(usize::from)
+                .unwrap_or(1)
+    {
+        pool.waiting.push_back(req);
+        return;
+    }
+    pool.running += 1;
+    pool.exclusive = !shared;
+    drop(pool);
+    process(req, Slot(lock));
+}
+
+fn process(mut req: Request, release: Slot) {
+    let _=std::thread::Builder::new().spawn(move || {
         let mut input = Vec::new();
         if req
             .as_reader()
@@ -203,7 +255,7 @@ pub fn handle(mut req: Request, addr: &str) {
             drop(release);
             let _ = req.respond(Response::empty(400));
             return;
-        } else {
+        } else if action == "agy-chat" {
             let mut prompt=b"Use this JSON transcript as input. Reply to its last user message. Never run tools.\n".to_vec();
             prompt.append(&mut input);
             input = prompt;

@@ -132,11 +132,23 @@ test('A WDA batch uses one target session, repeats only observations and reports
 
 test('Batch validates every step before starting, including checks after taps',async()=>{
   const {run,calls}=fixture()
-  for(const checks of [[],[tap],[tap,tap,visible],[tap,visible,tap],Array(7).fill(visible),
+  for(const checks of [[],[tap],[tap,tap,visible],[tap,visible,tap],Array(500).fill(visible),
     [tap,{...visible,expect:'type'}],[tap,{...visible,element:'secret\n'}],[tap,{...visible,text:'hidden'}]]){
     await assert.rejects(run({op:'batch',checks}),/Invalid batch/)
   }
   assert.deepEqual(calls,[])
+})
+
+test('A single reviewed WDA session runs longer observation plans without replaying actions',async()=>{
+  const {run,calls}=fixture()
+  await run({op:'start'})
+  const checks=Array(32).fill(visible)
+  const result=await run({op:'batch',checks})
+  assert.deepEqual(result.passed,checks.map(()=>true))
+  assert.equal(result.times.length,checks.length)
+  assert.equal(calls.filter(c=>c==='POST /session').length,1)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,0)
+  await run({op:'end'})
 })
 
 test('A batch refuses hidden, ambiguous, switched or disabled controls',async()=>{

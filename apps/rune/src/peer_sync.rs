@@ -216,13 +216,6 @@ impl State {
         } else {
             None
         };
-        let scripts = if m.scripts() {
-            let list = self.scripts.exports(&mut m.tools);
-            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
-            list
-        } else {
-            vec![]
-        };
         let notes = if m.memory() {
             let list = self.book.exports(&mut m.notes);
             budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
@@ -239,6 +232,13 @@ impl State {
         };
         let servers = if m.mcp() {
             let list = self.mcp.exports(&mut m.servers);
+            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
+            list
+        } else {
+            vec![]
+        };
+        let scripts = if m.scripts() {
+            let list = self.scripts.exports(&mut m.tools, budget);
             budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
             list
         } else {

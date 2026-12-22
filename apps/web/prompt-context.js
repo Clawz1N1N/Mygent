@@ -137,7 +137,7 @@ export function compact(messages,accounts,request=messages.at(-1)){
   while(remaining<0){
     const longest=active.filter(m=>evidence.get(m)?.text.length>64)
       .sort((a,b)=>b.content.length-a.content.length)[0]
-    if(!longest)throw Error('The request and active instructions exceed the input budget. Shorten them or choose a larger context.')
+    if(!longest)throw new RangeError('The request and active instructions exceed the input budget. Shorten them or choose a larger context.')
     const entry=evidence.get(longest)
     let end=Math.floor(entry.text.length/2)
     if(/[\ud800-\udbff]/.test(entry.text[end-1]))end--
