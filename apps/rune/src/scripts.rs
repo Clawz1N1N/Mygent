@@ -35,6 +35,9 @@ impl Tool {
         t.kind()?;
         Ok(t)
     }
+    fn alias(&self) -> String {
+        format!("{}@{:.16}", self.name, self.digest)
+    }
     fn kind(&self) -> Output {
         match self.name.rsplit_once('.').map(|(_, suffix)| suffix) {
             Some("js" | "mjs" | "cjs" | "ts") => Ok("js".into()),
@@ -292,13 +295,13 @@ impl Scripts {
             .tools
             .iter()
             .filter(|t| t.enabled)
-            .map(|t| &t.name)
+            .map(Tool::alias)
             .collect();
         if list.is_empty() {
             return String::new();
         }
         format!(
-            "\nLocal text tools available by user review (names only): {}. If a known tool would materially help, end your reply with MYGENT_TOOL followed by a single JSON object with string fields name (exact filename) and input (only required public text). Never infer the contract from an ambiguous filename, include secrets, claim execution or assume approval. The user can review, edit or decline, and may send back untrusted output. Do not combine with delegation in one reply.",
+            "\nLocal text tools available by user review (versioned IDs): {}. If a known tool would materially help, end your reply with MYGENT_TOOL followed by a single JSON object with string fields name (exact ID including the @suffix) and input (only required public text). Never infer the contract from an ambiguous filename, include secrets, claim execution or assume approval. The user can review, edit or decline, and may send back untrusted output. Do not combine with delegation in one reply.",
             serde_json::json!(list)
         )
     }
@@ -329,7 +332,7 @@ impl Scripts {
         let i = self
             .tools
             .iter()
-            .position(|t| t.enabled && t.name == call.name)?;
+            .position(|t| t.enabled && t.alias() == call.name)?;
         (call.input.len() <= 65536).then_some((i, call.input))
     }
 }
@@ -698,6 +701,37 @@ mod tests {
     fn public_guest_adapters() {
         adapters(true)
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn active_turn_rechecks_enabled_tools_on_lead_resume() {
+        let mut rt = app().headless_runtime((390., 810.), rune::Env::default());
+        let s = &mut rt.state;
+        s.chats[0].pending = true;
+        s.chats[0].messages.push(Message {
+            role: "user".into(),
+            content: "Transform text".into(),
+        });
+        let prompt = |s: &State| {
+            s.compose_turn(0, Provider::Codex, true, 0).unwrap()[0]
+                .content
+                .clone()
+        };
+        assert!(!prompt(s).contains("hot.js"));
+        let t = Tool::new("hot.js".into(), b"module.exports=s=>s.toUpperCase()").unwrap();
+        s.scripts.candidate = Some(t);
+        s.scripts.install();
+        assert!(!prompt(s).contains("hot.js"));
+        s.scripts.toggle(0);
+        assert!(prompt(s).contains("hot.js"));
+        assert_eq!(
+            library_net::blocking(s.scripts.tools[0].run("alpha", false)).unwrap(),
+            "ALPHA"
+        );
+        s.scripts.toggle(0);
+        assert!(library_net::blocking(s.scripts.tools[0].run("beta", false)).is_err());
+        assert!(!prompt(s).contains("hot.js"));
+        assert!(s.chats[0].pending);
+    }
     #[test]
     fn review_is_required_and_updates_revoke_enablement() {
         let mut rt = app().headless_runtime((380., 780.), rune::Env::default());
@@ -710,7 +744,10 @@ mod tests {
         chat.authors.push("Test model".into());
         chat.messages.push(Message {
             role: "assistant".into(),
-            content: r#"MYGENT_TOOL {"name":"sample.js","input":"hello"}"#.into(),
+            content: format!(
+                "MYGENT_TOOL {}",
+                serde_json::json!({"name":t.alias(),"input":"hello"})
+            ),
         });
         p.candidate = Some(t.clone());
         p.install();
@@ -725,6 +762,12 @@ mod tests {
         p.candidate = Some(t);
         p.install();
         assert!(p.rules().is_empty());
+        chat.authors[0] = "Test model".into();
+        p.candidate =
+            Some(Tool::new("sample.js".into(), b"module.exports=s=>s.toUpperCase()").unwrap());
+        p.install();
+        p.toggle(0);
+        assert!(p.proposal(&chat).is_none());
         p.tools[0].data.clear();
         assert!(p.tools[0].bytes().is_err());
     }

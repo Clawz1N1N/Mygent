@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {serve} from '../tools/control-host.mjs'
-import {localBatch,visualPlan} from '../apps/web/control-core.js'
+import {captureDelay,localBatch,visualPlan} from '../apps/web/control-core.js'
 import {visionPayload} from '../apps/web/vision.js'
 
 test('Screen planning validates model suggestions and attaches pixels to the last user turn only',()=>{
@@ -163,3 +163,11 @@ test('Computer use previews screenshots and sends only a confirmed, rescaled bat
     assert.deepEqual(errors,[])
     assert.deepEqual(external,[])
   })
+
+test('Extension captures account for review time without exceeding the capture rate',()=>{
+  assert.equal(captureDelay(-Infinity,0),0)
+  assert.equal(captureDelay(100,550,true),100)
+  assert.equal(captureDelay(100,1000,true),16)
+  assert.equal(captureDelay(100,1000),0)
+  assert.equal(captureDelay(100,100),550)
+})

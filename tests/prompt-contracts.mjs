@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
 import {instructions} from '../apps/web/control-core.js'
 import {plannerPromptFor,parsePlan} from '../apps/web/device-plan.js'
 import {studioPrompt} from '../apps/web/plugin-studio.js'
@@ -10,6 +11,21 @@ import {compact,extensions} from '../apps/web/prompt-context.js'
 
 const accounts=[1,2,3].map(id=>({id,enabled:true,label:'private-label-'+id}))
 const messages=[{role:'system',content:'Base'},{role:'user',content:'Task'}]
+
+test('every composed mode keeps the shared execution contract within a compact prefix',()=>{
+  const {base,...modes}=JSON.parse(execFileSync(process.execPath,['tools/prompt-size.mjs'],{encoding:'utf8'}))
+  assert.ok(Buffer.byteLength(base)<=5000,'Leave room for the actual task on small local models')
+  for(const [mode,system] of Object.entries(modes)){
+    // Runtime tool descriptions can be inserted before the quality section.
+    for(const section of base.split('\n\n'))assert.ok(system.includes(section),mode)
+    assert.match(system,/active language settings/)
+    assert.match(system,/what must remain unchanged/)
+    assert.match(system,/recheck permissions and tool availability/)
+    assert.match(system,/Never replay an ambiguous side effect/)
+    assert.match(system,/Check the resulting artifact or state/)
+    assert.match(system,/conflicting reports/)
+  }
+})
 
 test('mode rules only advertise the active tool surface',async t=>{
   const descriptor=Object.getOwnPropertyDescriptor(globalThis,'localStorage')

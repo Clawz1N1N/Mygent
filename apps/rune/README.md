@@ -32,7 +32,9 @@ Open **Memory** in a conversation to save, inspect or forget a chat, project or 
 
 ### Agent profiles and project guidance
 
-In Settings, open **Agent → project rules**. Give a profile a name and a prompt, select it in the chat and review the resulting rules before sharing them. Scan a project folder with an optional working subdirectory, or choose individual files. Mygent checks supported names such as `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `OPENCODE.md` from the selected root down to that directory. It skips sibling directories. `AGENTS.override.md` replaces the same directory's `AGENTS.md`. Re-scan after external changes. Reviewed snapshots are local and included in the selected chat’s requests. A role or a file cannot grant extra permissions.
+Use **+** in the composer or **Agents & project rules** in Settings. Give a role a name and a prompt. Insert it at the cursor with **Mention** or type `@Name` in your message. Names with spaces use `@"Full name"`. Roles appear in blue. A role supplies guidance for this request. The model can retain it for one related follow-up. A fresh mention overrides that continuation. Closing the app ends the continuation.
+
+Project rules stay with the conversation. Scan a project folder with an optional working subdirectory, or choose individual files. Mygent checks supported names such as `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `OPENCODE.md` from the selected root down to that directory. It skips sibling directories. `AGENTS.override.md` replaces the same directory's `AGENTS.md`. Re-scan after external changes. Reviewed snapshots are local and included in the selected chat’s requests. A role or a file cannot grant extra permissions.
 
 Mygent composes the initial request and rebuilds the lead’s instructions after a worker report. The worker gets only its approved assignment. Codex receives Mygent’s base instructions in an ephemeral session in an empty working directory. Antigravity receives a transcript with strict tool permissions in a temporary directory. Provider-side rules can still affect inference. Mygent does not give either CLI a project directory or approve independent tool use.
 
@@ -63,11 +65,13 @@ The **MCP** tab stores up to 32 custom Streamable HTTP servers alongside built-i
 
 ### Automatic backups
 
-In **Backups**, connect a WebDAV folder with a passphrase and enable each conversation separately. The server must support directory creation, conditional writes and strong ETags. Mygent stores an encrypted index and encrypted versioned snapshots under `Mygent/`. The app checks the index at startup. Unlock to read protected storage. A native operator can supply `MYGENT_CLOUD_URL`, `MYGENT_CLOUD_TOKEN` and `MYGENT_CLOUD_PASSPHRASE` for the same saved address. Only use this on trusted machines. Keep credentials out of shell history and source files.
+Connect Google Drive, OneDrive, Dropbox or WebDAV. Turn on each chat separately. Review the [shared checkpoint format, recovery limits, startup configuration and service quotas](../../docs/cloud-checkpoints.md). Older WebDAV archives remain accessible through **WebDAV · earlier Rune backups**.
 
-Running and final checkpoints include the transcript, recorded requests, handoffs, usage and explicitly included text files. Repeated messages share references before compression. Same-name saves update a selected copy when the prior content matches. Re-select external edits or renamed files. Restoring creates a separate chat and lets you review code before writing a copy. A pending prompt becomes a draft. Previous versions remain on the server until removed there.
+Running and final checkpoints include the transcript, recorded requests, handoffs, usage and explicitly included text files. Repeated messages share references before compression. Same-name saves update a selected copy when the prior content matches. Re-select external edits or renamed files. Restoring creates a separate chat and lets you review code before writing a copy. A pending prompt becomes a draft.
 
-The classic web app also supports Drive, OneDrive and Dropbox. It has its own archive format and can include the private project text workspace with separate consent. Its archive browser and Rune’s encrypted index are independent. Local model binaries, sign-in credentials and executable permissions are excluded from both. Prompts and selected files can contain sensitive text.
+### English work mode
+
+Enable **English work** in the composer before sending. The selected model first translates natural-language context, then receives an English work request. Only the final prose answer is translated back. Delegations and tool proposals stay in the working language. Code and identifiers should retain their literal text. The translator sees original text, and its extra requests use the account quota. English can cost more overall. A malformed input translation stops the request. If localization fails, preserve the original answer.
 
 ## Browser
 

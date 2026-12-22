@@ -209,3 +209,132 @@ fn saved_copy_updates_only_for_the_included_version() {
     assert_eq!(backup.code[0].1, "new");
     assert_eq!(backup.revision, 1);
 }
+
+#[test]
+fn portable_webdav_capacity_conflicts_and_settings() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("dav+http://{}/data", listener.local_addr().unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let closed = stop.clone();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let mut blobs = HashMap::<String, Vec<u8>>::new();
+        let mut writes = 0;
+        let mut scans = 0;
+        let began = std::time::Instant::now();
+        while !closed.load(Ordering::SeqCst) && began.elapsed() < Duration::from_secs(45) {
+            let Ok((mut stream, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(2));
+                continue;
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(4)))
+                .unwrap();
+            let mut r = BufReader::new(&stream);
+            let mut first = String::new();
+            r.read_line(&mut first).unwrap();
+            let mut lines = first.split_whitespace();
+            let method = lines.next().unwrap();
+            let path = lines.next().unwrap().to_owned();
+            let mut head = String::new();
+            loop {
+                let mut l = String::new();
+                assert!(r.read_line(&mut l).unwrap() > 0);
+                if l == "\r\n" {
+                    break;
+                }
+                head.push_str(&l.to_ascii_lowercase())
+            }
+            let n = head
+                .lines()
+                .find_map(|l| l.strip_prefix("content-length: "))
+                .map_or(0, |s| s.parse().unwrap());
+            let mut data = vec![0; n];
+            r.read_exact(&mut data).unwrap();
+            let body = match method {
+                "PROPFIND" => {
+                    scans += 1;
+                    let quota = if scans == 1 { 1 } else { 2000000 };
+                    let entries = blobs
+                        .keys()
+                        .map(|k| {
+                            format!(
+                                r#"<response><href>{k}</href><getetag>"v1"</getetag></response>"#
+                            )
+                        })
+                        .collect::<String>();
+                    format!(r#"<multistatus xmlns="DAV:"><response><href>/data/Mygent/</href><quota-available-bytes>{quota}</quota-available-bytes></response>{entries}</multistatus>"#).into_bytes()
+                }
+                "PUT" => {
+                    assert!(head.contains("if-none-match: *") && scans > 1);
+                    let raw = std::str::from_utf8(&data).unwrap();
+                    assert!(
+                        raw.contains("mygent-checkpoint-v1")
+                            && !raw.contains("personal")
+                            && !raw.contains("Writer")
+                    );
+                    writes += 1;
+                    blobs.insert(path, data);
+                    vec![]
+                }
+                "GET" => blobs[&path].clone(),
+                _ => panic!("unexpected method"),
+            };
+            write!(stream,"HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",body.len()).unwrap();
+            stream.write_all(&body).unwrap()
+        }
+        writes
+    });
+    let a = Access {
+        base,
+        pass: storage::random_id().unwrap(),
+        token: String::new(),
+    };
+    let id = "b".repeat(32);
+    let mut c = Chat::default();
+    c.pending = true;
+    c.messages.push(Message {
+        role: "user".into(),
+        content: "personal".into(),
+    });
+    let put = |prev| Job::Put(id.clone(), Snapshot::read(&c), prev);
+    assert!(
+        blocking(a.clone().run(put(None)))
+            .err()
+            .unwrap()
+            .contains("Storage full")
+    );
+    let entry = blocking(a.clone().run(put(None))).unwrap().index.unwrap()[&id].clone();
+    assert!(blocking(a.clone().run(put(Some("stale".into())))).is_err());
+    let mut wrong = a.clone();
+    wrong.pass = "incorrect-passphrase".into();
+    assert!(blocking(wrong.run(put(Some(entry.digest.clone())))).is_err());
+    assert_eq!(
+        blocking(a.clone().run(Job::Read(entry)))
+            .unwrap()
+            .restore
+            .unwrap()
+            .restore()
+            .draft,
+        "personal"
+    );
+    let mut book = profiles::Book::default();
+    book.fixture();
+    let cfg = storage::Settings {
+        kind: "mygent-settings".into(),
+        version: 1,
+        dark: true,
+        agents: book.for_cloud(),
+    };
+    blocking(a.clone().run(Job::SaveSettings(cfg, None))).unwrap();
+    let idx = blocking(a.clone().run(Job::Check)).unwrap().index.unwrap();
+    assert_eq!(idx.len(), 2);
+    let saved = blocking(a.run(Job::Read(idx[storage::SETTINGS].clone())))
+        .unwrap()
+        .settings
+        .unwrap();
+    assert!(saved.dark && saved.agents.len() == 1);
+    stop.store(true, Ordering::SeqCst);
+    assert_eq!(server.join().unwrap(), 2)
+}

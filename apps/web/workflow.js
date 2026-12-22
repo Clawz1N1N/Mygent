@@ -1,6 +1,6 @@
 import {savingsFor} from './tokenade.js'
 import {recordAction} from './chat-backup.js'
-import {compact,observation,priorResults} from './prompt-context.js'
+import {compact,observation,priorResults,PluginUnavailable} from './prompt-context.js'
 import {generate} from './providers.js'
 import {runLocal} from './local.js'
 
@@ -49,6 +49,15 @@ export async function team({accounts,messages,roles,routes,goals,onWorker,teamFa
   }
   return {text:shared.map(x=>x.stage+'\n'+x.content).join('\n\n'),accountId}
 }
+async function invokePlugin(plugin,action,signal){
+  try{return await plugin(action,signal)}
+  catch(e){
+    signal?.throwIfAborted()
+    if(e instanceof PluginUnavailable)return 'Plugin unavailable or permission revoked. No action ran. Do not retry.'
+    throw e
+  }
+}
+
 export async function agent({accounts,messages,files,workspace,mcp,plugin,projectSearch,signal,onStatus,onUsage,onLimits,onRecovery,invoke=generate}){
   const history=messages.map(m=>({...m}))
   const request=history.at(-1)
@@ -106,7 +115,7 @@ export async function agent({accounts,messages,files,workspace,mcp,plugin,projec
       if(seenMcp.has(key))throw Error('Duplicate MCP call blocked.')
       seenMcp.add(key)
     }
-    const output=mcpTool?await mcp.invoke(obj,signal):recall?projectSearch(query):projectTool?await workspace(obj,signal):moduleTool?await plugin(obj,signal):obj.tool==='read'?files.find(f=>f.name===query)?.text??'File missing':
+    const output=mcpTool?await mcp.invoke(obj,signal):recall?projectSearch(query):projectTool?await workspace(obj,signal):moduleTool?await invokePlugin(plugin,obj,signal):obj.tool==='read'?files.find(f=>f.name===query)?.text??'File missing':
       await runLocal({text:'/'+obj.tool+' '+query,files,signal})
     recordAction(signal,obj,output)
     const detail='Step '+(i+1)+' · '+obj.tool+' · '+output.length+' characters'

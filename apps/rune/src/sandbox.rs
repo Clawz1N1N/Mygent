@@ -242,6 +242,7 @@ impl Vm {
                         "from fastmcp import FastMCP"
                         | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
                         "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
+                        "from agents import function_tool" => "function_tool=_mg_tool",
                         "from langchain_core.tools import tool"
                         | "from langchain.tools import tool"
                         | "from smolagents import tool" => "tool=_mg_tool",
@@ -292,7 +293,18 @@ impl Vm {
                 let key = line.replace([' ', '\t', ';', '"', '\''], "");
                 match key.as_str() {
                     "import{tool}from@opencode-ai/plugin"
-                    | "import{tool}from@opencode-ai/plugin/tool" => continue,
+                    | "import{tool}from@opencode-ai/plugin/tool"
+                    | "import{tool}from@langchain/core/tools"
+                    | "import{tool}fromlangchain"
+                    | "import{tool}fromai" => continue,
+                    "import{z}fromzod" | "import{z}fromzod/v3" | "import{z}fromzod/v4" => {
+                        code.push_str("const z=tool.schema;\n");
+                        continue;
+                    }
+                    "import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js" => {
+                        code.push_str("const McpServer=__mgMcpServer;\n");
+                        continue;
+                    }
                     "import{Type}from@earendil-works/pi-ai"
                     | "import{Type}from@mariozechner/pi-ai"
                     | "import{Type}from@sinclair/typebox"

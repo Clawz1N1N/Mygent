@@ -2,18 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 
-test('a running Agent sees a newly installed skill, then loses it on revocation without reload',{skip:!process.env.MYGENT_TEST_URL,timeout:50000},async t=>{
+for(const executable of [false,true])test('a running Agent sees a newly installed '+(executable?'executable tool':'skill')+', then loses it on revocation without reload',{skip:!process.env.MYGENT_TEST_URL,timeout:50000},async t=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
   const p=await browser.newPage({serviceWorkers:'block'})
-  const replies=[{tool:'files'},{tool:'stats'},{answer:'Completed after refresh'}]
+  const replies=[{tool:'files'},executable?{tool:'plugin',name:'dynamic-tool',query:'alpha'}:{tool:'stats'},{answer:'Completed after refresh'}]
+  const marker=executable?/dynamic-tool/:/LiveSkillMarker/
   const pending=[],errors=[]
   p.on('pageerror',e=>errors.push(e.message))
   p.on('dialog',d=>d.accept())
   p.setDefaultTimeout(10000)
   await p.route('https://model.invalid/**',async r=>{
     if(r.request().method()==='GET')return r.fulfill({json:{data:[{id:'test'}]}})
-    pending.push({system:r.request().postDataJSON().messages[0].content,
+    const history=r.request().postDataJSON().messages
+    pending.push({system:history[0].content,last:history.at(-1).content,
       send:()=>r.fulfill({json:{choices:[{message:{content:JSON.stringify(replies.shift())}}]}})})
   })
   async function request(n){
@@ -37,26 +39,46 @@ test('a running Agent sees a newly installed skill, then loses it on revocation 
   await p.fill('#prompt','/agent Check the file')
   await p.click('#send')
   const first=await request(0)
-  assert.doesNotMatch(first.system,/LiveSkillMarker/)
+  assert.doesNotMatch(first.system,marker)
   await p.click('#plugins')
-  await p.getByLabel('Package file',{exact:true}).setInputFiles({
+  await p.getByLabel('Package file',{exact:true}).setInputFiles(executable?{
+    name:'dynamic-tool.js',mimeType:'text/javascript',
+    buffer:Buffer.from('export default text => "Worker result "+text.toUpperCase()')
+  }:{
     name:'SKILL.md',mimeType:'text/markdown',
     buffer:Buffer.from('---\nname: live-example\ndescription: Live instruction test\n---\nLiveSkillMarker')
   })
   await p.getByRole('button',{name:'From file',exact:true}).click()
+  if(executable)await p.getByRole('button',{name:'Install dynamic-tool',exact:true}).click()
   await p.click('#liveGrants > summary')
   await p.click('#liveGrants details summary')
   const grant=p.locator('#liveGrants input[type=checkbox]')
   await grant.check()
   await first.send()
   const second=await request(1)
-  assert.match(second.system,/LiveSkillMarker/)
+  assert.match(second.system,marker)
   assert.match(second.system,/Return one JSON object/)
-  await grant.uncheck()
-  await second.send()
+  if(executable)await second.send()
+  else {
+    await grant.uncheck()
+    await second.send()
+  }
   const third=await request(2)
-  assert.doesNotMatch(third.system,/LiveSkillMarker/)
-  await third.send()
+  if(executable){
+    assert.match(third.last,/Worker result ALPHA/)
+    await grant.uncheck()
+    // Return a stale action while its grant is already revoked. No execution.
+    replies.unshift({tool:'plugin',name:'dynamic-tool',query:'beta'})
+    await third.send()
+    const fourth=await request(3)
+    assert.doesNotMatch(fourth.system,marker)
+    assert.doesNotMatch(fourth.last,/Worker result BETA/)
+    assert.match(fourth.last,/unavailable|revoked/i)
+    await fourth.send()
+  }else{
+    assert.doesNotMatch(third.system,marker)
+    await third.send()
+  }
   await p.click('#back')
   await p.getByText(/Completed after refresh/).first().waitFor()
   assert.deepEqual(errors,[])

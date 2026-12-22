@@ -63,6 +63,12 @@ async function read(response, max = limit) {
   }
 }
 
+export function retryDelay(header,now=Date.now()){
+  if(!header)return 0
+  const delay=/^\d+$/.test(header)?Number(header)*1000:Date.parse(header)-now
+  return Number.isFinite(delay)?Math.max(0,delay):0
+}
+
 async function send(url, method, headers, body, signal) {
   const response = await fetch(url, {
     method, headers, body, signal, redirect: 'error', referrerPolicy: 'no-referrer',
@@ -70,7 +76,7 @@ async function send(url, method, headers, body, signal) {
   });
   if (!response.ok) {
     await response.body?.cancel();
-    throw Object.assign(new CloudError('Сховище повернуло HTTP ' + response.status + '. Перевірте адресу та права.'),{status:response.status});
+    throw Object.assign(new CloudError('Сховище повернуло HTTP ' + response.status + '. Перевірте адресу та права.'),{status:response.status,retryMs:retryDelay(response.headers.get('Retry-After'))});
   }
   return response;
 }
@@ -82,7 +88,7 @@ async function googleDrive(id, upload, filename, body, auth, signal, folder) {
   const path = '/upload/drive/v3/files' + (id ? '/' + id : '');
   const metadata = JSON.stringify(id ? {} : { name: filename,parents:folder?[folder]:undefined });
   // Resumable protocol accepts the entire archive in one PUT, including files above 5 MB.
-  const session = await send(root + path + '?uploadType=resumable&fields=id', id ? 'PATCH' : 'POST',
+  const session = await send(root + path + '?uploadType=resumable&fields='+(folder?'id,version':'id'), id ? 'PATCH' : 'POST',
     { ...auth, 'Content-Type': 'application/json', 'X-Upload-Content-Type': 'application/json' },
     metadata, signal);
   const location = session.headers.get('location');
@@ -94,12 +100,12 @@ async function googleDrive(id, upload, filename, body, auth, signal, folder) {
   const result = await send(destination.href, 'PUT', { ...auth, 'Content-Type': 'application/json' }, body, signal);
   const data = JSON.parse(await read(result, 65536));
   if (typeof data.id !== 'string' || !/^[\w-]{1,256}$/.test(data.id)) throw new CloudError('Немає ID файлу Google Drive.');
-  return folder?data.id:'Збережено в Google Drive. ID файлу — ' + data.id;
+  return folder?{id:data.id,revision:String(data.version||'')}:'Збережено в Google Drive. ID файлу — ' + data.id;
 }
 
-async function oneDrive(upload, filename, body, auth, signal, folder=false) {
+async function oneDrive(upload, filename, body, auth, signal, folder=false,revision) {
   const path = 'https://graph.microsoft.com/v1.0/me/drive/root:/' + (folder?'Mygent/':'') + encodeURIComponent(filename);
-  if (upload) return send(path + ':/content', 'PUT', { ...auth, 'Content-Type': 'application/json' }, body, signal);
+  if (upload) return send(path + ':/content', 'PUT', { ...auth, 'Content-Type': 'application/json', ...(revision?{'If-Match':revision}:folder?{'If-None-Match':'*'}:{}) }, body, signal);
   // Graph /content redirects. Get a short-lived file URL explicitly and omit the Graph credential.
   const meta = await send(path + '?$select=id,@microsoft.graph.downloadUrl', 'GET', auth, undefined, signal);
   const data = JSON.parse(await read(meta, 65536));
@@ -111,9 +117,9 @@ async function oneDrive(upload, filename, body, auth, signal, folder=false) {
   return send(destination.href, 'GET', {}, undefined, signal);
 }
 
-function dropbox(upload, filename, body, auth, signal) {
+function dropbox(upload, filename, body, auth, signal, revision) {
   const path = '/' + filename;
-  const args = JSON.stringify(upload ? { path, mode: 'overwrite' } : { path })
+  const args = JSON.stringify(upload ? { path, mode: revision===undefined?'overwrite':revision?{'.tag':'update',update:revision}:'add' } : { path })
     .replace(/[^\x20-\x7e]/g, ch => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'));
   const headers = { ...auth, 'Dropbox-API-Arg': args };
   if (upload) headers['Content-Type'] = 'application/octet-stream';

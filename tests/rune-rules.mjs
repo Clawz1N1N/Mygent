@@ -71,7 +71,7 @@ test('Composer scopes approved role and nested instruction files to one conversa
     await page.selectOption('#mode','chat')
     await page.fill('#prompt',text)
     await page.click('#send')
-    await page.locator('.assistant .content').filter({hasText:'Done '+(text==='first'?1:2)}).waitFor()
+    await page.locator('.assistant .content').filter({hasText:'Done '+(text==='@Docs first'?1:2)}).waitFor()
   }
   await panel()
   await page.click('#agentNew')
@@ -93,7 +93,7 @@ test('Composer scopes approved role and nested instruction files to one conversa
   await page.waitForSelector('#rulesApply')
   assert.equal(await page.locator('#profileDialog section textarea').count(),3)
   await page.click('#rulesApply')
-  await send('first')
+  await send('@Docs first')
   assert.match(requests[0],/Preserve headings exactly\./)
   assert.match(requests[0],/root instruction.*overriding rule.*child instruction/s)
   assert.doesNotMatch(requests[0],/overridden rule|private sibling|private account/)

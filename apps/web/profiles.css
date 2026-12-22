@@ -1,6 +1,7 @@
 #profileDialog{width:min(620px,94vw);overflow:auto;overscroll-behavior:contain}
 #profileDialog .row{flex-wrap:wrap;gap:6px}
 #profileDialog :is(input,textarea,select){display:block;width:100%;margin-block:10px}
+#profileDialog #agentCloud{display:inline;width:auto;vertical-align:middle}
 #profileDialog [hidden]{display:none}
 #profileDialog :is(button,summary){font-size:13px;min-height:34px;padding:7px 12px;border-radius:10px;cursor:pointer}
 #profileDialog button:not(.primary){border:1px solid var(--edge)}
@@ -9,3 +10,10 @@
 #profileDialog output:not(:empty){display:block;border-left:3px solid var(--accent);padding:10px;margin-block:10px}
 #profileDialog section:not(:empty){margin-top:16px;overflow-wrap:anywhere}
 #profileMenu span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+.mentionField{position:relative;min-width:0;width:100%}
+.mentionField .mentionMirror{display:none;position:absolute;inset:0;box-sizing:border-box;white-space:pre-wrap;overflow-wrap:break-word;overflow:hidden;pointer-events:none;text-align:start}
+.mentionField.withMentions .mentionMirror{display:block}
+.mentionField.withMentions #prompt{color:transparent;caret-color:var(--text,currentColor);position:relative}
+.mentionField.withMentions #prompt::selection{color:inherit}
+.agentMention{color:#4288ec;color:light-dark(#155cca,#76b6ff);background:rgb(68 135 255 / 12%);border-radius:4px}

@@ -104,3 +104,9 @@ export async function observeTab(origin,previous,signal,snapshot){
   }
   return observation
 }
+
+// Rate-limit captureVisibleTab from the last request, including time spent
+// reviewing and executing actions. Leave one paint interval after input.
+export function captureDelay(last,now,afterAction=false){
+  return Math.max(afterAction?16:0,Math.ceil(last+550-now))
+}

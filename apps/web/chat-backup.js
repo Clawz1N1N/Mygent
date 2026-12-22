@@ -1,6 +1,9 @@
 import {folder,folderOptions,pack,unpack,fingerprint} from './chat-cloud.js'
 import {snapshot,restore,transact,uid} from './store.js'
 import {projectDisk,resolvePath} from './file-tools.js'
+import {portableSettings,reviewSettings,stageAgents} from './profiles.js'
+
+const settingsId='0'.repeat(32)
 
 const calls=new WeakMap()
 const bytes=value=>new TextEncoder().encode(value)
@@ -126,6 +129,51 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     if(!keep)noticeTimeout=setTimeout(()=>notice.hidden=true,6000)
     if(view)view.output.textContent=message
   }
+  async function settings(s,restore){
+    if(!idle()||session!==s||s.uploads||s.scanning||!s.folder)return
+    if(s.until>Date.now()){report('Storage cooling down · '+Math.ceil((s.until-Date.now())/1000)+' s',true);return}
+    const signal=AbortSignal.any([s.controller.signal,AbortSignal.timeout(60000)])
+    const previous=s.config.seen[settingsId]
+    const dir=s.folder
+    s.uploads++
+    try{
+      const dark=document.documentElement.dataset.theme==='dark'
+      let raw,item
+      if(restore){
+        raw=await dir.request(settingsId,undefined,signal)
+        item=reviewSettings(await unpack(raw,dir.material))
+        signal.throwIfAborted()
+        if(!idle()||!confirm('Apply '+(item.dark?'dark':'light')+' theme and stage '+item.agents.length+' prompts for review? No agents will be activated.'))return
+        if(item.agents.length)stageAgents(item.agents)
+        if(dark!==item.dark)document.querySelector('#theme').click()
+      }else{
+        if(s.changes.has(settingsId))return
+        item=portableSettings(dark)
+        if(!confirm('Save the current theme and '+item.agents.length+' selected agent prompts to settings.json? This replaces the previous settings backup. Never include secrets.'))return
+        if(previous?.content===await fingerprint(JSON.stringify(item))&&dir.entries.has(settingsId)){
+          report('Settings already backed up.')
+          return
+        }
+        raw=await pack(item,dir.material)
+        signal.throwIfAborted()
+        await dir.request(settingsId,raw,signal,previous?.hash)
+      }
+      signal.throwIfAborted()
+      s.config.seen[settingsId]={hash:await fingerprint(raw),content:await fingerprint(JSON.stringify(item)),revision:dir.entries.get(settingsId)?.revision}
+      s.changes.delete(settingsId)
+      save(s)
+      report(restore?'Theme applied. Review imported prompts under + → Agents & project rules.':'Settings backed up.')
+    }catch(e){
+      if(session!==s)return
+      if(e.status===412)s.changes.set(settingsId,'')
+      if(e.status===429||e.retryMs>0||e.status===507)s.until=Date.now()+Math.max(60000,e.retryMs||0)
+      report('Settings · '+reason(e),true)
+    }finally{
+      s.uploads--
+      draw()
+      drain(s)
+    }
+  }
   function draw(){
     const chat=current()
     const on=chat?!!session?.config.pairs[chat.id]:!!pending
@@ -140,8 +188,23 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     view.details.open=!!session||!!connecting||view.details.open
     view.list.replaceChildren()
     if(!session)return
+    const active=session
+    const changed=active.changes.has(settingsId)
+    const saveSettings=node('button','Back up settings')
+    saveSettings.id='saveCloudSettings'
+    saveSettings.disabled=changed||active.scanning||!active.folder
+    saveSettings.onclick=()=>settings(active,false)
+    view.list.append(node('p','Settings include your theme and agent prompts you marked for cloud backup. Credentials, approvals and local models stay on this device.'),saveSettings)
+    if(changed||active.folder?.entries.has(settingsId)){
+      const review=node('button',changed?'Review changed settings':'Review settings')
+      review.id='reviewCloudSettings'
+      review.disabled=active.scanning
+      review.onclick=()=>settings(active,true)
+      view.list.append(review)
+    }
     view.status.textContent=session.config.target+' · Mygent/ · '+Object.keys(session.config.pairs).length+' chats enabled'
     for(const [id,revision] of session.changes){
+      if(id===settingsId)continue
       const button=node('button','Review '+id.slice(0,8))
       const s=session
       button.onclick=async()=>{
@@ -180,6 +243,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
   }
   function stop(forget=true){
     const s=session
+    clearTimeout(session?.resume)
     session=null
     pending=null
     connecting?.abort()
@@ -197,6 +261,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
   }
   async function scan(s){
     if(s.scanning||s.uploads)return
+    if(s.until>Date.now()){report('Storage cooling down · '+Math.ceil((s.until-Date.now())/1000)+' s',true);return}
     s.scanning=true
     draw()
     const signal=AbortSignal.any([s.controller.signal,AbortSignal.timeout(120000)])
@@ -228,7 +293,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     }finally{
       s.scanning=false
       draw()
-      if(session===s)for(const w of s.work.values())if(w.queued)void upload(s,w)
+      drain(s)
     }
   }
   async function connect(config){
@@ -281,12 +346,28 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     if(!w)return
     w.phase=phase
     w.queued=true
-    clearTimeout(w.retry)
-    w.attempts=0
-    if(!w.ctrl&&!session.scanning)void upload(session,w)
+    if(!w.ctrl)drain(session)
+  }
+  // All chats share a provider budget. Coalesce in-flight work and move the
+  // last writer behind other pending chats so a long stream cannot starve them.
+  function drain(s){
+    if(session!==s||s.scanning||s.uploads||!s.folder)return
+    clearTimeout(s.resume)
+    if(s.until>Date.now()){
+      s.resume=setTimeout(()=>drain(s),Math.min(s.until-Date.now(),2147483647))
+      return
+    }
+    for(const [id,w] of s.work){
+      if(!w.queued||s.changes.has(w.pair.key)||!chats.includes(w.chat))continue
+      s.work.delete(id)
+      s.work.set(id,w)
+      void upload(s,w)
+      return
+    }
   }
   async function upload(s,w){
     const {key,project}=w.pair
+    if(s.uploads||s.until>Date.now()){drain(s);return}
     if(w.ctrl||s.scanning||session!==s||s.work.get(w.chat.id)!==w||!chats.includes(w.chat))return
     if(s.changes.has(key)){report('Cloud changed. Review the remote copy before resuming.',true);return}
     w.queued=false
@@ -302,6 +383,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
       if(!w.loaded&&s.folder.entries.has(key)){
         const previousRaw=await s.folder.request(key,undefined,signal)
         if(s.config.seen[key]?.hash!==await fingerprint(previousRaw)){
+          report('Cloud changed. Review the remote copy before resuming.',true)
           s.changes.set(key,'')
           w.queued=true
           draw()
@@ -324,28 +406,36 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
       report('Backing up · '+phase+' · '+Math.ceil(raw.length/1024)+' KiB')
       await s.folder.request(key,raw,signal,s.config.seen[key]?.hash)
       signal.throwIfAborted()
+      w.attempts=0
       w.lastUpload=contentHash
       s.config.seen[key]={hash,revision:s.folder.entries.get(key)?.revision}
       save(s)
       view?.backupLog('Chat · '+s.config.target+' · '+phase)
-      report('Chat backed up · '+phase)
+      const free=s.folder.available
+      report('Chat backed up'+(free===null?' · capacity unknown':' · ~'+Math.floor(free/1048576)+' MiB free')+' · '+phase)
     }catch(e){
       if(session===s&&!w.ctrl.signal.aborted){
-        const temporary=e instanceof TypeError||e.status>=500||e.status===429||signal.aborted
+        const temporary=e instanceof TypeError||(e.status>=500&&e.status!==507)||e.status===429||e.retryMs>0||signal.aborted
         if(e.status===412){
+          report('Cloud changed. Review the remote copy before resuming.',true)
           s.changes.set(key,'')
           w.queued=true
           draw()
-        }else if(temporary&&!w.queued&&w.attempts<3){
-          const delay=5000*2**w.attempts++
-          w.retry=setTimeout(()=>upload(s,w),delay)
-          report('Chat backup interrupted · retry in '+delay/1000+' s',true)
-        }else report('Chat backup failed · '+reason(e),true)
+        }else if(temporary){
+          w.attempts=(w.attempts||0)+1
+          const delay=Math.max(e.retryMs||0,Math.ceil((1+Math.random())*5000*2**Math.min(6,w.attempts-1)))
+          s.until=Date.now()+delay
+          w.queued=w.queued||w.attempts<=3
+          report(w.queued?'Chat backup interrupted · retry in '+Math.ceil(delay/1000)+' s':'Backup paused · '+reason(e),true)
+        }else{
+          if(e.status===507)s.until=Date.now()+60000
+          report('Chat backup failed · '+reason(e),true)
+        }
       }
     }finally{
       w.ctrl=null
       s.uploads--
-      if(w.queued)void upload(s,w)
+      drain(s)
     }
   }
 

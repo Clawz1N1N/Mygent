@@ -90,5 +90,73 @@
     },
     "out": "Hi from Mygent",
     "bad": {}
+  },
+  {
+    "lang": "js",
+    "source": "import { McpServer } from \"@modelcontextprotocol/sdk/server/mcp.js\"\nimport { z } from \"zod\"\nconst server = new McpServer({name:'local',version:'1.0'})\nserver.registerTool(\"add\",{inputSchema:{a:z.number().int(),b:z.number()}}, async ({a,b})=>({content:[{type:'text',text:String(a+b)}]}))\nserver.registerTool(\"reverse\",{inputSchema:z.object({s:z.string().min(1)})},({s})=>({content:[{type:'text',text:s.split(\"\").reverse().join(\"\")}]}))",
+    "params": {
+      "name": "add",
+      "arguments": {
+        "a": 3,
+        "b": 4
+      }
+    },
+    "out": "7",
+    "bad": {
+      "name": "reverse",
+      "arguments": {
+        "s": ""
+      }
+    }
+  },
+  {
+    "lang": "js",
+    "source": "import {tool} from \"ai\"\nimport {z} from \"zod/v4\"\nexport const plusOne = tool({inputSchema:z.object({x:z.number().int()}),execute:async({x})=>({total:x+1})})",
+    "params": {
+      "x": 3
+    },
+    "out": "{\"total\":4}",
+    "bad": {
+      "x": "3"
+    }
+  },
+  {
+    "lang": "js",
+    "source": "import {tool} from \"@langchain/core/tools\"\nimport {z} from \"zod\"\nexport default tool(async ({msg})=>msg.toUpperCase(),{name:\"upper\",schema:z.object({msg:z.string().min(1)})})",
+    "params": {
+      "msg": "ok"
+    },
+    "out": "OK",
+    "bad": {
+      "msg": ""
+    }
+  },
+  {
+    "lang": "py",
+    "source": "from agents import function_tool\n@function_tool(name_override=\"twice\")\nasync def double(n: int) -> int: return n*2\n@function_tool\ndef greet(who: str): return 'hello '+who",
+    "params": {
+      "name": "twice",
+      "arguments": {
+        "n": 4
+      }
+    },
+    "out": "8",
+    "bad": {
+      "name": "double",
+      "arguments": {
+        "n": 4
+      }
+    }
+  },
+  {
+    "lang": "py",
+    "source": "from fastmcp import FastMCP\nmcp = FastMCP(\"demo\")\n@mcp.tool()\nasync def echo(text: str) -> str: return text",
+    "params": {
+      "text": "hello"
+    },
+    "out": "hello",
+    "bad": {
+      "secret": 0
+    }
   }
 ]

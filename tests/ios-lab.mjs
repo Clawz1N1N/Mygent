@@ -117,7 +117,9 @@ test('A WDA batch uses one target session, repeats only observations and reports
   await run({op:'start'})
   state.enabled=true
   state.delayed=true
+  const before=calls.length
   const result=await run(plan)
+  assert.equal(calls.slice(before).filter(c=>c.endsWith('/wda/activeAppInfo')).length,6)
   assert.deepEqual(result.passed,[true,true])
   assert.equal(result.times.length,2)
   assert.ok(result.times.every(t=>Number.isSafeInteger(t)&&t>=0))

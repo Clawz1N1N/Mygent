@@ -27,7 +27,7 @@ test('Drive, Graph and Dropbox folder creation and fixed nested uploads',async t
   for(const target of ['google','onedrive','dropbox']){
     const responses=target==='google'?[Response.json({files:[]}),Response.json({id:'folder'}),Response.json({files:[]}),new Response('',{headers:{location:'https://www.googleapis.com/upload/drive/v3/files?token=opaque'}}),Response.json({id:'item'})]:
       target==='onedrive'?[new Response('',{status:404}),Response.json({}),new Response('')]:[new Response('',{status:409}),Response.json({}),Response.json({entries:[]}),new Response('')]
-    const mock=t.mock.method(globalThis,'fetch',async()=>responses.shift())
+    const mock=t.mock.method(globalThis,'fetch',async url=>/storageQuota|select=quota|get_space_usage/.test(url)?Response.json({}):responses.shift())
     const dir=await folder({target,url:'',token:'credential',password})
     await dir.request(id,raw)
     const calls=mock.mock.calls.map(c=>c.arguments)
@@ -145,4 +145,48 @@ test('Real chat toggle saves progress, checks at startup and restores a separate
   })
   assert.deepEqual(result,['Sensitive','a'])
   assert.deepEqual(errors,[])
+})
+
+test('Capacity is provider-specific. Unknown is distinct from exhausted.',async t=>{
+  const {spaceLeft,checkSpace}=await import('../apps/web/chat-cloud.js')
+  const {retryDelay}=await import('../apps/web/cloud.js')
+  assert.equal(spaceLeft('google',{storageQuota:{usage:'3',limit:'17'}}),14)
+  assert.equal(spaceLeft('google',{storageQuota:{usage:'3'}}),null)
+  assert.equal(spaceLeft('onedrive',{quota:{remaining:0}}),0)
+  assert.equal(spaceLeft('dropbox',{used:5,allocation:{'.tag':'team',used:85,allocated:100}}),15)
+  assert.equal(spaceLeft('dropbox',{used:22,allocation:{'.tag':'individual',allocated:100}}),78)
+  assert.equal(spaceLeft('webdav','-1'),null)
+  assert.throws(()=>checkSpace(1,2),{status:507})
+  checkSpace(null,123)
+  assert.equal(retryDelay('15'),15000)
+  assert.equal(retryDelay('Wed, 21 Oct 2015 07:28:00 GMT',Date.parse('Wed, 21 Oct 2015 07:27:00 GMT')),60000)
+  for(const target of ['google','onedrive','dropbox']){
+    const raw=await pack(sample,await materialFor(password))
+    const mock=t.mock.method(globalThis,'fetch',async url=>{
+      if(/storageQuota|select=quota|get_space_usage/.test(url))
+        return Response.json({storageQuota:{usage:'5',limit:'6'},quota:{remaining:1},used:3,allocation:{allocated:4}})
+      return Response.json({files:[{name:'Mygent',id:'folder'}],entries:[],value:[]})
+    })
+    const dir=await folder({target,url:'',token:'example',password})
+    await assert.rejects(dir.request(id,raw),{status:507})
+    await assert.rejects(dir.request(id,raw),{status:507})
+    assert.equal(mock.mock.calls.filter(c=>/storageQuota|select=quota|get_space_usage/.test(c.arguments[0])).length,1)
+    assert.ok(!mock.mock.calls.some(c=>c.arguments[1].method==='PUT'||c.arguments[0].includes('upload')))
+    mock.mock.restore()
+  }
+})
+
+test('Drive rechecks the version before replacing an encrypted object',async t=>{
+  const raw=await pack(sample,await materialFor(password))
+  const responses=[
+    Response.json({files:[{id:'folder'}]}),
+    Response.json({files:[{id:'file',version:'1',name:'chat-'+id+'.json'}]}),
+    Response.json({storageQuota:{limit:'100000',usage:'1'}}),
+    Response.json({version:'2'})
+  ]
+  const mock=t.mock.method(globalThis,'fetch',async()=>responses.shift())
+  const dir=await folder({target:'google',url:'',token:'example',password})
+  await assert.rejects(dir.request(id,raw),{status:412})
+  assert.equal(mock.mock.calls.length,4)
+  assert.ok(mock.mock.calls.every(c=>c.arguments[1].method==='GET'))
 })

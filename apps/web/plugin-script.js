@@ -37,7 +37,9 @@ async function javascript(module,source,input,validate){
   const names=[]
   const body=source.split('\n').map(line=>{
     const key=line.replace(/[\s;'"]/g,'')
-    if(key==='import{tool}from@opencode-ai/plugin'||key==='import{tool}from@opencode-ai/plugin/tool')return ''
+    if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain|ai)$/.test(key))return ''
+    if(/^import\{z\}fromzod(?:\/v[34])?$/.test(key))return 'const z=tool.schema;'
+    if(key==='import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js')return 'const McpServer=__mgMcpServer;'
     if(/^import\{Type\}from(?:@earendil-works\/pi-ai|@mariozechner\/pi-ai|@sinclair\/typebox|typebox)$/.test(key))return 'const Type=__mgType;'
     if(/^import\{(?:defineTool(?:,typeExtensionAPI)?|typeExtensionAPI)\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return key.includes('defineTool')?'const defineTool=value=>value;':''
     if(/^importtype\{ExtensionAPI\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return ''
@@ -135,7 +137,8 @@ async function python(module,source,input,validate){
     'from mcp.server.mcpserver import MCPServer':'MCPServer=_MgMCP',
     'from langchain_core.tools import tool':'tool=_mg_tool',
     'from langchain.tools import tool':'tool=_mg_tool',
-    'from smolagents import tool':'tool=_mg_tool'
+    'from smolagents import tool':'tool=_mg_tool',
+    'from agents import function_tool':'function_tool=_mg_tool'
   }
   let decorated=false
   source=source.split('\n').map(line=>{

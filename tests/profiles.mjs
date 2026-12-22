@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
-import {collectRules} from '../apps/web/profiles.js'
+import {collectRules,mentions} from '../apps/web/profiles.js'
 
 test('Project instructions respect directory boundaries, overrides and byte limits',async()=>{
   const tree={
@@ -32,7 +32,7 @@ test('Project instructions respect directory boundaries, overrides and byte limi
   await assert.rejects(collectRules(files),/Ambiguous/)
 })
 
-test('Agent editor attaches approved project rules and custom instructions only to the selected chat',{skip:!process.env.MYGENT_TEST_URL,timeout:60000},async t=>{
+test('Composer mentions apply for a request plus one model-selected follow-up, independently of project rules',{skip:!process.env.MYGENT_TEST_URL,timeout:60000},async t=>{
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
   t.after(()=>browser.close())
   const p=await browser.newPage({serviceWorkers:'block'})
@@ -43,7 +43,7 @@ test('Agent editor attaches approved project rules and custom instructions only 
   await p.route('https://model.invalid/**',r=>{
     if(r.request().method()==='GET')return r.fulfill({json:{data:[{id:'test'}]}})
     systems.push(r.request().postDataJSON().messages[0].content)
-    return r.fulfill({json:{choices:[{message:{content:'Validated'}}]}})
+    return r.fulfill({json:{choices:[{message:{content:'Validated'+(systems.length===3?'\nMYGENT_KEEP_ROLES':'')}}]}})
   })
   const ready=()=>p.waitForFunction(()=>!!document.getElementById('composer').onsubmit)
   await p.goto(process.env.MYGENT_TEST_URL)
@@ -74,7 +74,12 @@ test('Agent editor attaches approved project rules and custom instructions only 
   await p.click('#rulesApply')
   await p.reload()
   await ready()
-  await send('First request')
+  assert.equal(await p.inputValue('#prompt'),'@Reviewer ')
+  await p.fill('#prompt','First @Reviewer request')
+  assert.equal(await p.locator('.mentionMirror .agentMention').innerText(),'@Reviewer')
+  await p.click('#send')
+  await p.waitForFunction(()=>!document.querySelector('#attach').disabled)
+  assert.equal(await p.locator('#feed .agentMention').innerText(),'@Reviewer')
   assert.match(systems[0],/UserRoleMarker/)
   assert.match(systems[0],/ProjectRuleMarker/)
   await p.click('#fresh')
@@ -82,22 +87,33 @@ test('Agent editor attaches approved project rules and custom instructions only 
   assert.doesNotMatch(systems[1],/UserRoleMarker|ProjectRuleMarker/)
   await p.reload()
   await ready()
-  await p.click('#history [title="First request"]')
+  await p.click('#history [title="First @Reviewer request"]')
   await open()
   await p.click('#rulesDisable')
   await open()
   await p.click('#profileDialog details summary')
   await p.fill('#agentPrompt','UpdatedRoleMarker')
   await p.click('#agentSave')
-  await send('Continue')
+  await send('Continue @Reviewer')
   assert.match(systems[2],/UpdatedRoleMarker/)
   assert.doesNotMatch(systems[2],/UserRoleMarker|ProjectRuleMarker/)
+  assert.doesNotMatch(await p.locator('#feed').innerText(),/MYGENT_KEEP_ROLES/)
+  await send('Finish the review')
+  assert.match(systems[3],/UpdatedRoleMarker/)
+  await send('Different subject')
+  assert.doesNotMatch(systems[4],/UpdatedRoleMarker/)
   await open()
   await p.click('#agentDelete')
   await open()
   assert.equal(await p.locator('#agentProfile option').count(),1)
   await p.click('#rulesForget')
   await send('One more')
-  assert.doesNotMatch(systems[3],/UpdatedRoleMarker|UserRoleMarker|ProjectRuleMarker/)
+  assert.doesNotMatch(systems[5],/UpdatedRoleMarker|UserRoleMarker|ProjectRuleMarker/)
   assert.deepEqual(errors,[])
+})
+
+test('mention scanner rejects quoted and code content and email substrings',()=>{
+  const agents=[{name:'Reviewer'},{name:'Огляд коду'}]
+  const text='mail@Reviewer @Reviewer.net @Reviewer2 >x\n> @Reviewer\n\x60@Reviewer\x60\n~~~\n@Reviewer\n~~~\n@Reviewer, @"Огляд коду"!'
+  assert.deepEqual(mentions(text,agents).map(m=>text.slice(m.start,m.end)),['@Reviewer','@"Огляд коду"'])
 })

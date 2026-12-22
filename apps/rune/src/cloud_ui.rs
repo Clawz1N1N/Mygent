@@ -7,7 +7,7 @@ pub fn panel(s: &State) -> El {
     let label = |v: &str| text(v.to_owned()).wrap().color(t.text);
     let mut body=col().w_full().gap(10.)
      .child(label("Encrypted backups · this chat"))
-     .child(label("Use a WebDAV folder you control. Mygent creates a Mygent subfolder and checks it at startup. The address stays on this device. Credentials are session only. Never put secrets in the URL."))
+     .child(label("Shared format · Mygent/ · Encrypted chats and optional settings. Use a service token or a WebDAV folder. The address stays on this device. Unlock after restart unless local credentials are configured."))
      .child(label(&p.status));
     if let Some((_, error)) = p.blocked.get(&b.id) {
         body = body.child(label(&format!("This chat needs attention · {error}")))
@@ -30,12 +30,34 @@ pub fn panel(s: &State) -> El {
                     s.cloud.access = None;
                     s.cloud.index.clear();
                     s.cloud.preview = None;
+                    s.cloud.settings = None;
                     s.cloud.status = "Locked".into();
                 }))
         }
     } else if !p.busy {
-        body = body
-            .child(
+        for (key, title) in [
+            ("google", "Google Drive"),
+            ("onedrive", "OneDrive"),
+            ("dropbox", "Dropbox"),
+            ("dav", "WebDAV"),
+            ("legacy", "WebDAV · earlier Rune backups"),
+        ] {
+            body = body.child(button(
+                &format!("service-{key}"),
+                title,
+                p.provider == key || key == "dav" && p.provider.is_empty(),
+                s.dark,
+                move |s| {
+                    if s.cloud.provider != key {
+                        s.cloud.provider = key;
+                        s.cloud.token = SecretInput::default();
+                        s.cloud.pass = SecretInput::default();
+                    }
+                },
+            ))
+        }
+        if matches!(p.provider, "" | "dav" | "legacy") {
+            body = body.child(
                 text_input(&p.url, type_::BODY)
                     .key("cloud-url")
                     .w_full()
@@ -44,14 +66,23 @@ pub fn panel(s: &State) -> El {
                     .color(t.text)
                     .placeholder("https://…/folder", t.text_secondary)
                     .on_edit(|s: &mut State| &mut s.cloud.url),
-            )
+            );
+        }
+        body = body
             .child(
                 secret_input(&p.token, type_::BODY)
                     .key("cloud-token")
                     .w_full()
                     .h(40.)
                     .color(t.text)
-                    .placeholder("Bearer token · optional", t.text_secondary)
+                    .placeholder(
+                        if matches!(p.provider, "" | "dav" | "legacy") {
+                            "Bearer token · optional"
+                        } else {
+                            "Service access token"
+                        },
+                        t.text_secondary,
+                    )
                     .on_secret_edit(|s: &mut State| &mut s.cloud.token),
             )
             .child(
@@ -95,7 +126,7 @@ pub fn panel(s: &State) -> El {
             },
         ))
     }
-    body=body.child(label("Automatic backups include this chat, assistant reports, recorded prompts, token counts and selected file copies. These can contain private data. Earlier encrypted versions remain on the server."))
+    body=body.child(label("Automatic backups include this chat, assistant reports, recorded prompts, token counts and selected file copies. These can contain private data. Version history depends on your storage service."))
     .child(label("Keep your passphrase. Lost passphrases cannot be recovered."));
     if !b.id.is_empty() {
         body = body.child(label(&format!("Backup enabled for {}", b.target)));
@@ -146,6 +177,81 @@ pub fn panel(s: &State) -> El {
                 s.save()
             },
         ))
+    }
+    if !p.busy && p.access.as_ref().is_some_and(|a| storage::modern(&a.base)) {
+        body = body.child(label(
+            "Settings · appearance and agent prompts marked for cloud backup. Incoming agents require review.",
+        ));
+        if let Some(e) = p.index.get(storage::SETTINGS) {
+            let entry = e.clone();
+            body = body.child(button(
+                "cloud-read-settings",
+                "Review cloud settings",
+                false,
+                s.dark,
+                move |s| {
+                    if let Some(a) = s.cloud.access.clone() {
+                        s.cloud_job(a, Job::Read(entry.clone()), None)
+                    }
+                },
+            ));
+        }
+        if let Some(cfg) = &p.settings {
+            body = body
+                .child(label(&format!(
+                    "{} theme · {} shared agents",
+                    if cfg.dark { "Dark" } else { "Light" },
+                    cfg.agents.len()
+                )))
+                .child(button(
+                    "cloud-apply-settings",
+                    "Apply theme and queue agents for review",
+                    false,
+                    s.dark,
+                    |s| {
+                        if let Some(cfg) = s.cloud.settings.take() {
+                            if let Ok(agents) = s.profiles.stage(cfg.agents) {
+                                s.profiles.receive(agents);
+                                s.dark = cfg.dark;
+                                s.cloud.ack_settings();
+                                s.cloud.status = "Settings imported".into();
+                                s.save()
+                            } else {
+                                s.cloud.status = "Could not stage shared agents.".into()
+                            }
+                        }
+                    },
+                ));
+        }
+        if !p.index.contains_key(storage::SETTINGS) || p.settings.is_some() {
+            body = body.child(button(
+                "cloud-save-settings",
+                if p.settings.is_some() {
+                    "Replace cloud settings with this device’s preferences"
+                } else {
+                    "Back up settings"
+                },
+                false,
+                s.dark,
+                |s| {
+                    if let Some(a) = s.cloud.access.clone() {
+                        let cfg = storage::Settings {
+                            version: 1,
+                            kind: "mygent-settings".into(),
+                            dark: s.dark,
+                            agents: s.profiles.for_cloud(),
+                        };
+                        let last = s
+                            .cloud
+                            .index
+                            .get(storage::SETTINGS)
+                            .map(|e| e.digest.clone());
+                        s.cloud.settings = None;
+                        s.cloud_job(a, Job::SaveSettings(cfg, last), None)
+                    }
+                },
+            ))
+        }
     }
     if let Some(v) = &p.preview {
         body = body
@@ -215,6 +321,9 @@ pub fn panel(s: &State) -> El {
     }
     if !p.busy {
         for (i, (id, e)) in p.index.iter().enumerate() {
+            if id == storage::SETTINGS {
+                continue;
+            }
             let same = s
                 .chats
                 .iter()
@@ -228,10 +337,14 @@ pub fn panel(s: &State) -> El {
             };
             let entry = e.clone();
             body = body
-                .child(label(&format!(
-                    "{status} · {} · {} · {} messages",
-                    e.project, e.title, e.turns
-                )))
+                .child(label(&if storage::modern(&p.stored) {
+                    format!("{status} · {} · review to decrypt", e.title)
+                } else {
+                    format!(
+                        "{status} · {} · {} · {} messages",
+                        e.project, e.title, e.turns
+                    )
+                }))
                 .child(button(
                     &format!("backup-read-{i}"),
                     "Review backup",

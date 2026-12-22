@@ -1,7 +1,7 @@
 import {activity,endActivity} from './activity.js'
 import {uid} from './store.js'
 import {node,icon} from './ui.js'
-import {describe,localBatch,visualPlan,instructions,validateActions} from './control-core.js'
+import {captureDelay,describe,localBatch,visualPlan,instructions,validateActions} from './control-core.js'
 import {generate} from './providers.js'
 
 const desktop=()=>document.documentElement.hasAttribute('data-control-host')&&location.hostname==='127.0.0.1'
@@ -289,7 +289,18 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
       check();show(img,null,began)
     })
   }
-  async function grab(signal,check){
+  let lastTabCapture=-Infinity
+  async function grab(signal,check,afterAction=false){
+    if(controller===extension){
+      const wait=captureDelay(lastTabCapture,performance.now(),afterAction)
+      if(wait>0)await new Promise(resolve=>{
+        const finish=()=>{clearTimeout(timer);signal.removeEventListener('abort',finish);resolve()}
+        const timer=setTimeout(finish,wait)
+        signal.addEventListener('abort',finish,{once:true})
+      })
+      check()
+      lastTabCapture=performance.now()
+    }
     const began=performance.now()
     if(stream){show(video,null,began);return}
     const previous=controller===api?frame?.id:undefined
@@ -341,9 +352,7 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
       check()
       const elapsed=Math.round(performance.now()-started)
       actions=[];goal.value=''
-      if(controller===extension)await new Promise(r=>setTimeout(r,550))
-      check()
-      const unchanged=await grab(signal,check)
+      const unchanged=await grab(signal,check,true)
       status.textContent='Actions sent · '+mapped.length+' in '+elapsed+' ms. '+(unchanged?'No visible change. Verify the target before continuing.':'Check the new frame.')
     })
   }

@@ -141,6 +141,13 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 m.Image = Image
 m.consent = lambda: None
+# Time only the scheduled delays. JPEG encoding on a busy test host can
+# otherwise consume the entire observation deadline before the second frame.
+class Clock:
+    now = 0
+    def monotonic(self): return self.now
+    def sleep(self, seconds): self.now += seconds
+m.time = Clock()
 class Fake:
     active = True
     base = Image.effect_noise((3200,1800), 60).convert("RGB")
@@ -164,6 +171,10 @@ for line in sys.stdin.buffer:
             header, image = s.frame(req["target"], req.get("reuse"), req.get("settle"))
             m.reply(dict(header, captures=s.desktop.captures),image)
         if req["op"] == "act": m.reply(*s.act(req["actions"]))
+        if req["op"] == "act_frame":
+            start = m.time.now
+            header, image = s.act_frame(req["target"], req["actions"])
+            m.reply(dict(header,waitMs=round((m.time.now-start)*1000)),image)
     except m.Refused as error:
         m.reply({"error": str(error)})
 `
@@ -183,6 +194,11 @@ for line in sys.stdin.buffer:
     assert.equal(changed.captures,4)
     assert.ok(changed.bytes.length>0)
     assert.ok(!bytes.equals(changed.bytes))
+    const fast={op:'act_frame',target:targets[0].id,actions:[{type:'click',x:1599,y:899}]}
+    await assert.rejects(worker.call({...fast,target:'wrong'}))
+    const result=await worker.call({...fast,actions:Array(8).fill(fast.actions[0])})
+    assert.equal(result.unchanged,true)
+    assert.equal(result.waitMs,7*16+16+32+64)
     await assert.rejects(worker.call({op:'act',actions:[
       {type:'click',x:1599,y:899},{type:'text',text:'Перевірка'},
       {type:'key',key:'tab'},{type:'text',text:'never'}

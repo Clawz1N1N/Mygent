@@ -51,6 +51,22 @@ export function folderOptions({target,url,token}){
   return {target,url,token}
 }
 
+// A missing provider quota must never be mistaken for zero free bytes.
+export function spaceLeft(target,q){
+  const number=n=>/^\d+$/.test(String(n))&&Number.isSafeInteger(Number(n))?Number(n):null
+  if(target==='onedrive')return number(q?.quota?.remaining)
+  if(target==='google'||target==='dropbox'){
+    const {limit,usage}=q?.storageQuota??{}
+    const a=q?.allocation
+    const cap=number(target==='google'?limit:a?.allocated)
+    const used=number(target==='google'?usage:a?.['.tag']==='team'?a?.used:q?.used)
+    return cap==null||used==null?null:Math.max(0,cap-used)
+  }
+  return number(q)
+}
+export function checkSpace(free,size){
+  if(free!==null&&free<size)throw Object.assign(Error('Storage full. Need '+size+' bytes, '+free+' available.'),{status:507})
+}
 export async function folder(options,signal){
   const {target,url,token}=folderOptions(options)
   const auth=token?{Authorization:/^Bearer /i.test(token)||target==='webdav'&&/^Basic /i.test(token)?token:'Bearer '+token}:{}
@@ -58,11 +74,12 @@ export async function folder(options,signal){
   // Provider metadata is an index. Never follow arbitrary links with credentials.
   const entries=new Map()
   function add(name,id,revision){
-    const key=pattern.exec(name)?.[1]
+    const key=name==='settings.json'?'0'.repeat(32):pattern.exec(name)?.[1]
     if(!key)return
     if(entries.has(key)||entries.size>=5000)throw Error('Duplicate chat name or too many backups.')
     entries.set(key,{id,revision:String(revision||'')})
   }
+  let available=null,measured=0
   let parent
   if(target==='google'){
     const list=async(q,each)=>{
@@ -112,7 +129,7 @@ export async function folder(options,signal){
       data=await post(rpc+'list_folder/continue',{cursor:data.cursor})
     }
   }else{
-    const list=()=>send(url,'PROPFIND',{...auth,Depth:'1','Content-Type':'application/xml'},'<propfind xmlns="DAV:"><prop><getetag/></prop></propfind>',signal)
+    const list=()=>send(url,'PROPFIND',{...auth,Depth:'1','Content-Type':'application/xml'},'<propfind xmlns="DAV:"><prop><getetag/><quota-available-bytes/></prop></propfind>',signal)
     let response
     try{response=await list()}
     catch(e){
@@ -127,20 +144,50 @@ export async function folder(options,signal){
     for(const el of doc.getElementsByTagNameNS('DAV:','response')){
       const field=k=>el.getElementsByTagNameNS('DAV:',k)[0]?.textContent
       const file=new URL(field('href'),url)
+      if(file.href===url)available=spaceLeft(target,field('quota-available-bytes'))
       if(file.href.startsWith(url))add(file.href.slice(url.length),null,field('getetag'))
     }
   }
-  return {entries,material:await materialFor(options.password),async request(key,body,signal,expectedHash){
+  async function capacity(signal){
+    if(measured&&Date.now()-measured<60000)return available
+    let value=null
+    try{
+      if(target==='google')value=await json(await send('https://www.googleapis.com/drive/v3/about?fields=storageQuota','GET',auth,undefined,signal))
+      else if(target==='onedrive')value=await json(await send('https://graph.microsoft.com/v1.0/me/drive?$select=quota','GET',auth,undefined,signal))
+      else if(target==='dropbox')value=await json(await send('https://api.dropboxapi.com/2/users/get_space_usage','POST',{...auth,'Content-Type':'application/json'},'null',signal))
+      else if(measured){
+        const r=await send(url,'PROPFIND',{...auth,Depth:'0','Content-Type':'application/xml'},'<propfind xmlns="DAV:"><prop><quota-available-bytes/></prop></propfind>',signal)
+        const xml=await read(r,65536)
+        if(/<!DOCTYPE|<!ENTITY/i.test(xml))throw Error('Invalid WebDAV response.')
+        value=new DOMParser().parseFromString(xml,'application/xml').getElementsByTagNameNS('DAV:','quota-available-bytes')[0]?.textContent
+      }else value=available
+    }catch(e){
+      if(![403,404,405,501].includes(e.status)||e.retryMs>0)throw e
+    }
+    measured=Date.now()
+    return available=spaceLeft(target,value)
+  }
+  return {entries,capacity,get available(){return available},material:await materialFor(options.password),async request(key,body,signal,expectedHash){
     if(!/^[a-f0-9]{32}$/.test(key))throw Error('Invalid chat key.')
-    const upload=body!==undefined,name='chat-'+key+'.json'
-    if(upload)body=checkedArchive(body,[format])
+    const upload=body!==undefined,name=key==='0'.repeat(32)?'settings.json':'chat-'+key+'.json'
+    if(upload){
+      body=checkedArchive(body,[format])
+      checkSpace(await capacity(signal),body.length)
+    }
+    const debit=()=>{if(available!==null)available=Math.max(0,available-body.length)}
     let r
     if(target==='google'){
       const id=entries.get(key)?.id||''
+      if(upload&&id){
+        if(!/^[\w-]{1,256}$/.test(id))throw Error('Invalid Drive file.')
+        const metadata=await json(await send(drive+'/'+id+'?fields=version,trashed','GET',auth,undefined,signal))
+        if(!metadata.version||metadata.trashed||String(metadata.version)!==entries.get(key)?.revision)
+          throw Object.assign(Error('Drive revision changed.'),{status:412})
+      }
       r=await googleDrive(id,upload,name,body,auth,signal,parent)
-      if(upload){entries.set(key,{id:r});return}
-    }else if(target==='onedrive')r=await oneDrive(upload,name,body,auth,signal,true)
-    else if(target==='dropbox')r=await dropbox(upload,'Mygent/'+name,body,auth,signal)
+      if(upload){debit();entries.set(key,r);return}
+    }else if(target==='onedrive')r=await oneDrive(upload,name,body,auth,signal,true,entries.get(key)?.revision)
+    else if(target==='dropbox')r=await dropbox(upload,'Mygent/'+name,body,auth,signal,entries.get(key)?.revision||'')
     else {
       const headers={...auth}
       if(upload){
@@ -161,7 +208,13 @@ export async function folder(options,signal){
       r=await send(url+name,upload?'PUT':'GET',headers,body,signal)
       if(upload)entries.set(key,{revision:r.headers.get('etag')||''})
     }
-    if(upload)await r.body?.cancel()
+    if(upload){
+      debit()
+      if(target==='dropbox'||target==='onedrive'){
+        const d=JSON.parse(await read(r,65536)||'{}')
+        entries.set(key,{revision:d.rev||d.eTag||r.headers.get('etag')||''})
+      }else await r.body?.cancel()
+    }
     else return checkedArchive(await read(r),[format])
   }}
 }

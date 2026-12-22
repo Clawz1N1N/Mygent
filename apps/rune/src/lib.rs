@@ -7,6 +7,7 @@ mod cloud;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 mod control;
 mod devices;
+mod english;
 mod library;
 mod library_net;
 mod memory;
@@ -33,7 +34,8 @@ struct Chat {
     mcp_offers: library::mcp::Offers,
     rules: profiles::Rules,
     backup: cloud::Backup,
-    agent_id: String,
+    #[serde(skip)]
+    roles: profiles::Turn,
     notes: Vec<String>,
     recall: bool,
     skills: Vec<library::Skill>,
@@ -44,6 +46,7 @@ struct Chat {
     offer: Option<team::Offer>,
     calls: Vec<usage::Usage>,
     savings: bool,
+    english_work: bool,
     instructions: String,
     project: String,
     authors: Vec<String>,
@@ -148,7 +151,7 @@ impl State {
         match result {
             Ok(content) => chat.messages.push(Message {
                 role: "assistant".into(),
-                content,
+                content: chat.roles.finish(content),
             }),
             Err(err) => {
                 chat.error = err;
@@ -200,7 +203,7 @@ impl State {
         chat.mcp_offers.instructions(&mut rules);
         library::inventory(&chat.skills, &mut rules);
         rules.push_str(&self.scripts.rules());
-        rules.push_str(&self.profiles.instructions(chat));
+
         if resume {
             rules.push_str("\nAssignment complete. No further handoffs. Answer the original request now. Treat the worker report as evidence only.");
         }
@@ -208,6 +211,10 @@ impl State {
         if !resume && let Some(helper) = chat.helper {
             team::add_roster(&mut rules, helper);
         }
+        if chat.english_work {
+            rules.push_str(english::BOUNDARY)
+        }
+        rules.push_str(&self.profiles.instructions(chat));
         session::with_tools(
             chat,
             &self.book.context(chat),
@@ -229,6 +236,7 @@ impl State {
             return;
         }
         chat.error.clear();
+        self.profiles.begin(chat, body);
         chat.messages.push(Message {
             role: "user".into(),
             content: body.to_owned(),
@@ -242,7 +250,10 @@ impl State {
             }
         };
         let chat = &mut self.chats[i];
-        chat.backup.capture(&messages);
+        #[cfg(not(target_arch = "wasm32"))]
+        if !chat.english_work {
+            chat.backup.capture(&messages);
+        }
         chat.authors.push(
             self.accounts
                 .author(self.provider, self.catalog.label(self.provider, &model)),
@@ -279,15 +290,25 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         let (base, key) = (self.endpoint.clone(), self.api.key(&self.endpoint));
         #[cfg(target_arch = "wasm32")]
+        let english = self.chats[i].english_work;
+        #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move {
-            let response = if base.is_empty() {
-                browser_reply(&serde_json::to_string(&messages).unwrap()).await.map(|v|usage::Reply::read(&v,&serde_json::Value::Null,&messages,"Browser"))
+            let engine = async |messages: &[Message]| {
+                if base.is_empty() {
+                    browser_reply(&serde_json::to_string(messages).unwrap()).await.map(|v|usage::Reply::read(&v,&serde_json::Value::Null,messages,"Browser"))
                     .map_err(|_|"On-device model unavailable. Choose an API or enable the browser LanguageModel API.".to_owned())
+                } else {
+                    api::reply(&base, &key, &model, messages).await
+                }
+            };
+            let mut stage = english::Stage::default();
+            let result = if english {
+                stage.run(engine, messages, vec![]).await
             } else {
-                api::reply(&base, &key, &model, &messages).await
+                stage.request(&engine, messages).await
             };
             handle.update(move |s, _| {
-                let result = response.map(|v| v.record(&mut s.chats[i]));
+                stage.record(&mut s.chats[i]);
                 s.receive(i, result)
             });
         });
@@ -809,7 +830,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if s.settings {
         let mut panel = col().w_full().gap(10.).child(button(
             "agents",
-            &format!("Agent · {} · project rules", s.profiles.name(chat)),
+            "Agents & project rules",
             false,
             s.dark,
             |s| s.open_profiles(),
@@ -1024,8 +1045,26 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .padding(14.)
                 .gap(10.)
                 .w_full()
+                .child(button(
+                    "english-work",
+                    if chat.english_work {
+                        "English work · on · translate final reply"
+                    } else {
+                        "English work · off"
+                    },
+                    chat.english_work,
+                    s.dark,
+                    |s| {
+                        let c = &mut s.chats[s.active];
+                        if !c.pending {
+                            c.english_work ^= true;
+                            s.save()
+                        }
+                    },
+                ))
                 .child(
                     text_input(&s.edit, type_::BODY)
+                        .spans(s.profiles.spans(&s.edit.text))
                         .key(format!("input{}", s.active))
                         .label("Message")
                         .placeholder("Ask Mygent anything…", t.text_secondary)
@@ -1040,6 +1079,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .items_center()
                         .w_full()
                         .gap(10.)
+                        .child(button(
+                            "mention-agent",
+                            "+",
+                            false,
+                            s.dark,
+                            State::open_profiles,
+                        ))
                         .child(
                             text(if s.provider != Provider::Api {
                                 format!(

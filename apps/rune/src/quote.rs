@@ -88,7 +88,7 @@ pub fn message(s: &State, index: usize, m: &Message) -> El {
         .font(type_::BODY)
         .color(tok::theme(s.dark).text);
     if m.role != "assistant" {
-        return text;
+        return text.spans(s.profiles.spans(&m.content));
     }
     let chat = s.active;
     let key = format!("reply-{chat}-{index}");

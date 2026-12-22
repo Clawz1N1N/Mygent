@@ -13,8 +13,16 @@ function __mgParse(spec,value){
   }
   return out
 }
-function tool(spec){
-  return {execute(args){return spec.execute(__mgParse(spec.args,args))}}
+function __mgArgs(schema,args){
+  return typeof schema?.parse==="function"?schema.parse(args):__mgParse(schema,args)
+}
+function tool(spec,options){
+  const fn=typeof spec==="function"?spec:spec.execute
+  const schema=options?.schema??spec.inputSchema??spec.parameters??spec.args
+  return {async execute(args){
+    const value=await fn(__mgArgs(schema,args))
+    return typeof value==="string"?value:JSON.stringify(value)
+  }}
 }
 function __mgField(parse){
   return {
@@ -52,6 +60,18 @@ function __mgSelect(map,arg){
   if(!map.has(args.name)||!__mgRecord(args.arguments))throw Error("Choose a named tool")
   return [map.get(args.name),args.arguments]
 }
+function __mgContent(result){
+  if(result.isError||!Array.isArray(result.content)||result.content.some(c=>c.type!=="text"||typeof c.text!=="string"))throw Error("Only successful text results are supported")
+  return result.content.map(c=>c.text).join("\n")
+}
+// An in-guest registry only. No MCP transport is exposed to this module.
+const __mgTools=new Map()
+class __mgMcpServer {
+  registerTool(name,spec,execute){
+    if(typeof name!=="string"||!name||__mgTools.has(name)||typeof execute!=="function")throw Error("Invalid registration")
+    __mgTools.set(name,{execute:async args=>__mgContent(await execute(__mgArgs(spec.inputSchema,args)))})
+  }
+}
 async function __mgPi(register,arg){
   const map=new Map()
   await register({registerTool(spec){
@@ -60,12 +80,15 @@ async function __mgPi(register,arg){
   }})
   const [spec,args]=__mgSelect(map,arg)
   const result=await spec.execute("mygent",spec.parameters.parse(args))
-  if(!Array.isArray(result.content)||result.content.some(c=>c.type!=="text"||typeof c.text!=="string"))throw Error("Only text results are supported")
-  return result.content.map(c=>c.text).join("\n")
+  return __mgContent(result)
 }
 async function __mgInvoke(arg,pi){
   const p=module.exports
   if(pi)return __mgPi(p,arg)
+  if(__mgTools.size){
+    const [cmd,args]=__mgSelect(__mgTools,arg)
+    return cmd.execute(args)
+  }
   const fn=typeof transform==="function"?transform:typeof run==="function"?run:typeof p==="function"?p:p.transform||p.run
   if(typeof fn==="function")return fn(arg)
   if(typeof execute==="function")return execute(JSON.parse(arg))
@@ -80,6 +103,7 @@ _mg_tools={}
 def _mg_tool(fn=None, name=None, **kw):
     if isinstance(fn,str):
         name,fn=fn,None
+    name=kw.get("name_override") or name
     def register(f):
         key=name or f.__name__
         if key in _mg_tools: raise ValueError()
@@ -100,5 +124,10 @@ def _mg_invoke(text):
         args=args["arguments"]
     if not isinstance(args,dict): raise TypeError()
     value=fn(**args)
+    # Drive a coroutine only if it can finish without external I/O.
+    if hasattr(value,"send"):
+        try: value.send(None)
+        except StopIteration as done: value=done.value
+        else: raise TypeError()
     return value if isinstance(value,str) else _mg_json.dumps(value)
 `

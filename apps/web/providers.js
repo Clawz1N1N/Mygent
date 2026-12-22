@@ -409,6 +409,7 @@ function waitForReset(ms, signal) {
 // Keep inference independent of the plugin catalog. An approved transform
 // belongs to one turn and cannot read or change provider authentication.
 import {trackPrompt} from './chat-backup.js';
+import {englishHistory} from './english-work.js';
 const promptHooks = new WeakMap();
 export function setPromptRefresh(signal, prefix, render) {
   if (!render) return promptHooks.delete(signal);
@@ -420,7 +421,7 @@ export function setHistoryTransform(signal, transform) {
   else historyHooks.delete(signal);
 }
 
-export async function generate({accounts, worker, messages, image, media = [], mediaConfirmed = false,
+export async function generate({accounts, worker, messages, image, media = [], mediaConfirmed = false, translation = false,
   signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Choose an enabled primary profile.');
@@ -481,14 +482,19 @@ export async function generate({accounts, worker, messages, image, media = [], m
     try {
       // Recompose only the original host prefix. Planner/worker requests have
       // their own isolated prompts. Keep role-specific action protocols intact.
-      const hook = promptHooks.get(signal);
+      const hook = !translation && promptHooks.get(signal);
       let current = messages;
       if (hook && initial[0].role === 'system' && initial[0].content.startsWith(hook.prefix)) {
         const content = await hook.render() + initial[0].content.slice(hook.prefix.length);
         current = [{role:'system',content}, ...messages.slice(1)];
       }
       signal?.throwIfAborted();
-      const history = (historyHooks.get(signal)?.(current)??current).map(({role, content}) => ({role, content}));
+      const source = (translation ? current : historyHooks.get(signal)?.(current)??current).map(({role, content}) => ({role, content}));
+      const history = translation ? source : await englishHistory(signal,source,async messages=>{
+        trackPrompt(signal,messages);
+        return attempt({account,worker,history:messages,media:[],extraInput:0,
+          input:messages.reduce((n,m)=>n+estimate(m.content),0),signal,onStatus,onUsage,onLimits});
+      });
       const input = history.reduce((n, m) => n + estimate(m.content), extraInput);
       trackPrompt(signal,history);
       return await attempt({account, worker, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});

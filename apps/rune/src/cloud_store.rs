@@ -6,8 +6,41 @@ use std::{
     collections::BTreeMap,
     io::{Read, Write},
 };
+#[path = "cloud_folder.rs"]
+mod folder;
 #[path = "cloud_transport.rs"]
 mod transport;
+pub(super) const SETTINGS: &str = "00000000000000000000000000000000";
+pub(super) fn modern(base: &str) -> bool {
+    matches!(base, "google" | "onedrive" | "dropbox") || base.starts_with("dav+")
+}
+pub(super) fn valid_base(base: &str) -> bool {
+    base.len() <= 1024
+        && (matches!(base, "google" | "onedrive" | "dropbox")
+            || api::validate(base.strip_prefix("dav+").unwrap_or(base)).is_ok())
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Settings {
+    pub version: u8,
+    pub kind: String,
+    pub dark: bool,
+    pub agents: Vec<profiles::Shared>,
+}
+impl Settings {
+    fn validate(&self) -> Result<()> {
+        if self.kind != "mygent-settings"
+            || self.version != 1
+            || profiles::Book::default()
+                .stage(self.agents.clone())
+                .is_err()
+        {
+            return Err(OPEN.into());
+        }
+        Ok(())
+    }
+}
+
 const MAX: usize = 8 * 1024 * 1024;
 const RAW: usize = 24 * 1024 * 1024;
 const OPEN: &str = "Check your passphrase or archive integrity.";
@@ -44,6 +77,8 @@ impl Entry {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Snapshot {
+    #[serde(skip)]
+    pub verify_previous: bool,
     version: u8,
     pub project: String,
     pub messages: Vec<Message>,
@@ -59,6 +94,7 @@ impl Snapshot {
     pub fn read(chat: &Chat) -> Self {
         Self {
             version: 1,
+            verify_previous: true,
             project: chat.project.clone(),
             messages: chat.messages.clone(),
             pending: chat.pending,
@@ -84,11 +120,22 @@ impl Snapshot {
                 .iter()
                 .flatten()
                 .all(|i| *i < self.prompts.len())
-            && self.code.len() <= 16
+            && self.code.len() <= 500
+            && self.code.iter().map(|(_, v)| v.len()).sum::<usize>() <= 5 * 1024 * 1024
+            && self
+                .code
+                .iter()
+                .map(|(k, _)| k)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                == self.code.len()
             && self.code.iter().all(|(name, text)| {
                 !name.is_empty()
-                    && name.len() <= 128
-                    && !name.contains(['\\', '/', ':'])
+                    && name.len() <= 1024
+                    && name
+                        .split('/')
+                        .all(|part| !matches!(part, "" | "." | "..") && part.len() <= 128)
+                    && !name.contains(['\\', ':'])
                     && !name.contains(char::is_control)
                     && text.len() <= 131072
                     && !text.contains('\0')
@@ -169,11 +216,13 @@ pub(super) enum Job {
     Check,
     Put(String, Snapshot, Option<String>),
     Read(Entry),
+    SaveSettings(Settings, Option<String>),
 }
 pub(super) struct Done {
     pub stamp: String,
     pub index: Option<Index>,
     pub restore: Option<Snapshot>,
+    pub settings: Option<Settings>,
 }
 impl Access {
     async fn req(
@@ -203,6 +252,12 @@ impl Access {
         self.progress(job, |_| {}).await
     }
     pub async fn progress(self, job: Job, report: impl Fn(&'static str)) -> Result<Done> {
+        if modern(&self.base) {
+            return folder::run(self, job, report).await;
+        }
+        if matches!(job, Job::SaveSettings(..)) {
+            return Err("Select a shared folder format for settings.".into());
+        }
         if let Job::Read(e) = job {
             if !id_ok(&e.file) {
                 return Err(OPEN.into());
@@ -219,6 +274,7 @@ impl Access {
                 return Err(OPEN.into());
             }
             return Ok(Done {
+                settings: None,
                 stamp: String::new(),
                 index: None,
                 restore: Some(s),
@@ -233,6 +289,7 @@ impl Access {
         let mut stamp = digest(&r.body);
         if self.pass.is_empty() {
             return Ok(Done {
+                settings: None,
                 stamp,
                 index: None,
                 restore: None,
@@ -309,6 +366,7 @@ impl Access {
             }
         }
         Ok(Done {
+            settings: None,
             stamp,
             index: Some(index),
             restore: None,

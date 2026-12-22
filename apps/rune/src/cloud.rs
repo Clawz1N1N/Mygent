@@ -77,11 +77,14 @@ impl Backup {
 #[derive(Default)]
 pub struct Panel {
     pub open: bool,
+    provider: &'static str,
+    settings: Option<storage::Settings>,
     url: TextEdit,
     token: SecretInput,
     pass: SecretInput,
     access: Option<Access>,
     index: Index,
+    verified: std::collections::HashSet<String>,
     preview: Option<Snapshot>,
     status: String,
     busy: bool,
@@ -89,6 +92,23 @@ pub struct Panel {
     review: bool,
     stored: String,
     stamp: String,
+}
+impl Panel {
+    fn seen_settings(&self) -> bool {
+        self.index.get(storage::SETTINGS).is_some_and(|e| {
+            !e.digest.is_empty()
+                && prefs().get::<(String, String)>("reviewed-settings")
+                    == Some((self.stored.clone(), e.digest.clone()))
+        })
+    }
+    fn ack_settings(&self) {
+        if let Some(e) = self.index.get(storage::SETTINGS) {
+            let _ = prefs().set(
+                "reviewed-settings",
+                &(self.stored.clone(), e.digest.clone()),
+            );
+        }
+    }
 }
 fn prefs() -> Prefs {
     #[cfg(test)]
@@ -100,11 +120,20 @@ pub fn startup(handle: &AppHandle<State>) {
     let Some((base, stamp)) = prefs().get::<(String, String)>("location") else {
         return;
     };
-    if api::validate(&base).is_err() {
+    if !storage::valid_base(&base) {
         return;
     }
     handle.update(move |s, _| {
-        s.cloud.url = TextEdit::new(base.clone());
+        s.cloud.provider = match base.as_str() {
+            "google" => "google",
+            "onedrive" => "onedrive",
+            "dropbox" => "dropbox",
+            u if u.starts_with("dav+") => "dav",
+            _ => "legacy",
+        };
+        if matches!(s.cloud.provider, "dav" | "legacy") {
+            s.cloud.url = TextEdit::new(base.trim_start_matches("dav+").to_owned());
+        }
         s.cloud.stored = base.clone();
         s.cloud.stamp = stamp;
         let access = Access {
@@ -130,8 +159,13 @@ pub fn startup(handle: &AppHandle<State>) {
 impl State {
     fn unlock_cloud(&mut self) {
         let p = &mut self.cloud;
-        let base = p.url.text.trim().trim_end_matches('/').to_string();
-        if api::validate(&base).is_err() || base.len() > 1024 {
+        let url = p.url.text.trim().trim_end_matches('/');
+        let base = match p.provider {
+            "google" | "onedrive" | "dropbox" => p.provider.to_owned(),
+            "legacy" => url.to_string(),
+            _ => format!("dav+{url}"),
+        };
+        if !storage::valid_base(&base) {
             p.status = "Use an HTTPS folder URL without credentials, query or fragment.".into();
             return;
         }
@@ -157,10 +191,11 @@ impl State {
         }
         p.busy = true;
         let checking = matches!(job, Job::Check);
+        let settings_write = matches!(job, Job::SaveSettings(..));
         p.status = match &job {
             Job::Check => "1/2 · Checking cloud",
             Job::Read(_) => "1/2 · Downloading",
-            Job::Put(_, _, _) => "1/4 · Checking revisions",
+            Job::Put(_, _, _) | Job::SaveSettings(..) => "1/4 · Checking revisions",
         }
         .into();
         let handle = self.handle.clone();
@@ -195,6 +230,12 @@ impl State {
                         return;
                     }
                 };
+                if let Some(cfg) = done.settings.take() {
+                    p.settings = Some(cfg);
+                    p.status = "Settings ready for review.".into();
+                    s.backup_after_save();
+                    return;
+                }
                 if let Some(snapshot) = done.restore.take() {
                     p.preview = Some(snapshot);
                     p.status = "Ready for review.".into();
@@ -214,15 +255,27 @@ impl State {
                 }
                 if let Some(auth) = credentials {
                     p.blocked.clear();
+                    p.verified.clear();
                     p.access = Some(auth)
                 }
                 p.stored = endpoint;
-                p.index = done.index.take().unwrap();
+                let updated = done.index.take().unwrap();
+                if p.index.get(storage::SETTINGS).map(|e| &e.digest)
+                    != updated.get(storage::SETTINGS).map(|e| &e.digest)
+                {
+                    p.settings = None
+                }
+                p.index = updated;
+                if settings_write {
+                    p.ack_settings()
+                }
+                let seen_settings = p.seen_settings();
                 let uploaded = track.is_some();
                 if let Some((id, m)) = track
                     && let Some(c) = s.chats.iter_mut().find(|c| c.backup.id == id)
                 {
                     p.blocked.remove(&id);
+                    p.verified.insert(id.clone());
                     c.backup.previous = p.index.get(&id).map(|e| e.digest.clone());
                     c.backup.sent = Some(m);
                 }
@@ -233,6 +286,9 @@ impl State {
                             && !p.index.contains_key(&c.backup.id)
                     })
                     || p.index.iter().any(|(k, e)| {
+                        if k == storage::SETTINGS {
+                            return !seen_settings;
+                        }
                         !s.chats.iter().any(|c| {
                             &c.backup.id == k && c.backup.previous.as_ref() == Some(&e.digest)
                         })
@@ -287,8 +343,21 @@ impl State {
             {
                 continue;
             }
+            if c.backup
+                .sent
+                .as_ref()
+                .is_some_and(|v| v.0 > c.messages.len())
+            {
+                self.cloud.blocked.insert(
+                    c.backup.id.clone(),
+                    (m, "Longer cloud history preserved.".into()),
+                );
+                continue;
+            }
             let id = c.backup.id.clone();
-            let job = Job::Put(id.clone(), Snapshot::read(c), c.backup.previous.clone());
+            let mut snap = Snapshot::read(c);
+            snap.verify_previous = !self.cloud.verified.contains(&id);
+            let job = Job::Put(id.clone(), snap, c.backup.previous.clone());
             self.cloud_job(access, job, Some((id, m)));
             return;
         }
@@ -304,7 +373,11 @@ impl State {
                 return;
             };
             b.target = access.base.clone();
-            b.id = id;
+            b.id = if storage::modern(&access.base) {
+                id[..32].to_owned()
+            } else {
+                id
+            };
         } else {
             self.cloud.blocked.remove(&b.id);
             b.id.clear();

@@ -138,7 +138,8 @@ export function initDispatcher(route){
   return {
     open:()=>open(),
     settings:()=>({...settings}),
-    plan:(text,signal)=>planRequest(text,route,settings,signal),
+    // Before translation and recipient review, only parse explicit routes.
+    plan:(text,signal,explicitOnly)=>planRequest(text,route,explicitOnly?{...settings,planning:false}:settings,signal),
     recover:info=>recoveryChoice(info,settings.recovery?settings.model:'')
   }
 }
