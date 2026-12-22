@@ -1,6 +1,8 @@
 //! Explicit per-chat backups. The device store holds no cloud credentials.
 use super::*;
 use rune::{SecretInput, prefs::Prefs, secret_input};
+#[path = "cloud_review.rs"]
+mod review;
 #[path = "cloud_store.rs"]
 mod storage;
 use storage::{Access, Index, Job, Snapshot};
@@ -8,6 +10,7 @@ use storage::{Access, Index, Job, Snapshot};
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Backup {
+    include: Option<review::Parts>,
     target: String,
     id: String,
     prompts: Vec<String>,
@@ -86,6 +89,8 @@ pub struct Panel {
     index: Index,
     verified: std::collections::HashSet<String>,
     preview: Option<Snapshot>,
+    plan: Option<review::Plan>,
+    manual: std::collections::VecDeque<Snapshot>,
     status: String,
     busy: bool,
     blocked: std::collections::HashMap<String, (Mark, String)>,
@@ -190,6 +195,10 @@ impl State {
             return;
         }
         p.busy = true;
+        let manual = match &job {
+            Job::Put(id, ..) if track.is_none() => Some(id.clone()),
+            _ => None,
+        };
         let checking = matches!(job, Job::Check);
         let settings_write = matches!(job, Job::SaveSettings(..));
         p.status = match &job {
@@ -217,6 +226,10 @@ impl State {
                     Ok(v) => v,
                     Err(e) => {
                         p.status = e.clone();
+                        if manual.is_some() {
+                            p.manual.clear();
+                            p.status.push_str(" · Remaining uploads cancelled.");
+                        }
                         p.review = true;
                         if let Some((id, m)) = track {
                             if s.chats
@@ -269,6 +282,12 @@ impl State {
                 if settings_write {
                     p.ack_settings()
                 }
+                if let Some(key) = manual.as_ref()
+                    && let Some(e) = p.index.get(key)
+                {
+                    p.remember_items([(key.clone(), e.digest.clone())].into());
+                }
+                let reviewed = review::seen(&p.stored);
                 let seen_settings = p.seen_settings();
                 let uploaded = track.is_some();
                 if let Some((id, m)) = track
@@ -286,6 +305,9 @@ impl State {
                             && !p.index.contains_key(&c.backup.id)
                     })
                     || p.index.iter().any(|(k, e)| {
+                        if reviewed.get(k) == Some(&e.digest) {
+                            return false;
+                        }
                         if k == storage::SETTINGS {
                             return !seen_settings;
                         }
@@ -308,6 +330,20 @@ impl State {
                 {
                     p.status = "Cloud checked. Could not save startup preferences.".into()
                 }
+                if manual.is_some() {
+                    p.status = if p.manual.is_empty() {
+                        "Selected checkpoints uploaded.".into()
+                    } else {
+                        format!("{} uploads remaining.", p.manual.len())
+                    };
+                }
+                if checking
+                    && p.review
+                    && !s.documents.dirty()
+                    && !s.chats.iter().any(|c| c.pending)
+                {
+                    s.plan_remote(false);
+                }
                 if uploaded {
                     s.save()
                 } else {
@@ -323,12 +359,15 @@ impl State {
         );
     }
     pub fn backup_after_save(&mut self) {
-        if self.cloud.busy || self.store.failed.get() {
+        if self.cloud.busy || self.cloud.plan.is_some() || self.store.failed.get() {
             return;
         }
         let Some(access) = self.cloud.access.clone() else {
             return;
         };
+        if self.next_manual(access.clone()) {
+            return;
+        }
         for c in &self.chats {
             if c.backup.id.is_empty() || c.backup.target != access.base {
                 continue;
@@ -356,6 +395,9 @@ impl State {
             }
             let id = c.backup.id.clone();
             let mut snap = Snapshot::read(c);
+            if let Some(include) = &c.backup.include {
+                include.apply(&mut snap)
+            }
             snap.verify_previous = !self.cloud.verified.contains(&id);
             let job = Job::Put(id.clone(), snap, c.backup.previous.clone());
             self.cloud_job(access, job, Some((id, m)));
@@ -382,6 +424,7 @@ impl State {
             self.cloud.blocked.remove(&b.id);
             b.id.clear();
             b.target.clear();
+            b.include = None;
             b.previous = None;
             b.sent = None;
         }
@@ -392,6 +435,7 @@ impl State {
             return;
         };
         let b = &mut self.chats[self.active].backup;
+        let added_name = name.clone();
         if let Some(entry) = b.code.iter_mut().find(|(n, _)| n == &name) {
             entry.1 = text
         } else if b.code.len() < 16 {
@@ -399,6 +443,9 @@ impl State {
         } else {
             self.cloud.status = "Remove a source file before adding another.".into();
             return;
+        }
+        if let Some(include) = &mut b.include {
+            include.files.insert(added_name);
         }
         b.revision += 1;
         self.save();

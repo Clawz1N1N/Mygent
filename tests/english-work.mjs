@@ -63,7 +63,7 @@ test('EN persists per chat, counts translations, sends English work requests and
     const isTranslation=messages[0].content.startsWith('Mygent translation only.')
     if(isTranslation)translations.push(messages)
     else work.push(messages)
-    const content=isTranslation?(broken?'invalid':translator(messages).text):'Final answer'
+    const content=isTranslation?(broken?'invalid':translator(messages).text):'Final answer\nMYGENT_NEXT Continue the review'
     return r.fulfill({json:{choices:[{message:{content}}],usage:{prompt_tokens:2,completion_tokens:1}}})
   })
   const ready=()=>p.waitForFunction(()=>!!document.getElementById('composer').onsubmit)
@@ -91,6 +91,8 @@ test('EN persists per chat, counts translations, sends English work requests and
   assert.match(work[0][0].content,/Use English for all work/)
   assert.match(work[0][0].content,/You are Mygent/)
   assert.doesNotMatch(JSON.stringify(translations),/You are Mygent/)
+  assert.doesNotMatch(JSON.stringify(translations),/MYGENT_NEXT|Continue the review/)
+  assert.equal(await p.getAttribute('#prompt','placeholder'),'Continue the review')
   assert.match(await p.locator('#feed').innerText(),/Кінцева відповідь/)
   const usage=await p.evaluate(async()=>{
     const {storage,transact}=await import('./store.js')

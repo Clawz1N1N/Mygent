@@ -557,8 +557,17 @@ fn document(id: &str, s: Snapshot) -> Result<V> {
         .into_iter()
         .map(|(n, text)| json!({"path":format!("/{n}"),"text":text}))
         .collect::<Vec<_>>();
+    let events = if s.prompts.is_empty()
+        && s.requests.is_empty()
+        && s.calls.is_empty()
+        && s.exchanges.is_empty()
+    {
+        json!([])
+    } else {
+        json!([{"kind":"rune","prompts":s.prompts,"requests":s.requests,"calls":s.calls,"exchanges":s.exchanges}])
+    };
     Ok(
-        json!({"version":1,"id":id,"time":time,"phase":if s.pending{"running"}else{"complete"},"chat":{"title":title,"updated":time,"messages":s.messages},"project":s.project,"files":files,"events":[{"kind":"rune","prompts":s.prompts,"requests":s.requests,"calls":s.calls,"exchanges":s.exchanges}]}),
+        json!({"version":1,"id":id,"time":time,"phase":if s.pending{"running"}else{"complete"},"chat":{"title":title,"updated":time,"messages":s.messages},"project":s.project,"files":files,"events":events}),
     )
 }
 fn snapshot(id: &str, mut v: V) -> Result<Snapshot> {

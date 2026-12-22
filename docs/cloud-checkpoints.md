@@ -2,6 +2,14 @@
 
 Use **Backups** to connect Google Drive, OneDrive, Dropbox or a WebDAV folder. Use an access token scoped to the intended account and a separate passphrase of at least 12 characters. Mygent writes inside `Mygent/`. Each conversation needs its own opt-in. Never include secrets in prompts, files, or endpoint URLs. Checkpoints can contain model inputs and outputs. Local model weights and service credentials are outside the checkpoint format.
 
+## Choose what moves
+
+After an unlocked check finds new chat checkpoints, Mygent offers a project review when the client is idle. **Restore changes** opens it again. **Browse cloud copies** includes previously reviewed snapshots. Select a whole project, individual conversations, or specific parts of each checkpoint. An activity log can contain messages, prompts and attached source even when you exclude the conversation. Select files alone to keep that text out of a transfer.
+
+**Upload projects** creates separate encrypted copies. The automatic chat switch asks once which parts to include in future updates. Later changes to selected paths are included. Confirm additions to the file set separately. Restored conversations stay inactive. When a destination project already exists, you can add separate copies to it. The web client keeps incoming files in a new folder in that case. Rune retains the files with the imported chat for review.
+
+Large cloud collections are reviewed in bounded batches. Use individual review for remaining copies. Skipping a checkpoint leaves the original available. A changed automatic backup still requires conflict review before writing again.
+
 ## Data exchange
 
 - `chat-<32 lowercase hex digits>.json` and `settings.json` use the same envelope in both clients. JSON is compressed with gzip, then encrypted with AES-256-GCM, PBKDF2-HMAC-SHA256 (600,000 iterations), a fresh 16-byte salt, a 12-byte nonce and `mygent-checkpoint-v1` as authenticated format data. The maximum envelope size is 8 MiB and the decoded limit is 24 MiB.

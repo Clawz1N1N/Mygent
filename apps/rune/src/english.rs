@@ -173,11 +173,7 @@ impl Stage {
         engine: &impl AsyncFn(&[Message]) -> Result<Reply>,
         answer: String,
     ) -> Result<String> {
-        if self.locale.is_empty()
-            || self.locale == "en"
-            || self.locale.starts_with("en-")
-            || control(&answer)
-        {
+        if self.locale.is_empty() || self.locale == "en" || self.locale.starts_with("en-") {
             return Ok(answer);
         }
         let marker = "\nMYGENT_KEEP_ROLES";
@@ -185,6 +181,10 @@ impl Stage {
             .trim_end()
             .strip_suffix(marker)
             .map_or((answer.as_str(), ""), |s| (s, marker));
+        let (body, hint) = super::suggestions::split(body);
+        if control(body) {
+            return Ok(answer);
+        }
         let request = pair(
             OUTPUT,
             json!({"language":self.locale,"answer":body}).to_string(),
@@ -194,9 +194,13 @@ impl Stage {
             Ok(text)
                 if valid_text(body, &text)
                     && !control(&text)
-                    && !text.contains("MYGENT_KEEP_ROLES") =>
+                    && !text.contains("MYGENT_KEEP_ROLES")
+                    && !text.contains("MYGENT_NEXT") =>
             {
-                Ok(format!("{text}{suffix}"))
+                let next = hint
+                    .map(|v| format!("\nMYGENT_NEXT {v}"))
+                    .unwrap_or_default();
+                Ok(format!("{text}{next}{suffix}"))
             }
             _ => Ok(format!(
                 "Final translation unavailable. Original answer follows.\n\n{answer}"
@@ -229,7 +233,7 @@ mod tests {
             Ok(reply(
                 match trace.len() {
                     1 => r#"{"source":"uk","texts":["Be concise.","Name the color"]}"#,
-                    2 => "Blue\nMYGENT_KEEP_ROLES",
+                    2 => "Blue\nMYGENT_NEXT Compare colors\nMYGENT_KEEP_ROLES",
                     3 => "Синій",
                     _ => panic!(),
                 },
@@ -237,8 +241,12 @@ mod tests {
             ))
         };
         let answer = blocking(s.run(engine, prompt(), vec![])).unwrap();
-        assert_eq!(answer, "Синій\nMYGENT_KEEP_ROLES");
+        assert_eq!(
+            answer,
+            "Синій\nMYGENT_NEXT Compare colors\nMYGENT_KEEP_ROLES"
+        );
         let log = trace.borrow();
+        assert!(!log[2][1].content.contains("MYGENT_NEXT"));
         let work = serde_json::to_string(&log[1]).unwrap();
         for part in ["Name the color", "Be concise.", "Fixed host policy."] {
             assert!(work.contains(part))

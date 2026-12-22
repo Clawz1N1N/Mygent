@@ -177,7 +177,7 @@ export function initProjects({entries,db,chats,active,profile,openChat,requireId
     $('memoryDialog').showModal()
   }
   addEventListener('mygent:language',draw)
-  return {draw,setDraft:id=>draft=id||'',draft:()=>draft,
+  return {draw,list:()=>projects.map(({id,name})=>({id,name})),setDraft:id=>draft=id||'',draft:()=>draft,
     nameOf:id=>project(id||'')?.name||'',
     importCopy:p=>{projects.push(p);draw();usage.draw()},
     recall:query=>retrieve(scopes(),query),

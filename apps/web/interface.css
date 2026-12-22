@@ -156,3 +156,24 @@ dialog select,#workboard select{cursor:pointer}
 #englishWork{flex:none;font-size:12px;font-weight:600;color:var(--muted);border:1px solid var(--edge);padding:5px 7px;border-radius:12px;transition:background-color .2s,color .2s}
 #englishWork[aria-checked=true]{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent);border-color:currentColor}
 #englishWork[hidden]{display:none}
+
+/* Selective cloud transfer */
+dialog.checkpointPicker[open]{display:flex;flex-direction:column;gap:12px;width:min(580px,94vw);max-height:90dvh;overflow:hidden;padding:clamp(14px,3vw,24px)}
+.checkpointPicker :is(h2,p){margin:0}
+.checkpointPicker :is(p,small,output,.checkpointBar span){color:var(--muted);font-size:13px;line-height:1.45}
+.checkpointPicker :is(.checkpointBar,section>div:first-child){display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.checkpointPicker .checkpointBar:last-child{justify-content:flex-end}
+.checkpointBar span,.checkpointTree section>div:first-child small{margin-inline-start:auto}
+.checkpointTree{overflow:auto;min-height:0;overscroll-behavior:contain}
+.checkpointTree section{padding:14px;background:var(--card);border:1px solid var(--edge);border-radius:15px}
+.checkpointTree section+section{margin-block-start:12px}
+.checkpointTree label{display:flex;align-items:center;gap:10px;min-height:32px;cursor:pointer;overflow-wrap:anywhere;word-break:break-word}
+.checkpointTree input{flex:none;inline-size:16px;block-size:16px;margin:0}
+.checkpointTree section>div:first-child label{font-size:16px;font-weight:650}
+.checkpointEntry{margin:6px 0 0 7px;padding:4px 0 4px 14px;border-inline-start:1px solid var(--edge)}
+.checkpointEntry>:not(:first-child){margin-inline-start:25px;color:var(--muted)}
+.checkpointEntry small{display:block;margin-bottom:4px}
+.checkpointTree label:hover span{color:var(--accent)}
+.checkpointPicker output:empty{display:none}
+#acceptSuggestion {position:relative;z-index:1;float:inline-end;min-width:44px;min-height:36px;padding:4px 8px;border-radius:9px;border:1px solid var(--edge);color:var(--text)}
+#acceptSuggestion:not([hidden]) + .mentionField {width:auto;margin-inline-end:52px}

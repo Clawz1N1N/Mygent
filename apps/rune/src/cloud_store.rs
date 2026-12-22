@@ -82,9 +82,9 @@ pub(super) struct Snapshot {
     version: u8,
     pub project: String,
     pub messages: Vec<Message>,
-    pending: bool,
-    exchanges: Vec<team::Exchange>,
-    calls: Vec<usage::Usage>,
+    pub pending: bool,
+    pub exchanges: Vec<team::Exchange>,
+    pub calls: Vec<usage::Usage>,
     pub prompts: Vec<String>,
     #[serde(default)]
     pub requests: Vec<Vec<usize>>,

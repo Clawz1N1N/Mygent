@@ -1,3 +1,4 @@
+import {picker,pickParts} from './backup-picker.js'
 import {folder,folderOptions,pack,unpack,fingerprint} from './chat-cloud.js'
 import {snapshot,restore,transact,uid} from './store.js'
 import {projectDisk,resolvePath} from './file-tools.js'
@@ -37,7 +38,9 @@ async function remember(config){
   await vault('put',{key,iv,data})
 }
 
-async function projectFiles(project){
+async function projectFiles(project,include){
+  const allowed=include?new Set(include.filter(k=>k.startsWith("file:")).map(k=>k.slice(5))):null
+  if(allowed&&!allowed.size)return []
   const disk=await projectDisk(project),files=[]
   let budget=5*1024*1024,count=0
   async function visit(dir){
@@ -46,6 +49,7 @@ async function projectFiles(project){
       const path=resolvePath(dir,name)
       if(name.endsWith('/'))await visit(path)
       else{
+        if(allowed&&!allowed.has(path))continue
         const text=await disk.read(path)
         if((budget-=bytes(text).length)<0)throw Error('Project text exceeds 5 MiB.')
         files.push({path,text})
@@ -73,29 +77,33 @@ export function review(data,id){
   return {chat,files,project:data.project.slice(0,96),events:data.events,time:data.time,phase:data.phase}
 }
 
-async function importCopy(db,projects,chats,item,includeFiles){
-  const id=uid()
-  const project={kind:'project',id,name:(item.project||item.chat.title||'Chat').slice(0,80)+' · restored'}
+async function importCopy(db,projects,chats,item,dest){
+  const first=!dest.project
+  const project=dest.project||dest.existing||{kind:'project',id:uid(),name:(item.project||item.chat.title||'Chat').slice(0,80)+' · restored'}
+  const id=project.id
   const disk=await projectDisk(id)
-  if(includeFiles){
-    for(const {path,text} of item.files){
-      await disk.folder(path.slice(0,path.lastIndexOf('/'))||'/',true)
-      await disk.write(path,text)
-    }
+  // Never replace files when merging, including two checkpoints that carry the same path.
+  const prefix=(dest.existing||!first)?'/restored-'+item.chat.id:''
+  for(const {path,text} of item.files){
+    const file=prefix+path
+    await disk.folder(file.slice(0,file.lastIndexOf('/'))||'/',true)
+    await disk.write(file,text)
   }
   // Keep past instructions and recorded actions as inert, inspectable data, outside model history.
-  const log=JSON.stringify(item.events,null,2)
+  const log=item.events.length?JSON.stringify(item.events,null,2):''
   let part=1
   for(let off=0;off<log.length;){
     let end=Math.min(off+200000,log.length)
     if(/[\ud800-\udbff]/.test(log[end-1]))end--
-    await disk.write('/history-'+id.slice(0,8)+'-'+(part++)+'.txt',log.slice(off,end))
+    await disk.write('/history-'+item.chat.id+'-'+(part++)+'.txt',log.slice(off,end))
     off=end
   }
-  const chat={...item.chat,projectId:id}
-  await transact(db,s=>{s.put(project,id);s.put(chat,chat.id)})
+  const chat={...item.chat,id:uid(),projectId:id}
+  await transact(db,s=>{if(first&&!dest.existing)s.add(project,id);s.add(chat,chat.id)})
   chats.push(chat)
-  projects.importCopy(project)
+  dest.project=project
+  if(first&&!dest.existing)projects.importCopy(project)
+  else projects.draw()
 }
 
 function indexKey(config){
@@ -109,7 +117,7 @@ function reason(e){
   return e.message
 }
 
-export function initChatBackup({db,projects,current,chats,idle,node,icon}){
+export function initChatBackup({db,projects,current,chats,idle,canReview=idle,node,icon}){
   let session,connecting,view,noticeTimeout,pending,remembered=false,persist=Promise.resolve()
   const toggle=node('button')
   toggle.id='chatCheckpoint'
@@ -203,38 +211,147 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
       view.list.append(review)
     }
     view.status.textContent=session.config.target+' · Mygent/ · '+Object.keys(session.config.pairs).length+' chats enabled'
-    for(const [id,revision] of session.changes){
-      if(id===settingsId)continue
-      const button=node('button','Review '+id.slice(0,8))
-      const s=session
-      button.onclick=async()=>{
-        if(!idle())return
-        button.disabled=true
-        try{
-          const raw=await s.folder.request(id,undefined,AbortSignal.any([s.controller.signal,AbortSignal.timeout(60000)]))
-          const item=review(await unpack(raw,s.folder.material),id)
-          if(session!==s||!idle())return
-          const summary=[item.project,item.chat.title,new Date(item.time).toLocaleString(),item.phase,
-            item.chat.messages.length+' messages · '+item.events.length+' events · '+item.files.length+' files'].join('\n')
-          if(!confirm(summary+'\nRestore as a separate project with an inert activity log? Existing chats stay unchanged.'))return
-          const files=item.files.length&&confirm('Also restore these files into the new private workspace?\n'+item.files.slice(0,30).map(f=>f.path).join('\n')+(item.files.length>30?'\n…':''))
-          await importCopy(db,projects,chats,item,files)
-          if(session!==s)return
-          // Fork an existing local writer so future edits preserve the remote change.
-          for(const [chatId,pair] of Object.entries(s.config.pairs)){
-            if(pair.key!==id)continue
-            pair.key=uid()
-            const w=s.work.get(chatId)
-            if(w?.queued)void upload(s,w)
-          }
-          s.config.seen[id]={hash:await fingerprint(raw),revision}
-          s.changes.delete(id)
-          save(s);draw();report('Restored as a separate project.')
-        }catch(e){if(session===s)report('Restore failed · '+reason(e))}
-        finally{button.disabled=false}
-      }
+    const chooser=(title,direction,id)=>{
+      const button=node('button',title)
+      button.disabled=active.scanning||!active.folder
+      button.onclick=()=>choose(direction,id)
       view.list.append(button)
     }
+    chooser('Upload projects','upload')
+    if(active.folder&&active.folder.entries.size>Number(active.folder.entries.has(settingsId)))chooser('Browse cloud copies','all')
+    const changes=[...active.changes.keys()].filter(key=>key!==settingsId)
+    if(changes.length)chooser('Restore changes','restore')
+    for(const id of changes)chooser('Review '+id.slice(0,8),'restore',id)
+  }
+  async function choose(direction,onlyId){
+    const s=session,dir=s?.folder,auto=direction==='auto',incoming=direction==='restore'||direction==='all'
+    if(!dir||s.uploads||s.scanning||s.reviewing||!idle()||document.querySelector('#checkpointPicker[open]'))return
+    if(s.until>Date.now()){report('Storage cooling down.',true);return}
+    const signal=s.controller.signal
+    const active=current(),draft=projects.draft()
+    const check=()=>{
+      signal.throwIfAborted()
+      if(session!==s||s.folder!==dir||!idle()||s.scanning)throw Error('Session changed. Check again.')
+    }
+    if(incoming)s.offerReview=false
+    const ui=picker(node,incoming?'restore':direction,signal,async(rows,progress)=>{
+      check()
+      if(auto){
+        if(current()!==active||projects.draft()!==draft)throw Error('Conversation changed. Check again.')
+        const {keys,item}=rows[0]
+        const pair={key:uid(),project:item.projectId||'',include:[...keys]}
+        if(active){
+          s.config.pairs[active.id]=pair
+          queue(active,'saved')
+        }else pending=pair
+        save(s);draw()
+        return
+      }
+      if(s.uploads||s.until>Date.now())throw Error('Storage busy. Please retry.')
+      s.uploads++
+      try{
+        const targets=new Map()
+        for(const [i,row] of rows.entries()){
+          check()
+          progress((incoming?'Restoring ':'Uploading ')+(i+1)+' / '+rows.length)
+          const {item,keys,complete,into}=row
+          const doc=pickParts(item,keys)
+          if(incoming){
+            const group=item.group
+            const dest=targets.get(group)||{existing:into?item.existing:null}
+            await importCopy(db,projects,chats,doc,dest)
+            targets.set(group,dest)
+            check()
+            if(complete||!Object.values(s.config.pairs).some(pair=>pair.key===item.id)){
+              for(const [chatId,pair] of Object.entries(s.config.pairs)){
+                if(pair.key!==item.id||!s.changes.has(item.id))continue
+                pair.key=uid()
+                const w=s.work.get(chatId)
+                if(w)w.lastUpload=null
+              }
+              s.config.seen[item.id]={hash:item.hash,revision:item.revision}
+              s.changes.delete(item.id)
+            }
+          }else{
+            const id=uid(),time=Date.now()
+            const data={id,time,version:1,phase:'saved',project:doc.project,chat:doc.chat,files:doc.files,events:doc.events}
+            const raw=await pack(data,dir.material)
+            check()
+            await dir.request(id,raw,AbortSignal.any([signal,AbortSignal.timeout(120000)]))
+            s.config.seen[id]={hash:await fingerprint(raw),revision:dir.entries.get(id)?.revision}
+          }
+          save(s);row.done()
+        }
+        report((incoming?'Restored':'Uploaded')+' · '+rows.length+' checkpoints')
+      }catch(e){
+        if(e.status===429||e.retryMs||e.status===507)s.until=Date.now()+Math.max(60000,e.retryMs||0)
+        throw Error(reason(e))
+      }finally{s.uploads--;draw();drain(s)}
+    })
+    s.reviewing=true
+    let failed=0,used=0
+    try{
+      if(incoming){
+        const keys=[...(onlyId?new Map([[onlyId,dir.entries.get(onlyId)?.revision]]):direction==='all'?dir.entries:s.changes)]
+        for(const [i,[id,entry]] of keys.entries()){
+          if(!ui.open())return
+          if(id===settingsId)continue
+          check()
+          ui.progress('Checking encrypted projects · '+(i+1)+' / '+keys.length)
+          try{
+            const raw=await dir.request(id,undefined,AbortSignal.any([signal,AbortSignal.timeout(60000)]))
+            const data=await unpack(raw,dir.material)
+            const item=review(data,id)
+            used+=JSON.stringify(data).length
+            if(used>32*1024*1024)throw Error('Review limit reached. Open individual checkpoints to continue.')
+            const matches=projects.list().filter(p=>item.project&&p.name===item.project)
+            const existing=matches.length===1?matches[0]:null
+            ui.add({...item,id,hash:await fingerprint(raw),revision:typeof entry==='object'?entry.revision:entry,
+              group:item.project||id,existing,status:existing?'Existing project · new version':matches.length?'Ambiguous name · separate copy':'New project'})
+          }catch(e){
+            if(e.retryMs||e.status===429){s.until=Date.now()+Math.max(60000,e.retryMs||0);throw e}
+            if(used>32*1024*1024)throw e
+            failed++
+          }
+        }
+      }else{
+        const fileCache=new Map()
+        const local=auto?[active]:chats.slice()
+        // A project can have files before it has its first conversation.
+        if(!auto){
+          const usedProjects=new Set(local.map(chat=>chat.projectId))
+          for(const {id} of projects.list())if(!usedProjects.has(id))
+            local.push({projectId:id,messages:[],title:'Project files',updated:Date.now()})
+        }
+        for(const chat of local){
+          if(!ui.open())return
+          const projectId=chat?.projectId||(auto?draft:'')
+          const project=projects.nameOf(projectId)
+          const key=projectId||'unfiled'
+          const pair=s.config.pairs[chat?.id]
+          let events=[]
+          if(!auto&&pair){
+            try{
+              const w=s.work.get(chat.id)
+              if(w?.loaded)events=w.prior.concat(w.events)
+              else if(dir.entries.has(pair.key)){
+                const raw=await dir.request(pair.key,undefined,AbortSignal.any([signal,AbortSignal.timeout(60000)]))
+                if(s.config.seen[pair.key]?.hash===await fingerprint(raw))events=review(await unpack(raw,dir.material),pair.key).events
+              }
+            }catch(e){if(e.status===429||e.retryMs)throw e;failed++}
+          }
+          let files=[]
+          if(projectId&&!fileCache.has(key)){
+            fileCache.set(key,true)
+            try{files=await projectFiles(projectId)}catch{failed++}
+          }
+          const copy=chat?snapshot([chat]).chats[0]:{title:'New chat',updated:Date.now(),messages:[]}
+          ui.add({auto,project,projectId,group:key,chat:copy,events,files,status:pair?'Backed up · separate copy':'New backup'})
+        }
+      }
+      ui.ready(failed?failed+' entries could not be opened. Check password, size and permissions.':'')
+    }catch(e){ui.ready(reason(e))}
+    finally{s.reviewing=false;drain(s)}
   }
   function save(s){
     if(!s.config.remember)return
@@ -260,7 +377,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     draw()
   }
   async function scan(s){
-    if(s.scanning||s.uploads)return
+    if(s.scanning||s.uploads||s.reviewing)return
     if(s.until>Date.now()){report('Storage cooling down · '+Math.ceil((s.until-Date.now())/1000)+' s',true);return}
     s.scanning=true
     draw()
@@ -284,6 +401,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
       s.folder=dir
       s.changes=changes
       save(s)
+      s.offerReview=[...changes.keys()].some(k=>k!==settingsId)
       report(changes.size?changes.size+' cloud changes · Review':'Cloud checked · no changes',changes.size>0)
     }catch(e){
       if(session===s){
@@ -293,9 +411,17 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     }finally{
       s.scanning=false
       draw()
+      offerReview()
       drain(s)
     }
   }
+  function offerReview(){
+    const s=session
+    if(!s?.offerReview||s.scanning||s.uploads||s.reviewing||!canReview()||document.querySelector('dialog[open]'))return
+    s.offerReview=false
+    void choose('restore')
+  }
+  document.addEventListener('close',offerReview,true)
   async function connect(config){
     if(session||connecting)return
     folderOptions(config)
@@ -321,13 +447,8 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
       report('Backups off for this chat. Existing copies remain in storage.')
     }else{
       if(!idle())return
-      if(!confirm('Back up this chat to '+indexKey(s.config)+' · Mygent/? Messages, prompts, model responses, actions and attached text can contain sensitive data. Encrypted checkpoints upload during work and when it ends.'))return
-      const projectId=chat?.projectId||projects.draft()
-      const project=projectId&&confirm('Include ALL text files in this private Mygent project, including files from other chats? Never include secrets. External folders are excluded.')?projectId:''
-      if(chat){
-        s.config.pairs[chat.id]={key:uid(),project}
-        queue(chat,'saved')
-      }else pending={key:uid(),project}
+      void choose('auto')
+      return
     }
     save(s);draw()
   }
@@ -351,7 +472,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
   // All chats share a provider budget. Coalesce in-flight work and move the
   // last writer behind other pending chats so a long stream cannot starve them.
   function drain(s){
-    if(session!==s||s.scanning||s.uploads||!s.folder)return
+    if(session!==s||s.scanning||s.reviewing||s.uploads||!s.folder)return
     clearTimeout(s.resume)
     if(s.until>Date.now()){
       s.resume=setTimeout(()=>drain(s),Math.min(s.until-Date.now(),2147483647))
@@ -393,9 +514,11 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
         w.prior=previous.events
       }
       w.loaded=true
-      const files=project&&project===w.chat.projectId?await projectFiles(project):[]
+      const files=project&&project===w.chat.projectId?await projectFiles(project,w.pair.include):[]
       signal.throwIfAborted()
-      const data={id:key,version:1,chat,phase,project:projects.nameOf(w.chat.projectId),files,events:w.prior.concat(events)}
+      const item={chat,files,events:w.prior.concat(events)}
+      const content=w.pair.include?pickParts(item,new Set(w.pair.include)):item
+      const data={id:key,version:1,phase,project:projects.nameOf(w.chat.projectId),...content}
       // Avoid deriving a new key and PUTing an identical snapshot during a long wait.
       const contentHash=await fingerprint(JSON.stringify(data))
       if(w.lastUpload===contentHash)return
@@ -435,6 +558,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     }finally{
       w.ctrl=null
       s.uploads--
+      offerReview()
       drain(s)
     }
   }
@@ -450,6 +574,7 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     w.reply=reply
     let active=true
     function log(type,content){
+      if(w.pair.include&&!w.pair.include.includes("log"))return
       if(!active||session?.work.get(chat.id)!==w)return
       const last=w.events.at(-1)
       if(type==='status'&&type===last?.type&&content===last.content)return
@@ -520,5 +645,5 @@ export function initChatBackup({db,projects,current,chats,idle,node,icon}){
     const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:v.iv},v.key,v.data)
     await connect(JSON.parse(new TextDecoder().decode(raw)))
   }).catch(()=>report('Chat backup access unavailable. Reconnect the cloud folder.'))
-  return {turn,draw,mount,reset(){pending=null}}
+  return {turn,draw,mount,offerReview,reset(){pending=null}}
 }

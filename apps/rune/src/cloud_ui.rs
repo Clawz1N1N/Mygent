@@ -1,6 +1,9 @@
 use super::*;
 
 pub fn panel(s: &State) -> El {
+    if let Some(plan) = &s.cloud.plan {
+        return review::panel(s, plan);
+    }
     let t = tok::theme(s.dark);
     let p = &s.cloud;
     let b = &s.chats[s.active].backup;
@@ -21,6 +24,27 @@ pub fn panel(s: &State) -> El {
         body = body.child(label(&a.base));
         if !p.busy {
             body = body
+                .child(button(
+                    "cloud-project-upload",
+                    "Upload projects",
+                    false,
+                    s.dark,
+                    |s| s.plan_local(false),
+                ))
+                .child(button(
+                    "cloud-project-restore",
+                    "Restore changes",
+                    false,
+                    s.dark,
+                    |s| s.plan_remote(false),
+                ))
+                .child(button(
+                    "cloud-all",
+                    "Browse cloud copies",
+                    false,
+                    s.dark,
+                    |s| s.plan_remote(true),
+                ))
                 .child(button("cloud-check", "Check again", false, s.dark, |s| {
                     if let Some(a) = s.cloud.access.clone() {
                         s.cloud_job(a, Job::Check, None)
@@ -148,7 +172,7 @@ pub fn panel(s: &State) -> El {
             "Enable automatic backup for this chat",
             true,
             s.dark,
-            State::toggle_cloud,
+            |s| s.plan_local(true),
         ));
     }
     if let Some((name, _)) = s.documents.snapshot() {
@@ -172,7 +196,10 @@ pub fn panel(s: &State) -> El {
             s.dark,
             move |s| {
                 let b = &mut s.chats[s.active].backup;
-                b.code.remove(i);
+                let (name, _) = b.code.remove(i);
+                if let Some(mask) = &mut b.include {
+                    mask.files.remove(&name);
+                }
                 b.revision += 1;
                 s.save()
             },
@@ -270,7 +297,7 @@ pub fn panel(s: &State) -> El {
             ))
             .child(button(
                 "cloud-restore",
-                "Import as a new, inactive copy",
+                "Choose items to restore",
                 true,
                 s.dark,
                 |s| {
@@ -279,9 +306,9 @@ pub fn panel(s: &State) -> El {
                         return;
                     }
                     if let Some(snap) = s.cloud.preview.take() {
-                        s.chats.push(snap.restore());
-                        s.cloud.open = false;
-                        s.switch(s.chats.len() - 1)
+                        let mut plan = review::Plan::new(review::Direction::Restore);
+                        plan.add(String::new(), String::new(), snap);
+                        s.cloud.plan = Some(plan)
                     }
                 },
             ))

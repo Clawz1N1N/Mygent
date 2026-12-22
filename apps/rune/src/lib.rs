@@ -18,6 +18,7 @@ mod quote;
 mod sandbox;
 mod scripts;
 mod session;
+mod suggestions;
 mod team;
 mod updates;
 mod usage;
@@ -47,6 +48,8 @@ struct Chat {
     calls: Vec<usage::Usage>,
     savings: bool,
     english_work: bool,
+    #[serde(skip)]
+    suggestion: Option<String>,
     instructions: String,
     project: String,
     authors: Vec<String>,
@@ -149,10 +152,15 @@ impl State {
             chat.authors.pop();
         }
         match result {
-            Ok(content) => chat.messages.push(Message {
-                role: "assistant".into(),
-                content: chat.roles.finish(content),
-            }),
+            Ok(content) => {
+                let answer = chat.roles.finish(content);
+                let (body, hint) = suggestions::split(&answer);
+                chat.suggestion = hint.map(str::to_owned);
+                chat.messages.push(Message {
+                    role: "assistant".into(),
+                    content: body.into(),
+                });
+            }
             Err(err) => {
                 chat.error = err;
                 if let Some(message) = chat.messages.pop() {
@@ -211,6 +219,7 @@ impl State {
         if !resume && let Some(helper) = chat.helper {
             team::add_roster(&mut rules, helper);
         }
+        rules.push_str(suggestions::RULE);
         if chat.english_work {
             rules.push_str(english::BOUNDARY)
         }
@@ -236,6 +245,7 @@ impl State {
             return;
         }
         chat.error.clear();
+        chat.suggestion = None;
         self.profiles.begin(chat, body);
         chat.messages.push(Message {
             role: "user".into(),
@@ -1062,18 +1072,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         }
                     },
                 ))
-                .child(
-                    text_input(&s.edit, type_::BODY)
-                        .spans(s.profiles.spans(&s.edit.text))
-                        .key(format!("input{}", s.active))
-                        .label("Message")
-                        .placeholder("Ask Mygent anything…", t.text_secondary)
-                        .color(t.text)
-                        .w_full()
-                        .min_h(54.)
-                        .on_edit(|s: &mut State| &mut s.edit)
-                        .on_submit(|s: &mut State, _| s.submit()),
-                )
+                .child(suggestions::composer(s))
                 .child(
                     row()
                         .items_center()

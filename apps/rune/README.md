@@ -63,6 +63,10 @@ The **MCP** tab stores up to 32 custom Streamable HTTP servers alongside built-i
 
 **Offer in this chat** exposes an individual tool’s reviewed name, description and input schema for the current app session. The lead can suggest arguments. **Review MCP** reconnects and compares the schema before opening an editable proposal. Sending arguments and sharing the result remain separate actions. Remove the grant in the MCP tab. Grants do not survive restarts or travel over sync. Closing the library discards the active server connection.
 
+### Next request
+
+After a normal prose reply the model can suggest a short follow-up in the empty composer. Accept with Tab or tap, edit the draft and send it yourself. Escape dismisses the suggestion. Exact-format responses and tool proposals do not require suggestions.
+
 ### Automatic backups
 
 Connect Google Drive, OneDrive, Dropbox or WebDAV. Turn on each chat separately. Review the [shared checkpoint format, recovery limits, startup configuration and service quotas](../../docs/cloud-checkpoints.md). Older WebDAV archives remain accessible through **WebDAV · earlier Rune backups**.
