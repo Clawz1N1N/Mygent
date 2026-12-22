@@ -30,9 +30,9 @@ try {
   assert.deepEqual(manifest.content_scripts[0].matches,['https://clawz1n1n.github.io/Mygent/*'])
   assert.equal(manifest.action.default_popup,'popup.html')
   assert.deepEqual(manifest.background.scripts,['page.js','worker.js'])
-  // A disposable loopback-only test permission stands in for activeTab. We
+  // A disposable, isolated test profile needs captureVisibleTab permission because Playwright cannot click the real extension icon. The shipped manifest keeps activeTab only. We
   // still exercise the production toolbar handler and the worker's grant check.
-  manifest.host_permissions = ['http://127.0.0.1/*']
+  manifest.host_permissions = ['<all_urls>']
   await writeFile(file, JSON.stringify(manifest))
   context = await chromium.launchPersistentContext(join(dir, 'profile'), {
     headless:true, channel:'chromium', executablePath:process.env.MYGENT_FULL_CHROMIUM,
@@ -104,6 +104,46 @@ try {
   }, fixture)
   assert.equal((await ok('show')).visible, true)
   await grant()
+  const visual=(op,data)=>page.evaluate(({op,data})=>new Promise((resolve,reject)=>{
+    const mygentTab=crypto.randomUUID()
+    const timer=setTimeout(()=>reject(Error('visual timeout')),7000)
+    function handler(e){
+      if(e.source!==window||e.data?.mygentReply!==mygentTab)return
+      clearTimeout(timer);removeEventListener('message',handler);resolve(e.data)
+    }
+    addEventListener('message',handler)
+    window.postMessage({mygentTab,op,data},location.origin)
+  }),{op,data})
+  assert.ok((await visual('start',{consent:true})).error)
+  await grant()
+  await worker.evaluate(async fixture=>{
+    const tab=(await chrome.tabs.query({})).find(t=>t.url===fixture)
+    await grantTarget(tab,null,true)
+  },fixture)
+  await ok('hide')
+  const start=await visual('start',{consent:true})
+  assert.ok(start.result,start.error)
+  const {session,targets}=start.result
+  const capture=await visual('frame',{session,target:targets[0].id})
+  assert.ok(capture.result,capture.error)
+  assert.match(capture.result.url,/^data:image\/jpeg;base64,/)
+  const point=await target.locator('input[type=search]').evaluate(el=>{
+    const r=el.getBoundingClientRect()
+    return {type:'click',x:Math.round((r.left+10)*devicePixelRatio),y:Math.round((r.top+5)*devicePixelRatio)}
+  })
+  const batch={session,frame:capture.result.id,actions:[point,{type:'text',text:'Screen test'}]}
+  const acted=await visual('act',batch)
+  assert.ok(acted.result,acted.error)
+  assert.equal(await target.locator('input[type=search]').inputValue(),'Screen test')
+  assert.ok((await visual('act',batch)).error)
+  assert.equal((await ok('status')).visible,false)
+  await target.locator('input[type=password]').evaluate(el=>el.hidden=false)
+  assert.match((await visual('frame',{session,target:targets[0].id})).error,/manual/)
+  await target.locator('input[type=password]').evaluate(el=>el.hidden=true)
+  assert.equal((await ok('status')).visible,false)
+  await visual('stop',{session})
+  assert.ok((await visual('frame',{session,target:targets[0].id})).error)
+
   assert.equal((await ok('hide')).visible, false)
   const first = await ok('snapshot')
   assert.match(first.text, /Published excerpt/)
@@ -139,7 +179,7 @@ try {
   assert.equal((await ok('status')).granted, false)
   assert.equal((await ok('stop')).open, false)
   assert.equal((await ok('status')).open, false)
-  console.log('Chromium MV3 dedicated browser, reviewed controls, privacy and revocation passed.')
+  console.log('Chromium MV3 dedicated browser, screen frames, reviewed actions, replay rejection, privacy and revocation passed.')
 } finally {
   await context?.close()
   server.close()

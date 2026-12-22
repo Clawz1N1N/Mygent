@@ -44,7 +44,7 @@ async function badge(tabId, text, title) {
 
 // The browser grants activeTab for the clicked tab and revokes it upon leaving the
 // site. Never treat a click in an unrelated tab as approval to attach to it.
-async function grantTarget(tab, expected) {
+async function grantTarget(tab, expected, screen=false) {
   const state = Object.values(await sessions.get(null)).find(s => s.target === tab.id)
   if (!state) return badge(tab.id, '?', 'Open a dedicated tab from Mygent first.')
   if (busy.has(state.owner)) return badge(tab.id, '…', 'Wait for Mygent to finish, then click again.')
@@ -53,9 +53,12 @@ async function grantTarget(tab, expected) {
     if (expected && (origin !== expected.origin || state.owner !== expected.owner || state.document !== expected.document ||
         (state.origin === origin) !== expected.granted)) throw Error('This page changed. Reopen the popup.')
     const allow = state.origin !== origin
+    state.screenUntil = allow && screen === true ? Date.now()+300000 : 0
+    state.visual = null
     state.origin = allow ? origin : ''
     state.snapshot = ''
     await save(state)
+    await announce(state)
     await badge(tab.id, allow ? 'ON' : 'OFF', allow ? 'Revoke Mygent access' : 'Allow Mygent access')
   } catch {
     await badge(tab.id, '!', 'This page cannot be controlled.')
@@ -71,7 +74,7 @@ async function toolbar(request) {
   try { origin = destination(tab.url).origin } catch { return {error:'Unavailable on this page.'} }
   if (request.op === 'toggle') {
     if (!request.expected || busy.has(state.owner)) return {error:'Wait for the current action, then retry.'}
-    await grantTarget(tab, request.expected)
+    await grantTarget(tab, request.expected, request.screen)
     const updated = await read(keyFor(state.owner))
     if (!updated || updated.target !== tab.id || updated.origin !== (request.expected.granted ? '' : request.expected.origin))
       return {error:'The page changed. Reopen the popup.'}
@@ -80,8 +83,11 @@ async function toolbar(request) {
   return {origin, granted:state.origin === origin, owner:state.owner, document:state.document}
 }
 
+const announce = state => tabs.sendMessage(state.owner,
+  {op:'screenGrant',until:state.screenUntil || 0}, {frameId:0}).catch(() => {})
 tabs.onRemoved.addListener(async id => {
   for (const [key, state] of Object.entries(await sessions.get(null))) {
+    if (state.target === id) await announce({...state,screenUntil:0})
     if (state.owner === id || state.target === id) await sessions.remove(key)
   }
 })
@@ -92,6 +98,9 @@ tabs.onUpdated.addListener(async (id, info) => {
   } else if (info.status === 'complete') {
     const state = Object.values(await sessions.get(null)).find(s => s.target === id)
     if (state?.origin && !(await status(state)).granted) {
+      state.screenUntil = 0
+      state.visual = null
+      await announce(state)
       state.origin = ''
       state.snapshot = ''
       await save(state)
@@ -108,6 +117,7 @@ async function run(request, sender) {
   let state = await read(key)
   if (state && state.document !== sender.documentId) state = null
   const current = await status(state)
+  if (request.visual) return visual(request, state, current)
   if (action === 'status') return current
   if (action === 'open') {
     if (current.open) throw Error('Use Navigate or stop the current browser first.')
@@ -121,11 +131,14 @@ async function run(request, sender) {
   const tabId = state.target
   if (action === 'stop') {
     await sessions.remove(key)
+    await announce({...state,screenUntil:0})
     await tabs.remove(tabId)
     return closed
   }
   if (action === 'pause' || action === 'resume') {
     state.paused = action === 'pause'
+    state.visual = null
+    if (state.paused) { state.screenUntil = 0; await announce(state) }
     state.snapshot = ''
     await save(state)
   }
@@ -136,6 +149,7 @@ async function run(request, sender) {
   }
   if (state.paused) throw Error('Resume after you finish signing in.')
   if (action === 'navigate' || action === 'back') {
+    state.visual = null
     state.snapshot = ''
     await save(state)
     if (action === 'back') await tabs.goBack(tabId)
@@ -150,6 +164,7 @@ async function run(request, sender) {
   if (action === 'scroll' && !['up','down'].includes(request.direction)) throw Error('Choose up or down.')
   if (['click','type'].includes(action) && (!state.snapshot || typeof request.target !== 'string' ||
     !request.target.startsWith(state.snapshot + '-'))) throw Error('Choose a control from a fresh snapshot.')
+  if(state.visual)state.visual.frame=null
   const snapshot = state.snapshot = action === 'snapshot' ? crypto.randomUUID() : ''
   await save(state)
   const command = {action, target:request.target ?? '', text:request.text ?? '', direction:request.direction ?? ''}
@@ -192,3 +207,63 @@ api.runtime.onMessage.addListener((request, sender, send) => {
   }).finally(() => busy.delete(owner))
   return true
 })
+
+// A screen grant is narrower than the regular browser session. Only the
+// approved site in the dedicated tab may be visible during a capture.
+async function visual(request,state,current) {
+  if (!state || !current.granted || state.paused || !(state.screenUntil>Date.now()))
+    throw Error('Allow screen actions from the extension popup on the target site.')
+  const tabId=state.target
+  if(request.visual==='start' && request.consent===true){
+    state.visual={session:crypto.randomUUID()}
+    await save(state)
+    return {session:state.visual.session,expiresAt:state.screenUntil,targets:[{id:String(tabId),title:current.origin}]}
+  }
+  const v=state.visual
+  if(!v||v.session!==request.session)throw Error('Screen session expired.')
+  if(request.visual==='stop'){
+    state.visual=null
+    state.screenUntil=0
+    await save(state)
+    await announce(state)
+    return {}
+  }
+  const page=async command=>{
+    const [r]=await api.scripting.executeScript({target:{tabId},func:mygentPage,args:[state.origin,'',command]})
+    if(!r?.result||r.result.error)throw Error(r?.result?.error||'Screen unavailable.')
+    return r.result
+  }
+  const previous=v.frame
+  v.frame=null
+  state.snapshot=''
+  await save(state)
+  if(request.visual==='act'){
+    if(!previous||previous.id!==request.frame||Date.now()>=previous.expiry)throw Error('Refresh the frame.')
+    return page({action:'visualAct',id:previous.id,actions:request.actions,until:previous.expiry})
+  }
+  if(request.visual!=='frame'||request.target!==String(tabId))throw Error('Invalid screen target.')
+  const owner=await tabs.get(state.owner)
+  const tab=await tabs.get(tabId)
+  if(owner.windowId!==tab.windowId || (!owner.active&&!tab.active))throw Error('Return to Mygent before capturing.')
+  const check=async()=>{
+    const active=await tabs.get(tabId)
+    if(!active.active||active.windowId!==tab.windowId||active.url!==tab.url||active.status!=='complete'||Date.now()>=state.screenUntil)
+      throw Error('The visible tab changed. Refresh the frame.')
+  }
+  const id=crypto.randomUUID()
+  try{
+    if(!tab.active)await tabs.update(tabId,{active:true})
+    await check()
+    await page({action:'visualFrame',id})
+    await check()
+    const url=await tabs.captureVisibleTab(tab.windowId,{format:'jpeg',quality:82})
+    await check()
+    await page({action:'visualCheck',id})
+    if(!url?.startsWith('data:image/jpeg;base64,')||url.length>11000000)throw Error('Frame too large.')
+    v.frame={id,expiry:Math.min(Date.now()+29000,state.screenUntil)}
+    await save(state)
+    return {id,url}
+  }finally{
+    if(!tab.active&&(await tabs.get(tabId).catch(()=>null))?.active)await tabs.update(state.owner,{active:true}).catch(()=>{})
+  }
+}

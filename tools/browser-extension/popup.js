@@ -34,8 +34,9 @@ async function init() {
     el('site').hidden = false
     el('origin').textContent = site.origin
     el('grant').textContent = site.granted ? 'Revoke access' : 'Allow site'
+    el('visual').hidden = site.granted
     bind('grant', async () => {
-      const result = await api.runtime.sendMessage({op:'toggle', tab:active.id, expected:site})
+      const result = await api.runtime.sendMessage({op:'toggle', tab:active.id, expected:site, screen:el('screen').checked})
       if (result.error) return void (status.textContent = result.error)
       if (result.granted) await focus({id:site.owner, windowId:active.windowId})
       window.close()

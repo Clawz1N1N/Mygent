@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Mygent Browser",
   "description": "Control the Mygent web agent. Review the current chat or grant access to a dedicated site tab.",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "minimum_chrome_version": "121",
   "browser_specific_settings": {
     "gecko": {

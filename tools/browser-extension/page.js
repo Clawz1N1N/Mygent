@@ -35,6 +35,62 @@ function mygentPage(origin, snapshot, command) {
   }
 
   const {action, target, direction, text} = command
+  if(action.startsWith('visual')){
+    const viewport=()=>[location.href,innerWidth,innerHeight,devicePixelRatio,scrollX,scrollY].join('|')
+    if(action==='visualFrame'){
+      const controls=new Map()
+      for(const el of body.querySelectorAll(selector)){
+        if(controls.size>=500)break
+        const info=control(el)
+        if(info)controls.set(el,JSON.stringify([info,el.href]))
+      }
+      globalThis.mygentView={id:command.id,view:viewport(),controls}
+      return {}
+    }
+    const frame=globalThis.mygentView
+    if(!frame||frame.id!==command.id||frame.view!==viewport())return fail('Page changed. Refresh the frame.')
+    if(action==='visualCheck')return {}
+    delete globalThis.mygentView
+    const batch=command.actions
+    if(action!=='visualAct'||!Array.isArray(batch)||!batch.length||batch.length>8)return fail('Choose up to eight actions.')
+    const plan=[]
+    let field=null
+    for(const a of batch){
+      if(a?.type==='text'&&field&&typeof a.text==='string'&&a.text.length>0&&a.text.length<=512&&!/[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(a.text)){
+        plan.push({...field,text:a.text});field=null;continue
+      }
+      field=null
+      if(!Number.isInteger(a?.x)||!Number.isInteger(a.y)||a.x<0||a.y<0)return fail('Use a left click, click then text, or scroll.')
+      const x=a.x/devicePixelRatio,y=a.y/devicePixelRatio
+      if(x>=innerWidth||y>=innerHeight)return fail('Point is outside this frame.')
+      if(a.type==='scroll'&&a===batch.at(-1)&&Number.isInteger(a.dy)&&a.dy&&Math.abs(a.dy)<=10){
+        plan.push({dy:a.dy});continue
+      }
+      const el=document.elementFromPoint(x,y)?.closest(selector)
+      if(a.type!=='click'||(a.button??'left')!=='left'||(a.count??1)!==1||!frame.controls.has(el))return fail('Use a single left click on a visible control or scroll last.')
+      const item={el,x,y}
+      plan.push(item)
+      if(control(el)?.kind==='type')field=item
+    }
+    let sent=0
+    for(const {el,x,y,dy,text} of plan){
+      if(viewport()!==frame.view||Date.now()>=command.until)return fail('Page changed. Actions sent: '+sent)
+      if(dy){window.scrollBy({top:dy*100,behavior:'instant'});continue}
+      const info=control(el)
+      if(!info||frame.controls.get(el)!==JSON.stringify([info,el.href])||!el.contains(document.elementFromPoint(x,y)))
+        return fail('Control changed. Actions sent: '+sent)
+      if(text){
+        if(info.kind!=='type'||document.activeElement!==el)return fail('Input changed. Check the tab.')
+        const proto=el instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype
+        Object.getOwnPropertyDescriptor(proto,'value').set.call(el,text)
+        el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}))
+        el.dispatchEvent(new Event('change',{bubbles:true}))
+      }else if(info.kind==='type')el.focus({preventScroll:true})
+      else el.click()
+      sent++
+    }
+    return {}
+  }
   const last = globalThis.mygentControls
   delete globalThis.mygentControls
   if (action === 'scroll') {

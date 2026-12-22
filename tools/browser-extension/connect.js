@@ -19,8 +19,36 @@ if (window === window.top && location.origin === 'https://clawz1n1n.github.io' &
     if (valid()) window.postMessage({source:'mygent-browser-result', id, ...response}, origin)
   })
 
+  // This protocol is separate from DOM automation. Only the extension popup
+  // can opt a dedicated target into screen mode.
+  let expiry
+  function screen(until) {
+    clearTimeout(expiry)
+    const active = until > Date.now()
+    document.documentElement.toggleAttribute('data-mygent-tab', active)
+    if (active) expiry = setTimeout(() => screen(0), until - Date.now())
+    window.dispatchEvent(new Event('mygent-tab-connected'))
+  }
+  addEventListener('message', async event => {
+    if (!valid() || event.source !== window || event.origin !== origin) return
+    const {mygentTab, op, data} = event.data || {}
+    if (typeof mygentTab !== 'string' || !/^[\w-]{1,80}$/.test(mygentTab) ||
+        !['start','frame','act','stop'].includes(op) || !data) return
+    const {session,target,frame,actions,consent} = data
+    let reply
+    try {
+      const result = await api.runtime.sendMessage({visual:op, document:instance, session,target,frame,actions,consent})
+      reply = result?.ok ? {result:result.result} : {error:result?.error || 'Screen unavailable.'}
+    } catch { reply = {error:'Reload Mygent to reconnect the extension.'} }
+    if (valid()) window.postMessage({mygentReply:mygentTab,...reply}, origin)
+  })
+
   // Toolbar actions are never accepted through the page's postMessage channel.
   api.runtime.onMessage.addListener((request, sender, reply) => {
+    if (sender.id === api.runtime.id && !sender.tab && request.op === 'screenGrant' && valid()) {
+      screen(request.until)
+      return void reply({ok:true})
+    }
     if (sender.id !== api.runtime.id || sender.url !== api.runtime.getURL('popup.html') || !valid()) return
     const get = id => document.getElementById(id)
     const prompt = get('prompt'), composer = get('composer'), send = get('send')
