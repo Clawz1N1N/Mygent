@@ -49,6 +49,9 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
         ureq::Error::StatusCode(code) => format!("HTTP {code}"),
         _ => "Request failed. Check your connection.".into(),
     })?;
+    if response.status().is_redirection() && url.starts_with("https://api.github.com/repos/") {
+        return Err("GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged.".into());
+    }
     if !response.status().is_success() {
         return Err("Unexpected HTTP response.".into());
     }
@@ -108,7 +111,9 @@ export async function libraryRequest(url,body,sid,version,max){
  if(body){headers['Content-Type']='application/json';headers.Accept='application/json, text/event-stream'}
  if(sid)headers['Mcp-Session-Id']=sid
  if(version)headers['MCP-Protocol-Version']=version
- const res=await fetch(url,{method:body?'POST':'GET',body:body||undefined,headers,redirect:'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(18000)})
+ const github=!body&&url.startsWith('https://api.github.com/repos/')
+ const res=await fetch(url,{method:body?'POST':'GET',body:body||undefined,headers,redirect:github?'manual':'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(18000)})
+ if(github&&(res.type==='opaqueredirect'||(res.status>=300&&res.status<400)))throw 'repository-redirect'
  if(!res.ok)throw Error('HTTP '+res.status)
  const chunks=[],reader=res.body?.getReader()
  const id=body?JSON.parse(body).id:null
@@ -155,7 +160,9 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
     let body = body.map(|b| b.to_string()).unwrap_or_default();
     let response = library_request(url, &body, sid, version, limit(url) as u32)
         .await
-        .map_err(|_| "Request blocked or unavailable. Check CORS and connection.")?;
+        .map_err(|e| if e.as_string().as_deref()==Some("repository-redirect"){
+            "GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged."
+        }else{"Request blocked or unavailable. Check CORS and connection."})?;
     serde_json::from_str(&response).map_err(|_| "Invalid response.".into())
 }
 
@@ -310,7 +317,7 @@ pub async fn browse(repo: String) -> Result<Catalog> {
         paths: paths(&files)?,
     })
 }
-fn script_path(raw: &str) -> Result<(String, String, String)> {
+pub(super) fn script_path(raw: &str) -> Result<(String, String, String)> {
     let bad = "Use a public GitHub file URL with a simple branch or commit and a JS, TS or Python filename.";
     let raw = raw.trim();
     let blob = raw.strip_prefix("https://github.com/");

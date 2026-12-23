@@ -13,6 +13,13 @@ struct Tool {
     data: String,
     digest: String,
     enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin: Option<Origin>,
+}
+#[derive(Clone, Serialize, Deserialize)]
+struct Origin {
+    url: String,
+    pin: String,
 }
 impl Tool {
     fn new(name: String, bytes: &[u8]) -> Result<Self, String> {
@@ -31,9 +38,32 @@ impl Tool {
             data: STANDARD.encode(bytes),
             digest: format!("{:x}", Sha256::digest(bytes)),
             enabled: false,
+            origin: None,
         };
         t.kind()?;
         Ok(t)
+    }
+    fn public(name: String, body: &str, url: &str, pin: String) -> Result<Self, String> {
+        let (_, _, path) = library_net::script_path(url)?;
+        if path.rsplit('/').next() != Some(name.as_str()) {
+            return Err("Source filename changed.".into());
+        }
+        let mut t = Self::new(name, body.as_bytes())?;
+        t.origin = Some(Origin {
+            url: url.trim().into(),
+            pin,
+        });
+        Ok(t)
+    }
+    fn tracking(&self) -> Option<&str> {
+        let origin = self.origin.as_ref()?;
+        let (_, reference, path) = library_net::script_path(&origin.url).ok()?;
+        if path.rsplit('/').next() != Some(self.name.as_str())
+            || reference.len() == 40 && reference.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        Some(&origin.url)
     }
     fn alias(&self) -> String {
         format!("{}@{:.16}", self.name, self.digest)
@@ -128,6 +158,7 @@ enum Source {
     File(rune::FileHandle),
     Peer(Shared),
     Public(String),
+    Verify(Tool),
 }
 pub struct Scripts {
     url: TextEdit,
@@ -143,6 +174,7 @@ pub struct Scripts {
     output: Option<String>,
     note: String,
     remove: Option<usize>,
+    health: std::collections::HashMap<String, String>,
 }
 impl Scripts {
     pub fn new() -> Self {
@@ -183,6 +215,7 @@ impl Scripts {
             output: None,
             note: String::new(),
             remove: None,
+            health: Default::default(),
         }
     }
     pub fn waiting(&self) -> usize {
@@ -273,6 +306,8 @@ impl Scripts {
             .set("tools", &serde_json::to_string(&tools).unwrap())
             .is_ok()
         {
+            self.health
+                .retain(|key, _| tools.iter().any(|t| t.alias() == *key));
             self.tools = tools;
             let mut inbox = self.inbox.clone();
             inbox.retain(|p| {
@@ -287,6 +322,26 @@ impl Scripts {
         } else {
             self.note = "Unable to save. No changes were applied.".into()
         }
+    }
+    fn reviewed(&mut self, t: Tool, runtime: String) {
+        if let Some(old) = self.tools.iter().find(|old| old.name == t.name) {
+            if let (Some(before), Some(after)) = (&old.origin, &t.origin)
+                && before.url == after.url
+                && old.digest == t.digest
+            {
+                self.note = format!("Up to date · {} · {}", t.name, after.pin);
+                self.health
+                    .insert(t.alias(), "Validated · no code changes".into());
+                return;
+            }
+            self.note = format!(
+                "Review replacement · {}\nInstalled SHA-256 · {}\nNew source · {runtime}",
+                old.name, old.digest
+            );
+        } else {
+            self.note = format!("Validated · {runtime}");
+        }
+        self.candidate = Some(t)
     }
     fn install(&mut self) {
         let Some(tool) = self.candidate.take() else {
@@ -362,14 +417,20 @@ impl State {
         self.scripts.busy = true;
         let epoch = self.scripts.epoch;
         let handle = self.handle.clone();
+        let verify = if let Source::Verify(t) = &file {
+            Some(t.alias())
+        } else {
+            None
+        };
         let work = async move {
             let mut origin = String::new();
             let t = match file {
+                Source::Verify(t) => t,
                 Source::Peer(item) => item.checked().map_err(|_| "Invalid shared tool")?,
                 Source::Public(url) => {
                     let (name, body, pin) = library_net::script(&url).await?;
                     origin = format!("\n{pin}");
-                    Tool::new(name, body.as_bytes())?
+                    Tool::public(name, &body, &url, pin)?
                 }
                 Source::File(file) => {
                     let name = file.name().to_owned();
@@ -390,11 +451,17 @@ impl State {
                     return;
                 }
                 p.busy = false;
+                if let Some(alias) = verify {
+                    let status = match out {
+                        Ok(_) => "Integrity and adapter checks passed".to_string(),
+                        Err(e) => format!("Check failed · {e}"),
+                    };
+                    p.note = format!("{alias} · {status}");
+                    p.health.insert(alias, status);
+                    return;
+                }
                 match out {
-                    Ok((t, runtime)) => {
-                        p.candidate = Some(t);
-                        p.note = format!("Validated · {runtime}")
-                    }
+                    Ok((t, runtime)) => p.reviewed(t, runtime),
                     Err(e) => p.note = e,
                 }
             })
@@ -420,6 +487,7 @@ impl State {
         p.output = None;
         p.note.clear();
         let handle = self.handle.clone();
+        let alias = t.alias();
         let finish = move |out: Output| {
             handle.update(move |s, _| {
                 let p = &mut s.scripts;
@@ -427,6 +495,12 @@ impl State {
                     return;
                 }
                 p.busy = false;
+                let status = if out.is_ok() {
+                    "Last run succeeded"
+                } else {
+                    "Last run failed"
+                };
+                p.health.insert(alias, status.into());
                 match out {
                     Ok(v) => p.output = Some(v),
                     Err(e) => p.note = e,
@@ -634,19 +708,45 @@ pub fn view(s: &State) -> El {
                     move |s| s.scripts.remove = Some(i),
                 ))
             }
-            page = page.child(
-                col()
-                    .gap(7.)
-                    .padding(12.)
-                    .radius(12.)
-                    .fill(t.card)
-                    .child(label(&format!(
-                        "{} · {}",
-                        tool.name,
-                        if tool.enabled { "Enabled" } else { "Disabled" }
-                    )))
-                    .child(actions),
-            );
+            let mut maintenance = row().gap(5.).child(button(
+                &format!("verify-tool-{i}"),
+                "Check tool",
+                false,
+                s.dark,
+                move |s| {
+                    if let Some(tool) = s.scripts.tools.get(i).cloned() {
+                        s.check_tool(Source::Verify(tool))
+                    }
+                },
+            ));
+            if let Some(url) = tool.tracking() {
+                let url = url.to_owned();
+                maintenance = maintenance.child(button(
+                    &format!("update-tool-{i}"),
+                    "Check update",
+                    false,
+                    s.dark,
+                    move |s| s.check_tool(Source::Public(url.clone())),
+                ));
+            }
+            let mut card = col()
+                .gap(7.)
+                .padding(12.)
+                .radius(12.)
+                .fill(t.card)
+                .child(label(&format!(
+                    "{} · {}",
+                    tool.name,
+                    if tool.enabled { "Enabled" } else { "Disabled" }
+                )))
+                .child(actions);
+            if let Some(origin) = &tool.origin {
+                card = card.child(label(&origin.pin))
+            }
+            if let Some(status) = p.health.get(&tool.alias()) {
+                card = card.child(label(status))
+            }
+            page = page.child(card.child(maintenance));
         }
     }
     col()
@@ -776,6 +876,70 @@ mod tests {
         assert!(library_net::blocking(s.scripts.tools[0].run("beta", false)).is_err());
         assert!(!prompt(s).contains("hot.js"));
         assert!(s.chats[0].pending);
+    }
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "Contacts the public Pi repository and validates the current example in isolation"]
+    fn live_tool_update_review() {
+        let url = "https://github.com/earendil-works/pi/blob/main/packages/coding-agent/examples/extensions/hello.ts";
+        let (name, body, pin) = library_net::blocking(library_net::script(url)).unwrap();
+        let tool = Tool::public(name, &body, url, pin).unwrap();
+        let result = library_net::blocking(tool.run("", true)).unwrap();
+        let mut s = Scripts::new();
+        let mut older = Tool::public(
+            "hello.ts".into(),
+            "module.exports=s=>s",
+            url,
+            "previous".into(),
+        )
+        .unwrap();
+        older.enabled = true;
+        s.tools.push(older);
+        s.reviewed(tool, result);
+        assert!(s.candidate.is_some() && s.tools[0].enabled);
+        s.install();
+        assert_eq!(s.tools[0].tracking(), Some(url));
+        assert!(!s.tools[0].enabled);
+        s.toggle(0);
+        let greeting =
+            library_net::blocking(s.tools[0].run(r#"{"name":"Mygent"}"#, false)).unwrap();
+        assert_eq!(greeting, "Hello, Mygent!");
+        s.toggle(0);
+        assert!(library_net::blocking(s.tools[0].run("{}", false)).is_err());
+    }
+    #[test]
+    fn updates_require_review_and_never_follow_commit_pins_or_peer_metadata() {
+        let url = "https://github.com/acme/tools/blob/main/sample.js";
+        let mut p = Scripts::new();
+        let code = "module.exports=s=>s";
+        let t = Tool::public("sample.js".into(), code, url, "first".into()).unwrap();
+        assert_eq!(t.tracking(), Some(url));
+        p.reviewed(t.clone(), "ok".into());
+        p.install();
+        p.toggle(0);
+        p.reviewed(t, "ok".into());
+        assert!(p.candidate.is_none() && p.tools[0].enabled);
+        let synced = p.exports(&mut Default::default(), 1_000_000);
+        assert!(synced[0].checked().unwrap().origin.is_none());
+        let update = Tool::public(
+            "sample.js".into(),
+            "module.exports=s=>s.trim()",
+            url,
+            "second".into(),
+        )
+        .unwrap();
+        p.reviewed(update, "ok".into());
+        assert!(p.tools[0].enabled && p.candidate.is_some());
+        p.install();
+        assert!(!p.tools[0].enabled && p.health.is_empty());
+        let exact = url.replace("main", &"a".repeat(40));
+        assert!(
+            Tool::public("sample.js".into(), code, &exact, "fixed".into())
+                .unwrap()
+                .tracking()
+                .is_none()
+        );
+        assert!(Tool::public("another.js".into(), code, url, "x".into()).is_err());
     }
     #[test]
     fn review_is_required_and_updates_revoke_enablement() {
