@@ -53,7 +53,7 @@ public final class TestActionService extends AccessibilityService {
     static void cancel() {
         TestActionService service = current;
         if (service != null && (service.target != null || service.onCheck != null))
-            service.finishAction("Test cancelled.");
+            service.stopSequence("Test cancelled.", FreefallPlan.CANCELLED);
     }
 
     static void cancelCheck() {
@@ -126,7 +126,7 @@ public final class TestActionService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (target == null || !target.equals(event.getPackageName())) return;
         try {
-            if (expired()) { finishAction("Test expired."); return; }
+            if (expired()) { stopSequence("Test expired.", FreefallPlan.EXPIRED); return; }
             if (banner != null) {
                 // Coalesce bursts without starving a pending lookup. Events can
                 // wake a read, never a mutation.
@@ -220,7 +220,7 @@ public final class TestActionService extends AccessibilityService {
                         service.expected = after.isEmpty() ? "" : name + ":id/" + after;
                         service.expires = SystemClock.elapsedRealtime() + 30000;
                         service.restrictTo(name);
-                        service.main.postDelayed(() -> service.finishAction("Test expired."), 30000);
+                        service.main.postDelayed(() -> service.stopSequence("Test expired.", FreefallPlan.EXPIRED), 30000);
                         result = "Waiting for review in the test app.";
                         owner.startActivity(open);
                     } catch (PackageManager.NameNotFoundException | RuntimeException error) {
@@ -272,7 +272,7 @@ public final class TestActionService extends AccessibilityService {
         Button stop = new Button(this);
         stop.setText("Cancel");
         stop.setFilterTouchesWhenObscured(true);
-        stop.setOnClickListener(v -> { if (bar == banner) finishAction("Test cancelled."); });
+        stop.setOnClickListener(v -> { if (bar == banner) stopSequence("Test cancelled.", FreefallPlan.CANCELLED); });
         actions.addView(stop);
         Button run = new Button(this);
         run.setText(onCheck == null ? "Run once" : "Check once");
@@ -343,7 +343,7 @@ public final class TestActionService extends AccessibilityService {
             resource = target + ":id/" + step.id();
             operation = step.operation();
             boolean ok = perform();
-            if (expired()) { finishAction("Test expired."); return; }
+            if (expired()) { stopSequence("Test expired.", FreefallPlan.EXPIRED); return; }
             int delay = plan.observe(ok, SystemClock.elapsedRealtime(), observedWindow);
             if (delay <= 0) {
                 String summary = (delay == 0 ? "PASS" : "FAIL") + " · " + progress + " · " + plan.times() + " ms";
@@ -460,6 +460,11 @@ public final class TestActionService extends AccessibilityService {
         return node.performAction(action, options);
     }
 
+    private void stopSequence(String message, int reason) {
+        if (plan != null) plan.interrupt(reason, SystemClock.elapsedRealtime());
+        finishAction(message);
+    }
+
     private void finishAction(String message) {
         finishAction(message, "cancelled");
     }
@@ -473,6 +478,7 @@ public final class TestActionService extends AccessibilityService {
         }
         main.removeCallbacksAndMessages(null);
         pendingRead = null;
+        if (plan != null) plan.interrupt(FreefallPlan.INTERRUPTED, SystemClock.elapsedRealtime());
         plan = null;
         result = message;
         target = resource = operation = sample = expected = null;

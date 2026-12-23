@@ -17,6 +17,7 @@ mod library_net;
 mod memory;
 mod mobile;
 mod profiles;
+mod projects;
 mod quote;
 #[cfg(any(test, target_os = "android", target_os = "ios"))]
 mod review_result;
@@ -28,6 +29,8 @@ mod suggestions;
 mod team;
 mod updates;
 mod usage;
+#[cfg(target_arch = "wasm32")]
+mod voice;
 use rune::tok::{self, motion, type_};
 use rune::{
     App, AppHandle, AppSpec, Cx, El, ScrollSpec, TextEdit, TextStyle, col, el, oklch, row, text,
@@ -59,6 +62,7 @@ struct Chat {
     batch: Option<team::Batch>,
     calls: Vec<usage::Usage>,
     savings: bool,
+    compact_history: bool,
     slow: bool,
     excluded_accounts: Vec<String>,
     english_work: bool,
@@ -101,6 +105,9 @@ struct State {
     account_usage: bool,
     confirm_delete: Option<usize>,
     query: TextEdit,
+    nav: projects::Navigation,
+    #[cfg(target_arch = "wasm32")]
+    voice: voice::Voice,
     visible: usize,
     catalog: catalog::Catalog,
     instruction: TextEdit,
@@ -152,6 +159,7 @@ impl State {
             self.chats.push(Chat::default());
         }
         self.active = index;
+        self.nav.tools = false;
         self.visible = 40;
         self.settings = false;
         self.release_open = false;
@@ -252,6 +260,7 @@ impl State {
         )
     }
     fn submit(&mut self) {
+        self.nav.tools = false;
         self.apply_fields();
         let i = self.active;
         let blocked = self.blocked(i, self.provider, &self.accounts.id(self.provider));
@@ -468,6 +477,12 @@ extern "C" {
     #[wasm_bindgen(catch)]
     async fn browser_reply(data: &str) -> Result<String, JsValue>;
 }
+fn author_color(author: &str, dark: bool) -> rune::Color {
+    let hash = author
+        .bytes()
+        .fold(0u32, |n, b| n.wrapping_mul(31).wrapping_add(b as u32));
+    oklch(if dark { 0.79 } else { 0.44 }, 0.13, (hash % 360) as f32)
+}
 fn button(
     key: &str,
     name: &str,
@@ -514,6 +529,17 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         .pr(right)
         .pt(top)
         .pb(bottom.max(cx.keyboard_inset()));
+    #[cfg(target_arch = "wasm32")]
+    if s.voice.op.is_some() {
+        return root.child(
+            col()
+                .w_full()
+                .padding(18.)
+                .gap(12.)
+                .child(text("Local voice input").font(type_::TITLE).color(t.text))
+                .child(voice::panel(s)),
+        );
+    }
     if s.cloud.open {
         return root.child(cloud::panel(s));
     }
@@ -577,71 +603,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .color(t.text)
                 .on_edit(|s: &mut State| &mut s.query),
         )
-        .child(
-            col()
-                .key("history")
-                .grow(1.)
-                .min_h(0.)
-                .scroll(ScrollSpec::default())
-                .child(
-                    col().gap(6.).w_full().children(
-                        s.chats
-                            .iter()
-                            .enumerate()
-                            .rev()
-                            .filter(|(_, c)| {
-                                search.is_empty()
-                                    || c.project.to_lowercase().contains(&search)
-                                    || c.messages
-                                        .iter()
-                                        .any(|m| m.content.to_lowercase().contains(&search))
-                            })
-                            .map(|(i, c)| {
-                                let title = c
-                                    .messages
-                                    .first()
-                                    .map_or("New chat", |m| m.content.as_str())
-                                    .chars()
-                                    .take(22)
-                                    .collect::<String>();
-                                let title = if c.project.is_empty() {
-                                    title
-                                } else {
-                                    format!("{} · {}", c.project, title)
-                                        .chars()
-                                        .take(21)
-                                        .collect()
-                                };
-                                let entry =
-                                    button(&format!("tab{i}"), &title, false, s.dark, move |s| {
-                                        s.switch(i)
-                                    })
-                                    .fill(if i == s.active { t.control_off } else { t.card })
-                                    .grow(1.)
-                                    .min_w(0.);
-                                let mut line = row().w_full().gap(3.).child(entry);
-                                if !s.chats.iter().any(|c| c.pending) {
-                                    let ask = s.confirm_delete == Some(i);
-                                    line = line.child(button(
-                                        &format!("remove{i}"),
-                                        if ask { "Delete" } else { "×" },
-                                        ask,
-                                        s.dark,
-                                        move |s| {
-                                            if s.confirm_delete == Some(i) {
-                                                s.delete_chat(i);
-                                                s.load_fields()
-                                            } else {
-                                                s.confirm_delete = Some(i)
-                                            }
-                                        },
-                                    ));
-                                }
-                                line
-                            }),
-                    ),
-                ),
-        );
+        .child(projects::history(s, &search));
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let side = side.child(button("computer-use", "Computer use", false, s.dark, |s| {
         s.control.open = true;
@@ -994,40 +956,50 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .child(col().gap(16.).w_full().children(
                     chat.messages.iter().enumerate().skip(start).map(|(i, m)| {
                         let user = m.role == "user";
-                        col()
+                        let author = if user {
+                            "You"
+                        } else {
+                            chat.authors
+                                .get(i / 2)
+                                .map(String::as_str)
+                                .unwrap_or("Mygent")
+                        };
+                        let message = col()
                             .key(format!("{}-{}", s.active, i))
                             .w_full()
+                            .min_w(0.)
                             .gap(8.)
                             .padding(14.)
                             .radius(14.)
                             .fill(if user { t.card } else { t.bg })
-                            .child(
-                                text(if user {
-                                    "You".to_string()
-                                } else {
-                                    chat.authors
-                                        .get(i / 2)
-                                        .cloned()
-                                        .unwrap_or_else(|| "Mygent".into())
-                                })
-                                .font(type_::LABEL)
-                                .color(if user {
+                            .child(text(author.to_owned()).wrap().font(type_::LABEL).color(
+                                if user {
                                     t.text_secondary
                                 } else {
-                                    oklch(0.72, 0.17, 42.)
-                                }),
-                            )
-                            .child(quote::message(s, i, m))
-                            .child(if user {
-                                chat.reports(i, s.dark)
-                            } else {
-                                col().w_full().child(
-                                    text(chat.details(i / 2))
-                                        .font(type_::LABEL)
-                                        .color(t.text_secondary)
-                                        .wrap(),
+                                    author_color(author, s.dark)
+                                },
+                            ))
+                            .child(quote::message(s, i, m));
+                        if user {
+                            // Worker exchanges are separate messages, never part of the user's bubble.
+                            col()
+                                .w_full()
+                                .gap(8.)
+                                .child(
+                                    col()
+                                        .w_full()
+                                        .pl(if small { 24. } else { (width * 0.14).min(180.) })
+                                        .child(message),
                                 )
-                            })
+                                .child(chat.reports(i, s.dark))
+                        } else {
+                            message.child(
+                                text(chat.details(i / 2))
+                                    .font(type_::LABEL)
+                                    .color(t.text_secondary)
+                                    .wrap(),
+                            )
+                        }
                     }),
                 )),
         );
@@ -1037,6 +1009,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     }
     if let Some(offer) = &chat.offer {
         return root.child(body.child(team::review(s, offer)));
+    }
+    if s.nav.tools {
+        body = body.child(projects::tools(s))
     }
     if let Some(panel) = quote::panel(s) {
         body = body.child(panel);
@@ -1103,11 +1078,11 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .gap(10.)
                         .child(button(
-                            "mention-agent",
-                            "+",
-                            false,
+                            "composer-tools",
+                            if s.nav.tools { "×" } else { "+" },
+                            s.nav.tools,
                             s.dark,
-                            State::open_profiles,
+                            |s| s.nav.tools ^= true,
                         ))
                         .child(
                             text(if s.provider != Provider::Api {
@@ -1198,6 +1173,9 @@ fn app() -> App<State> {
             account_usage: false,
             confirm_delete: None,
             query: TextEdit::new(""),
+            nav: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            voice: Default::default(),
             visible: 40,
             catalog: catalog::Catalog::new(state.effort),
             edit: TextEdit::new(current.draft.clone()),

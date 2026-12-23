@@ -879,7 +879,7 @@ impl Chat {
                                 text(e.author.clone())
                                     .wrap()
                                     .font(type_::LABEL)
-                                    .color(super::oklch(0.68, 0.14, 190.)),
+                                    .color(super::author_color(&e.author,dark)),
                             )
                             .child(
                                 text(e.content.clone())

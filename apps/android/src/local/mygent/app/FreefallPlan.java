@@ -30,6 +30,18 @@ final class FreefallPlan {
     private long start, missingSince = -1;
     private int missingWindow = -1;
     private boolean stopped;
+    // Stable numeric codes for the Rune JNI boundary. No app IDs leave the activity.
+    static final int CANCELLED = 1, EXPIRED = 2, INTERRUPTED = 3;
+    private int interruption;
+    int interruption() { return interruption; }
+    void interrupt(int reason, long now) {
+        // A dismissed preflight isn't a test. A late timeout cannot replace a verdict.
+        if (interval == 0 || stopped) return;
+        if (reason < CANCELLED || reason > INTERRUPTED) throw new IllegalArgumentException();
+        duration = Math.max(0L, now - began);
+        stopped = true;
+        interruption = reason;
+    }
     private long began, duration;
     boolean complete() { return stopped; }
     int total() { return steps.size(); }

@@ -519,9 +519,13 @@ impl State {
             let sent = |e| Event::Applied(Box::new(e), count);
             if let Some(worker) = direct {
                 let issued = Instant::now();
-                let (new_id, payload) = worker
-                    .act_frame(&target, &id, plan)
-                    .map_err(|_| "Input may have started. Inspect the window and refresh.")?;
+                let (new_id, payload) = worker.act_frame(&target, &id, plan).map_err(|error| {
+                    if error == "Window contents changed. Refresh and review before acting." {
+                        error
+                    } else {
+                        "Input may have started. Inspect the window and refresh.".to_string()
+                    }
+                })?;
                 return Ok(sent(Event::Frame(
                     target,
                     new_id,

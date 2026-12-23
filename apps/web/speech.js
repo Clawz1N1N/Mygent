@@ -281,97 +281,8 @@ export function initSpeech(){
     event.stopImmediatePropagation()
     if(recorder?.state==='recording')recorder.stop()
   },true)
-  async function capture(signal){
-    const constraints={noiseSuppression:false,echoCancellation:false,autoGainControl:true}
-    if(device.value)constraints.deviceId={exact:device.value}
-    // Start Web Audio inside the click gesture for browsers with autoplay rules.
-    let context,stream,timer,source,tap
-    const aborted=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
-    try{
-      if(globalThis.AudioContext&&globalThis.AudioWorkletNode){
-        try{
-          context=new AudioContext()
-          context.resume().catch(()=>{})
-        }catch{}
-      }
-      const permission=navigator.mediaDevices.getUserMedia({audio:constraints,video:false}).then(value=>{
-        if(signal.aborted)value.getTracks().forEach(t=>t.stop())
-        return value
-      })
-      stream=await Promise.race([permission,aborted])
-      devices()
-      signal.throwIfAborted()
-      if(document.hidden)throw Error('Return to Mygent to record.')
-      const chunks=[]
-      if(context?.audioWorklet&&context.state==='running'){
-        try{
-          await context.audioWorklet.addModule(new URL('./speech-capture.js',import.meta.url))
-          source=context.createMediaStreamSource(stream)
-          tap=new AudioWorkletNode(context,'mygent-speech-input')
-        }catch{tap=null}
-      }
-      signal.throwIfAborted()
-      const recording=new Promise((resolve,reject)=>{
-        if(tap){
-          meter.hidden=false
-          meter.value=0
-          let length=0
-          recorder={state:'recording',stop(){
-            this.state='inactive'
-            if(!length)return reject(Error('No audio frames. Hold the microphone open and try speaking again.'))
-            const samples=new Float32Array(length)
-            let position=0
-            for(const block of chunks){samples.set(block,position);position+=block.length}
-            resolve(samples)
-          }}
-          tap.port.onmessage=({data})=>{
-            if(recorder?.state!=='recording')return
-            let peak=0
-            for(const value of data)peak=Math.max(peak,Math.abs(value))
-            meter.value=Math.sqrt(peak)
-            chunks.push(data)
-            length+=data.length
-            if(length>=context.sampleRate*duration)recorder.stop()
-          }
-          tap.onprocessorerror=()=>reject(Error('Audio input interrupted. Try another microphone.'))
-          source.connect(tap).connect(context.destination)
-        }else{
-          if(!globalThis.MediaRecorder)return reject(Error('Recording unavailable here. Choose an audio file instead.'))
-          recorder=new MediaRecorder(stream)
-          const local=recorder
-          local.ondataavailable=e=>chunks.push(e.data)
-          local.onstop=()=>resolve(new Blob(chunks,{type:local.mimeType}))
-          local.onerror=()=>reject(Error('Recording failed. Try an audio file.'))
-          local.start()
-        }
-        stream.getAudioTracks()[0].onended=()=>reject(Error('Microphone disconnected. Choose another input.'))
-        draw()
-        let remaining=duration
-        const update=()=>show('Listening · '+remaining+'s left · tap stop to transcribe')
-        update()
-        timer=setInterval(()=>{
-          if(--remaining>0)update()
-          else if(recorder.state==='recording')recorder.stop()
-        },1000)
-      })
-      const data=await Promise.race([recording,aborted])
-      if(data instanceof Blob)return decode(data)
-      const target=new OfflineAudioContext(1,Math.ceil(data.length*16000/context.sampleRate),16000)
-      const input=target.createBufferSource()
-      input.buffer=target.createBuffer(1,data.length,context.sampleRate)
-      input.buffer.copyToChannel(data,0)
-      input.connect(target.destination)
-      input.start()
-      return target.startRendering().then(buffer=>prepareSpeech([buffer.getChannelData(0)]))
-    }finally{
-      clearInterval(timer)
-      stream?.getTracks().forEach(track=>track.stop())
-      tap?.disconnect()
-      source?.disconnect()
-      context?.close().catch(()=>{})
-      meter.hidden=true
-      recorder=null
-    }
+  function capture(signal){
+    return captureInput(signal,{device,meter,show,devices,draw,onRecorder:r=>{recorder=r}})
   }
   async function start(file,field=prompt){
     if(session||!ready||loading||download||prompt.readOnly)return
@@ -426,5 +337,147 @@ export function initSpeech(){
       return
     }
     start()
+  }
+}
+
+async function captureInput(signal,{device={},meter={},show=()=>{},devices=()=>{},draw=()=>{},onRecorder}){
+  let recorder
+  signal.throwIfAborted()
+  const constraints={noiseSuppression:false,echoCancellation:false,autoGainControl:true}
+  if(device.value)constraints.deviceId={exact:device.value}
+  // Start Web Audio inside the click gesture for browsers with autoplay rules.
+  let context,stream,timer,source,tap
+  const aborted=new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}))
+  try{
+    if(globalThis.AudioContext&&globalThis.AudioWorkletNode){
+      try{
+        context=new AudioContext()
+        context.resume().catch(()=>{})
+      }catch{}
+    }
+    const permission=navigator.mediaDevices.getUserMedia({audio:constraints,video:false}).then(value=>{
+      if(signal.aborted)value.getTracks().forEach(t=>t.stop())
+      return value
+    })
+    stream=await Promise.race([permission,aborted])
+    devices()
+    signal.throwIfAborted()
+    if(document.hidden)throw Error('Return to Mygent to record.')
+    const chunks=[]
+    if(context?.audioWorklet&&context.state==='running'){
+      try{
+        await context.audioWorklet.addModule(new URL('./speech-capture.js',import.meta.url))
+        source=context.createMediaStreamSource(stream)
+        tap=new AudioWorkletNode(context,'mygent-speech-input')
+      }catch{tap=null}
+    }
+    signal.throwIfAborted()
+    const recording=new Promise((resolve,reject)=>{
+      if(tap){
+        meter.hidden=false
+        meter.value=0
+        let length=0
+        recorder={state:'recording',stop(){
+          this.state='inactive'
+          if(!length)return reject(Error('No audio frames. Hold the microphone open and try speaking again.'))
+          const samples=new Float32Array(length)
+          let position=0
+          for(const block of chunks){samples.set(block,position);position+=block.length}
+          resolve(samples)
+        }}
+        tap.port.onmessage=({data})=>{
+          if(recorder?.state!=='recording')return
+          let peak=0
+          for(const value of data)peak=Math.max(peak,Math.abs(value))
+          meter.value=Math.sqrt(peak)
+          chunks.push(data)
+          length+=data.length
+          if(length>=context.sampleRate*duration)recorder.stop()
+        }
+        tap.onprocessorerror=()=>reject(Error('Audio input interrupted. Try another microphone.'))
+        source.connect(tap).connect(context.destination)
+      }else{
+        if(!globalThis.MediaRecorder)return reject(Error('Recording unavailable here. Choose an audio file instead.'))
+        recorder=new MediaRecorder(stream)
+        const local=recorder
+        local.ondataavailable=e=>chunks.push(e.data)
+        local.onstop=()=>resolve(new Blob(chunks,{type:local.mimeType}))
+        local.onerror=()=>reject(Error('Recording failed. Try an audio file.'))
+        local.start()
+      }
+      stream.getAudioTracks()[0].onended=()=>reject(Error('Microphone disconnected. Choose another input.'))
+      onRecorder(recorder)
+      draw()
+      let remaining=duration
+      const update=()=>show('Listening · '+remaining+'s left · tap stop to transcribe')
+      update()
+      timer=setInterval(()=>{
+        if(--remaining>0)update()
+        else if(recorder.state==='recording')recorder.stop()
+      },1000)
+    })
+    const data=await Promise.race([recording,aborted])
+    if(data instanceof Blob)return decode(data)
+    const target=new OfflineAudioContext(1,Math.ceil(data.length*16000/context.sampleRate),16000)
+    const input=target.createBufferSource()
+    input.buffer=target.createBuffer(1,data.length,context.sampleRate)
+    input.buffer.copyToChannel(data,0)
+    input.connect(target.destination)
+    input.start()
+    return target.startRendering().then(buffer=>prepareSpeech([buffer.getChannelData(0)]))
+  }finally{
+    clearInterval(timer)
+    stream?.getTracks().forEach(track=>track.stop())
+    tap?.disconnect()
+    source?.disconnect()
+    context?.close().catch(()=>{})
+    meter.hidden=true
+    onRecorder(null)
+  }
+}
+
+// Shared with Rune Web. Only an explicit download may access Hugging Face.
+// Capture returns text to the initiating draft, never a submit event.
+let activeVoice
+export function endRuneVoice(cancel=false){
+  if(cancel||!activeVoice?.recorder)activeVoice?.abort.abort()
+  const recorder=activeVoice?.recorder
+  if(recorder?.state==='recording')recorder.stop()
+}
+export async function runeVoice(operation){
+  if(activeVoice)throw Error('Voice input already active.')
+  const abort=new AbortController()
+  const {signal}=abort
+  const job=activeVoice={abort}
+  const cancel=()=>endRuneVoice(true)
+  const hide=()=>{if(document.hidden)cancel()}
+  window.addEventListener('pagehide',cancel)
+  document.addEventListener('visibilitychange',hide)
+  try{
+    let revision,language
+    try{
+      revision=localStorage.getItem('mygent.speech.active')
+      language=localStorage.getItem('mygent.speech.language')
+    }catch{}
+    const models=await modelList()
+    let model=models.find(m=>m.revision===revision)||starter
+    let ready=await installed(model.revision)
+    if(!ready&&operation==='install'){
+      model=starter
+      if(!await installed(model.revision))await installModel(signal)
+      try{localStorage.setItem('mygent.speech.active',model.revision)}catch{}
+      ready=true
+    }
+    signal.throwIfAborted()
+    if(operation==='status'||operation==='install')return ready?model.repo:''
+    if(operation!=='record'||!ready)throw Error('Install a voice model first.')
+    if(!navigator.mediaDevices?.getUserMedia)throw Error('Microphone unavailable. Use a secure context.')
+    const audio=await captureInput(signal,{onRecorder:r=>{job.recorder=r}})
+    signal.throwIfAborted()
+    return await transcribe(audio,language||'',signal,model)
+  }finally{
+    window.removeEventListener('pagehide',cancel)
+    document.removeEventListener('visibilitychange',hide)
+    activeVoice=undefined
   }
 }

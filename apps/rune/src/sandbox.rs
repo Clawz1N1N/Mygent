@@ -335,6 +335,8 @@ impl Vm {
         let pi = src.contains("pi.registerTool(");
         let mut code = adapter("toolAdapter").to_owned();
         let mut exports = String::new();
+        let mut adk = false;
+        let mut interface = false;
         for line in src.lines() {
             let normalized = line.trim_start();
             if normalized.starts_with("import") {
@@ -345,6 +347,16 @@ impl Vm {
                     | "import{tool}from@langchain/core/tools"
                     | "import{tool}fromlangchain"
                     | "import{tool}fromai" => continue,
+                    "import{FunctionTool}from@google/adk"
+                    | "import{FunctionTool,LlmAgent}from@google/adk"
+                    | "import{LlmAgent,FunctionTool}from@google/adk"
+                    | "import{FunctionTool,Agent}from@google/adk"
+                    | "import{Agent,FunctionTool}from@google/adk" => {
+                        code.push_str(adapter("sdkAdapter"));
+                        code.push_str(adapter("adkAdapter"));
+                        adk = true;
+                        continue;
+                    }
                     "import{createTool}from@mastra/core/tools" => {
                         code.push_str(adapter("sdkAdapter"));
                         code.push_str("const createTool=__mgSdkTool;\n");
@@ -401,6 +413,52 @@ impl Vm {
                             }
                         }
                     }
+                }
+            }
+            if adk {
+                let word = |v: &str| {
+                    !v.is_empty() && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                };
+                let line = line.trim();
+                if line
+                    .strip_prefix("interface ")
+                    .and_then(|v| v.strip_suffix(" {"))
+                    .is_some_and(word)
+                {
+                    interface = true;
+                    continue;
+                }
+                if interface {
+                    if line == "}" {
+                        interface = false;
+                    } else if !line
+                        .strip_suffix(';')
+                        .and_then(|s| s.split_once(':'))
+                        .is_some_and(|(name, ty)| {
+                            word(name.trim_end_matches('?'))
+                                && ty
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || b" _-|\"'".contains(&b))
+                        })
+                    {
+                        return Err(err("Unsupported ADK interface"));
+                    }
+                    continue;
+                }
+                if let Some((name, params)) = line
+                    .strip_prefix("async function ")
+                    .and_then(|s| s.split_once("({"))
+                    && word(name)
+                    && let Some((arg, ty)) = params.split_once("}: {")
+                    && word(arg)
+                    && let Some((field, ty)) = ty.split_once(": ")
+                    && field == arg
+                    && let Some((scalar, result)) = ty.split_once("}): Promise<")
+                    && matches!(scalar, "string" | "number" | "boolean")
+                    && result.strip_suffix("> {").is_some_and(word)
+                {
+                    code.push_str(&format!("async function {name}({{{arg}}}) {{\n"));
+                    continue;
                 }
             }
             if let Some(body) = normalized.strip_prefix("export default ") {
@@ -550,6 +608,7 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
     // budget for isolated interpreters loading the larger SDK declarations.
     store.set_fuel(match kind {
         "js" if src.contains("@openai/agents")
+            || src.contains("@google/adk")
             || src.contains("@mastra/core/tools")
             || src.contains("@modelcontextprotocol/sdk") =>
         {

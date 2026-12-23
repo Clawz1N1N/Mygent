@@ -15,6 +15,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
     private var handoff: UIDocumentInteractionController?
     private var selected: UUID?
     private var launchTarget: GuestLaunch?
+    private var shortcuts: [GuestLibrary.Shortcut] = []
 #if MYGENT_RUNE
     var testRunner: WebDriverAgentPlugin?
     var suggestedPlan = ""
@@ -166,6 +167,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
             do {
                 if let id = try await mutation(Self.library) { selected = id }
                 let profiles = try await Self.library.profiles()
+                shortcuts = try await Self.library.shortcuts()
                 let item = profiles.first(where: { $0.id == selected }) ?? profiles.first
                 selected = item?.id
                 var files = [URL]()
@@ -190,8 +192,27 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
         _ = button("Import IPA as a new profile", "library.import") { $0.pick(nil) }
         _ = button("Refresh", "library.refresh", testable: true) { $0.reload() }
+        if job == nil {
+            label("LiveContainer · installed guests", heading: true)
+            label("Link an existing guest without copying its IPA. Shortcuts stay on this device.")
+            _ = button("Link guest without IPA", "library.shortcut") { $0.editTarget(nil) }
+            let available = UIApplication.shared.canOpenURL(URL(string: "livecontainer://livecontainer-launch")!)
+            if !available { setupHost() }
+            for shortcut in shortcuts {
+                let guest = shortcut.target
+                let prefix = "shortcut." + shortcut.id.uuidString
+                label("\(guest.name) · \(guest.container.isEmpty ? "Default container" : guest.container)")
+                if available { guestActions(guest, prefix: prefix) }
+                _ = button("Forget shortcut", prefix + ".forget") { host in
+                    host.reload { library in
+                        try await library.forgetShortcut(shortcut.id)
+                        return nil
+                    }
+                }
+            }
+        }
         guard let item = current, let ipa else {
-            label("Select an IPA in Files. Each import gets its own test files, including multiple copies of the same package.")
+            label("For a separate package profile with local test files, import an IPA from Files.")
             return
         }
         for profile in profiles {
@@ -250,29 +271,37 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         remove.tintColor = .systemRed
     }
 
-    private func liveContainer(_ item: GuestProfile) {
-        label("LiveContainer", heading: true)
-        if !UIApplication.shared.canOpenURL(URL(string: "livecontainer://livecontainer-launch")!) {
-            label("No launch handler detected. After setup, return here and refresh.")
-            _ = button("Open setup guide", "library.guide") { $0.send(["op": "liveContainerHelp"]) }
-            for store in ["SideStore", "AltStore"] where UIApplication.shared.canOpenURL(URL(string: "\(store.lowercased())://install")!) {
-                _ = button("Install via " + store, "library." + store) {
-                    $0.send(["op": "liveContainerInstall", "store": store.lowercased()])
-                }
+    private func setupHost() {
+        label("No launch handler detected. After setup, return here and refresh.")
+        _ = button("Open setup guide", "library.guide") { $0.send(["op": "liveContainerHelp"]) }
+        for store in ["SideStore", "AltStore"] where UIApplication.shared.canOpenURL(URL(string: "\(store.lowercased())://install")!) {
+            _ = button("Install via " + store, "library." + store) {
+                $0.send(["op": "liveContainerInstall", "store": store.lowercased()])
             }
-        } else if let guest = launchTarget {
-            label("\(guest.name) · \(guest.container.isEmpty ? "Default container" : guest.container)")
-            _ = button("Launch in LiveContainer", "library.launch") {
-                $0.send(["op": "liveContainer", "name": guest.name, "container": guest.container])
-            }
+        }
+    }
+
+    private func guestActions(_ guest: GuestLaunch, prefix: String) {
+        _ = button("Launch in LiveContainer", prefix + ".launch") {
+            $0.send(["op": "liveContainer", "name": guest.name, "container": guest.container])
+        }
 #if MYGENT_RUNE
-            if let runner = testRunner {
-                _ = button("Test guest in LiveContainer", "library.testGuest") { host in
-                    let tests = RuneTestsController(runner: runner, linkedGuest: guest, suggestedPlan: host.suggestedPlan, reviewToken: host.reviewToken)
-                    host.navigationController?.pushViewController(tests, animated: true)
-                }
+        if let runner = testRunner {
+            _ = button("Test guest in LiveContainer", prefix + ".testGuest") { host in
+                let tests = RuneTestsController(runner: runner, linkedGuest: guest, suggestedPlan: host.suggestedPlan, reviewToken: host.reviewToken)
+                host.navigationController?.pushViewController(tests, animated: true)
             }
+        }
 #endif
+    }
+
+    private func liveContainer(_ item: GuestProfile) {
+        label("LiveContainer · this IPA profile", heading: true)
+        if let guest = launchTarget {
+            label("\(guest.name) · \(guest.container.isEmpty ? "Default container" : guest.container)")
+            if UIApplication.shared.canOpenURL(URL(string: "livecontainer://livecontainer-launch")!) {
+                guestActions(guest, prefix: "library")
+            }
         }
         _ = button(launchTarget == nil ? "Link installed guest" : "Edit guest link", "library.configure") {
             $0.editTarget(item)
@@ -287,21 +316,22 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         }
     }
 
-    private func editTarget(_ item: GuestProfile) {
+    private func editTarget(_ item: GuestProfile?) {
         guard presentedViewController == nil, job == nil else { return }
-        let id = item.id
+        let id = item?.id
+        let current = id == nil ? nil : launchTarget
         let form = UIAlertController(title: "Link LiveContainer guest",
-            message: "Paste a launch link or enter the installed .app filename and optional data folder. Links apply only to this profile.",
+            message: "Paste a launch link or enter the installed .app filename and optional data folder. A pasted link supplies its own data folder.",
             preferredStyle: .alert)
         form.addTextField { field in
             field.placeholder = "Guest.app or launch link"
-            field.text = self.launchTarget?.name ?? item.appFilename
+            field.text = current?.name ?? item?.appFilename
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
         }
         form.addTextField { field in
             field.placeholder = "Data folder (optional)"
-            field.text = self.launchTarget?.container
+            field.text = current?.container
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
         }
@@ -313,9 +343,13 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
                 status.text = "Invalid guest. Check the .app filename, folder or LiveContainer launch link."
                 return
             }
-            reload { library in try await library.setLaunchTarget(guest, for: id); return id }
+            reload { library in
+                if let id { try await library.setLaunchTarget(guest, for: id) }
+                else { try await library.linkInstalled(guest) }
+                return id
+            }
         })
-        if launchTarget != nil {
+        if let id, current != nil {
             form.addAction(UIAlertAction(title: "Unlink", style: .destructive) { [weak self] _ in
                 self?.reload { library in try await library.setLaunchTarget(nil, for: id); return id }
             })

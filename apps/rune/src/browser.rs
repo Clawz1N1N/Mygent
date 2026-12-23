@@ -253,6 +253,8 @@ impl Browser {
 impl State {
     // Never carry an approved action or a pending observation into another chat.
     pub(super) fn reset_automation(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        self.voice.cancel();
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if self.control.open {
             self.control.close();

@@ -371,5 +371,14 @@
     "params": {"name": "multiply", "arguments": {"x": 6, "y": 7}},
     "bad": {"name": "divide", "arguments": {"x": 3, "y": 0}},
     "out": "42"
+  },
+  {
+    "lang": "js",
+    "file": "agent_with_tool.ts",
+    "url": "https://raw.githubusercontent.com/google/adk-js/b0f884a887ad674cd3d1f87afbce43e07f36b346/dev/samples/agent_with_tool.ts",
+    "sha256": "7d707e3c51ce90b22c9cb768238223e8c62912c7505b23161b1a39d85c3925e8",
+    "params": {"name":"get_weather","arguments":{"city":"New York"}},
+    "bad": {"name":"get_weather","arguments":{"city":5}},
+    "out": "{\"status\":\"success\",\"report\":\"The weather in New York is sunny with a temperature of 25 degrees Celsius (77 degrees Fahrenheit).\"}"
   }
 ]

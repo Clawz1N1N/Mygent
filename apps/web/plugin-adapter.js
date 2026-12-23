@@ -192,6 +192,24 @@ class __mgAgent {
   }
 }
 `
+export const adkAdapter=String.raw`
+function __mgAdkFields(obj,allowed){
+  if(Object.keys(obj).some(k=>!allowed.includes(k)))throw Error("Unsupported ADK policy or context")
+}
+class FunctionTool {
+  constructor(spec){
+    __mgAdkFields(spec,["name","description","parameters","execute"])
+    return __mgSdkTool(spec)
+  }
+}
+class LlmAgent extends __mgAgent {
+  constructor(spec){
+    __mgAdkFields(spec,["name","description","model","instruction","tools"])
+    super(spec)
+  }
+}
+const Agent=LlmAgent
+`
 export const claudeAdapter=String.raw`
 def _mg_claude_tool(name,description,input_schema):
     def register(fn):

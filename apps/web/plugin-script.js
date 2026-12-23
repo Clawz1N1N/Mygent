@@ -29,17 +29,31 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {toolAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
+import {toolAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
   const pi=/\bpi\.registerTool\s*\(/.test(source)
+  let adk=false,iface=false
   const names=[]
   const body=source.split('\n').map(line=>{
     const key=line.replace(/[\s;'"]/g,'')
     if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain|ai)$/.test(key))return ''
     if(/^import\{(?:Agent,tool|tool,Agent|tool)\}from@openai\/agents(?:-core)?$/.test(key))
       return sdkAdapter+'tool=__mgSdkTool;const Agent=__mgAgent;'
+    if(/^import\{(?:FunctionTool(?:,(?:Llm)?Agent)?|(?:Llm)?Agent,FunctionTool)\}from@google\/adk$/.test(key)){
+      adk=true
+      return sdkAdapter+adkAdapter
+    }
+    if(adk){
+      if(/^interface \w+ \{$/.test(line.trim())){iface=true;return ''}
+      if(iface){
+        if(line.trim()==='}'){iface=false;return ''}
+        if(!/^\s*\w+\??:\s*[\w '|"_-]+;\s*$/.test(line))throw Error('Unsupported ADK interface')
+        return ''
+      }
+      line=line.replace(/^(\s*async function \w+\(\{(\w+)\}): \{\2: (string|number|boolean)\}\): Promise<\w+> \{\s*$/,'$1) {')
+    }
     if(key==='import{createTool}from@mastra/core/tools')return sdkAdapter+'const createTool=__mgSdkTool;'
     if(/^import(?:z|\{z\}|\*asz)fromzod(?:\/v[34])?$/.test(key))return 'const z=__mgTool.schema;'
     if(key==='import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js')return mcpAdapter+'const McpServer=__mgMcpServer;'

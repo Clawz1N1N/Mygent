@@ -159,7 +159,9 @@ class Fake:
         self.captures += 1
         if self.captures == 4: self.base.paste("black",(0,0,100,100))
         return self.base.copy()
-    def pointer(self, t, pt, action): assert pt == (3099, 1819)
+    def pointer(self, t, pt, action):
+        assert pt == (3099, 1819)
+        assert not getattr(self, "stale", False), "stale input injected"
     def text(self, text): assert text == "Перевірка"
     def key(self, key): self.active = False
 s = m.Session(Fake())
@@ -168,8 +170,13 @@ for line in sys.stdin.buffer:
     try:
         if req["op"] == "start": m.reply(*s.start())
         if req["op"] == "frame":
+            s.desktop.stale = False
             header, image = s.frame(req["target"], req.get("reuse"), req.get("settle"))
             m.reply(dict(header, captures=s.desktop.captures),image)
+        if req["op"] == "replace":
+            s.desktop.base.paste("white",(0,0,3200,1800))
+            s.desktop.stale = True
+            m.reply({})
         if req["op"] == "act": m.reply(*s.act(req["actions"]))
         if req["op"] == "act_frame":
             start = m.time.now
@@ -199,6 +206,9 @@ for line in sys.stdin.buffer:
     const result=await worker.call({...fast,actions:Array(8).fill(fast.actions[0])})
     assert.equal(result.unchanged,true)
     assert.equal(result.waitMs,7*16+16+32+64)
+    await worker.call({op:'replace'})
+    await assert.rejects(worker.call(fast),/contents changed/)
+    await worker.call(next)
     await assert.rejects(worker.call({op:'act',actions:[
       {type:'click',x:1599,y:899},{type:'text',text:'Перевірка'},
       {type:'key',key:'tab'},{type:'text',text:'never'}

@@ -114,13 +114,56 @@ public actor GuestLibrary {
         try fm.copyItem(at: pickerURL, to: destination)
     }
 
-    public func importPackage(_ selected: URL) throws -> GuestProfile {
-        guard selected.pathExtension.lowercased() == "ipa" else { throw GuestError.package }
+    private func prepareRoot() throws {
         var privateRoot = root
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try privateRoot.setResourceValues(values)
+    }
+
+    // A shortcut is independent of an IPA profile. Only persist canonical,
+    // validated app and container names, never a pasted callback or test plan.
+    public struct Shortcut: Sendable {
+        public let id: UUID
+        public let target: GuestLaunch
+    }
+
+    private func shortcutURL(_ id: UUID) -> URL {
+        root.appendingPathComponent(id.uuidString + ".url")
+    }
+
+    public func shortcuts() throws -> [Shortcut] {
+        guard fm.fileExists(atPath: root.path) else { return [] }
+        return try fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+            .compactMap { url -> Shortcut? in
+                guard url.pathExtension == "url",
+                      let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+                      url.lastPathComponent == id.uuidString + ".url",
+                      let target = try? readLink(url) else { return nil }
+                return Shortcut(id: id, target: target)
+            }.sorted { ($0.target.name, $0.target.container) < ($1.target.name, $1.target.container) }
+    }
+
+    @discardableResult
+    public func linkInstalled(_ guest: GuestLaunch) throws -> UUID {
+        try prepareRoot()
+        if let existing = try shortcuts().first(where: { $0.target == guest }) { return existing.id }
+        let id = UUID()
+        guard let link = guest.url else { throw GuestError.file }
+        try link.absoluteString.write(to: shortcutURL(id), atomically: true, encoding: .utf8)
+        return id
+    }
+
+    public func forgetShortcut(_ id: UUID) throws {
+        let url = shortcutURL(id)
+        guard try readLink(url) != nil else { return }
+        try fm.removeItem(at: url)
+    }
+
+    public func importPackage(_ selected: URL) throws -> GuestProfile {
+        guard selected.pathExtension.lowercased() == "ipa" else { throw GuestError.package }
+        try prepareRoot()
         let id = UUID()
         let stage = root.appendingPathComponent(".import-\(id.uuidString)")
         try fm.createDirectory(at: stage, withIntermediateDirectories: false)
@@ -170,7 +213,10 @@ public actor GuestLibrary {
     }
     public func launchTarget(_ id: UUID) throws -> GuestLaunch? {
         guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
-        let url = directory(id).appendingPathComponent("livecontainer.url")
+        return try readLink(directory(id).appendingPathComponent("livecontainer.url"))
+    }
+
+    private func readLink(_ url: URL) throws -> GuestLaunch? {
         guard fm.fileExists(atPath: url.path) else { return nil }
         let info = try url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard info.isRegularFile == true, info.isSymbolicLink != true,

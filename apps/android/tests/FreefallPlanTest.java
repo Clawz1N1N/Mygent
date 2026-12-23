@@ -31,6 +31,19 @@ public final class FreefallPlanTest {
             check(scroll.complete() && scroll.total() == 2 && scroll.passed() == 0 && scroll.elapsed() == 1);
             stopped(scroll);
         }
+        for (int reason : new int[]{FreefallPlan.CANCELLED, FreefallPlan.EXPIRED, FreefallPlan.INTERRUPTED}) {
+            FreefallPlan partial = new FreefallPlan("tap save\nvisible saved");
+            partial.interrupt(reason, 50);
+            check(!partial.complete());
+            partial.begin(100);
+            check(partial.observe(true, 102, 5) > 0);
+            partial.interrupt(reason, 115);
+            partial.interrupt(FreefallPlan.INTERRUPTED, 250);
+            check(partial.complete() && partial.elapsed() == 15 && partial.passed() == 1 && partial.interruption() == reason);
+            stopped(partial);
+            try { partial.observe(true, 350, 5); throw new AssertionError(); }
+            catch (IllegalStateException expected) {}
+        }
         String extended = "tap save\nenabled saved\n".repeat(50);
         invalid(extended + "tap final");
         FreefallPlan large = new FreefallPlan(extended);
@@ -38,6 +51,8 @@ public final class FreefallPlanTest {
         for (int i = 1; i <= 100; i++)
             check(large.observe(true, i * 16, 1) == (i == 100 ? 0 : 16));
         check(large.complete() && large.total() == 100 && large.passed() == 100 && large.elapsed() == 1600);
+        large.interrupt(FreefallPlan.EXPIRED, 30000);
+        check(large.interruption() == 0 && large.elapsed() == 1600);
         stopped(large);
         String script = "tap save\nenabled toggle\ntap toggle\nchecked toggle";
         FreefallPlan plan = new FreefallPlan(script.replace("\n", "\r\n"));

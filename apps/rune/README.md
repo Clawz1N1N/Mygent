@@ -12,6 +12,12 @@ Open the model settings in the chat. The API option defaults to an OpenAI-compat
 
 ## Conversations and model selection
 
+Use **New project** to create a named group with its first chat. **+** on a project adds an empty conversation in the same memory scope. Search temporarily reveals matching conversations inside collapsed groups. Project names are case sensitive.
+
+The composer **+** opens agent mentions, files, plugins and MCP. **Compact context** keeps the opening exchange and two latest completed turns within the input window. The first exchange can be excerpted. This is a reversible per-chat selection, not a generated summary. Stored history remains available.
+
+In Rune Web, **Voice input** checks the current site's Whisper models. Download the verified starter model on demand or reuse the model selected in the web workspace. Select **Dictate into draft**, speak for up to 30 seconds, then stop to transcribe. The microphone recording stays on device and the text is editable before sending.
+
 Pin an additional model in a conversation and select **Allow quota backup** to let it receive that task's prompts, history, attachments and worker results. Backups are tried in pin order and stay scoped to that task. For a subscription with a backup, reported usage of 95% requests a concise checkpoint. At 98% the next call moves to the backup. Explicit HTTP 402/429 responses also trigger handover. Unknown balances, timeouts and ambiguous transport errors do not authorize a replay.
 
 Open **Model** to choose the main provider. A request keeps its original account while it runs. The next request sends the conversation to your new selection.
@@ -121,11 +127,11 @@ Messages, bookmark URLs, shared notes and script content may contain private tex
 
 ## Android device tests
 
-Ask for a plan with resource IDs from your debug application. Open **Device tests · Review plan** for a valid `mygent-android` block in the latest reply. The editor retrieves it from process memory with a single-use ticket valid for 30 seconds. Select the target and review each step locally. Every gesture requires an assertion. When a reviewed sequence from chat finishes, **Add test summary to chat draft** returns only step counts, outcome and duration to the original draft.
+Ask for a plan with resource IDs from your debug application. Open **Device tests · Review plan** for a valid `mygent-android` block in the latest reply. The editor retrieves it from process memory with a single-use ticket valid for 30 seconds. Select the target and review each step locally. Every gesture requires an assertion. Interrupted tests report partial progress. Review whether a gesture may already have run before retrying. When a reviewed sequence from chat finishes, **Add test summary to chat draft** returns only step counts, outcome and duration to the original draft.
 
 ## iOS device tests
 
-In Rune, ask for a UI test using accessibility IDs from your test app. **Device tests** and **IPA & LiveContainer** offer **Review plan** when the latest answer contains a valid `mygent-wda` block. Choose an installed test app or linked guest yourself. Review each line before starting. A tap or directional swipe must be followed by an assertion. A linked guest also needs a visible marker specific to that guest. These controls require a signed WebDriverAgent runner on loopback. Guest launches require an installed LiveContainer host. After a reviewed sequence, add a numeric summary to the original chat draft. Screen contents, identifiers and screenshots are excluded. Review the draft before sending.
+Use **Link guest without IPA** to save a shortcut to an existing LiveContainer guest and container without importing a duplicate. Forgetting a shortcut leaves the installed guest untouched. In Rune, ask for a UI test using accessibility IDs from your test app. **Device tests** and **IPA & LiveContainer** offer **Review plan** when the latest answer contains a valid `mygent-wda` block. Choose an installed test app or linked guest yourself. Review each line before starting. A tap or directional swipe must be followed by an assertion. A linked guest also needs a visible marker specific to that guest. These controls require a signed WebDriverAgent runner on loopback. Guest launches require an installed LiveContainer host. After a reviewed sequence, add a numeric summary to the original chat draft. Screen contents, identifiers and screenshots are excluded. Review the draft before sending.
 
 ## Desktop computer use
 
@@ -137,6 +143,6 @@ A single `mygent-window` block in the latest reply can be reviewed against a fre
 2. Use **Review local commands** for offline input, one command per line. Alternatively, select a vision-capable ChatGPT or API model in chat settings, describe a task and choose **Send this frame and task**. The latter sends the selected image and task to the displayed endpoint.
 3. Check the proposed actions before applying them. Each batch accepts at most eight actions and consumes the current frame ID. **Stop & close** clears the preview and terminates the active controller. A request already sent to a provider cannot be recalled.
 
-This adapts [Freefall](https://github.com/walidboulanouar/freefall)'s short feedback loop. The local worker checks focus and geometry, samples the selected window again after input and skips JPEG encoding for unchanged pixels. A repeated model plan on the same unchanged frame is blocked. Continuous voice streaming and an independent fast decision model are outside this loop.
+This adapts [Freefall](https://github.com/walidboulanouar/freefall)'s short feedback loop. The local worker checks focus and geometry, compares a coarse fingerprint of the window before a batch to reject major scene changes, samples the selected window again after input and skips JPEG encoding for unchanged pixels. Small content changes can escape this check. A repeated model plan on the same unchanged frame is blocked. Continuous voice streaming and an independent fast decision model are outside this loop.
 
 Use `node tools/test-rune-control.mjs` from the repository root with Pillow available to exercise the loopback path on a synthetic window. The ignored Rust library test `direct_pipe` exercises the direct path with MYGENT_PYTHON set. Neither sends real OS input.

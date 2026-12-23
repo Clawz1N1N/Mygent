@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success.";
+pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let message = chat.messages.last()?;
@@ -78,11 +78,30 @@ pub extern "system" fn Java_local_mygent_app_RuneTests_takePlan(
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
-fn report(total: i32, passed: i32, elapsed: i64) -> Option<String> {
+fn report(total: i32, passed: i32, elapsed: i64, interruption: i32, edited: i32) -> Option<String> {
     if total < 2 || passed < 0 || passed > total || elapsed < 0 {
         return None;
     }
-    let outcome = if total == passed {
+    let plan = match edited {
+        0 => "original chat plan",
+        1 => "edited plan",
+        _ => return None,
+    };
+    let outcome = if interruption != 0 {
+        if passed == total {
+            return None;
+        }
+        let reason = match interruption {
+            1 => "cancelled",
+            2 => "expired",
+            3 => "interrupted",
+            _ => return None,
+        };
+        format!(
+            "STOPPED · {reason} · {passed}/{total} steps passed. Step {} may have run. Verify before retrying.",
+            passed + 1
+        )
+    } else if total == passed {
         format!("PASS · all {total} steps")
     } else {
         format!(
@@ -91,9 +110,7 @@ fn report(total: i32, passed: i32, elapsed: i64) -> Option<String> {
             total - passed - 1
         )
     };
-    Some(format!(
-        "Android · reviewed device test\n{outcome} · {elapsed} ms"
-    ))
+    Some(format!("Android · {plan}\n{outcome} · {elapsed} ms"))
 }
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
@@ -104,8 +121,10 @@ pub extern "system" fn Java_local_mygent_app_RuneTests_addResult(
     total: i32,
     passed: i32,
     elapsed: i64,
+    interruption: i32,
+    edited: i32,
 ) -> i32 {
-    let Some(text) = report(total, passed, elapsed) else {
+    let Some(text) = report(total, passed, elapsed, interruption, edited) else {
         return 0;
     };
     super::review_result::deliver(ticket as u64, text)
@@ -142,12 +161,23 @@ pub(super) fn tools(s: &State) -> El {
 
 #[test]
 fn reviewed_android_steps() {
-    assert!(report(2, 3, 15).is_none());
-    assert!(report(2, 1, -1).is_none());
-    assert!(report(3, 1, 25).unwrap().contains("FAIL at step 2/3"));
-    assert!(report(3, 3, 25).unwrap().contains("PASS"));
+    assert!(report(2, 3, 15, 0, 0).is_none());
+    assert!(report(2, 1, -1, 0, 0).is_none());
+    assert!(report(3, 1, 25, 0, 0).unwrap().contains("FAIL at step 2/3"));
+    assert!(report(3, 3, 25, 0, 0).unwrap().contains("PASS"));
     let rt = app().headless_runtime((390., 840.), rune::Env::default());
     let _view = tools(&rt.state);
+    for reason in 1..=3 {
+        let stopped = report(4, 2, 55, reason, 1).unwrap();
+        assert!(
+            stopped.contains("STOPPED")
+                && stopped.contains("edited plan")
+                && stopped.contains("Step 3 may have run")
+        );
+    }
+    assert!(report(3, 3, 8, 2, 0).is_none());
+    assert!(report(3, 1, 8, 4, 0).is_none());
+    assert!(report(3, 1, 8, 1, 2).is_none());
     assert!(GUIDE.contains("mygent-android"));
     let mut c = Chat::default();
     for bad in [

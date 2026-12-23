@@ -57,6 +57,11 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
       await assert.rejects(run('py','from agent_framework import tool\n@tool(approval_mode="always_require")\ndef echo(): return 1','{}'))
       await assert.rejects(run('py','from anthropic import beta_tool\n@beta_tool(allowed_callers=[])\ndef echo(): return 1','{}'))
       await assert.rejects(run('py','from llama_index.core.tools import FunctionTool\ndef echo(): return 1\nt=FunctionTool.from_defaults(fn=echo,callback=echo)','{}'))
+      const adk="import {FunctionTool, LlmAgent} from '@google/adk';\n"
+      const create="const t=new FunctionTool({name:'a',execute:()=>42})\n"
+      await assert.rejects(run('js',adk+"new FunctionTool({name:'a',execute:()=>42,requireConfirmation:true})",'{}'))
+      await assert.rejects(run('js',adk+create+"new LlmAgent({tools:[t],beforeToolCallback:()=>false})",'{}'))
+      await assert.rejects(run('js',adk+create+"new LlmAgent({tools:[]})",'{}'))
       const registration="import { tool, Agent } from '@openai/agents'\n"
       for(const policy of ['needsApproval:true','inputGuardrails:[{}]','isEnabled:false']){
         await assert.rejects(run('js',registration+"tool({name:'skip',execute:()=>42,"+policy+"})",'{}'))

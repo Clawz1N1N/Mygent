@@ -66,6 +66,33 @@ final class GuestKitTests: XCTestCase {
         return file
     }
 
+    func testInstalledShortcutsNeedNoIPAAndRespectContainerIdentity() async throws {
+        let dir = try scratch()
+        let root = dir.appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let alice = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Alice"))
+        let bob = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Bob"))
+        let first = try await library.linkInstalled(alice)
+        let second = try await library.linkInstalled(bob)
+        let repeated = try await library.linkInstalled(alice)
+        XCTAssertEqual(first, repeated)
+        XCTAssertNotEqual(first, second)
+        let reopened = GuestLibrary(root: root)
+        let profiles = try await reopened.profiles()
+        XCTAssertTrue(profiles.isEmpty)
+        let files = try FileManager.default.contentsOfDirectory(atPath: root.path)
+        XCTAssertEqual(Set(files), Set([first.uuidString + ".url", second.uuidString + ".url"]))
+        let bad = root.appendingPathComponent(UUID().uuidString + ".url")
+        try "livecontainer://livecontainer-launch?bundle-name=Demo.app&callback=abc"
+            .write(to: bad, atomically: true, encoding: .utf8)
+        let restored = try await reopened.shortcuts()
+        XCTAssertEqual(restored.map(\.target), [alice, bob])
+        try await reopened.forgetShortcut(first)
+        try await reopened.forgetShortcut(first)
+        let remaining = try await library.shortcuts()
+        XCTAssertEqual(remaining.map(\.target), [bob])
+    }
+
     func testLiveContainerLinkStaysWithItsOwnProfile() async throws {
         let dir = try scratch()
         let root = dir.appendingPathComponent("library")

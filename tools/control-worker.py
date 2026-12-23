@@ -374,6 +374,15 @@ class Session:
         require(self.desktop.foreground(self.target) and self.desktop.bounds(self.target) == self.rect,
                 "Focus or window geometry changed. Refresh the frame.")
 
+    @staticmethod
+    def scene(image):
+        # Fingerprint 16 × 12 tiles with four samples per tile. Ignore low
+        # colour bits to tolerate small changes. Do not retain a second image.
+        thumb = image.resize((32, 24), Image.Resampling.NEAREST).tobytes()
+        samples = thumb.translate(bytes(i & 0xf0 for i in range(256)))
+        return tuple(hash(samples[p:p+6] + samples[p+96:p+102])
+                     for y in range(0, 24, 2) for p in range(y*96, (y+1)*96, 6))
+
     def frame(self, key, reuse=False, settle=False):
         target = self.targets[key]
         require(self.target is None or self.target == target)
@@ -390,15 +399,20 @@ class Session:
                 "Unsupported window size.")
         # A changed preview can return immediately. A slow repaint gets a
         # short, bounded backoff. Retain no raw pixels between requests.
-        deadline = time.monotonic() + .220
-        for delay in (0, .016, .032, .064):
-            if delay:
-                if not settle or time.monotonic() + delay >= deadline:
+        started = time.monotonic()
+        deadline = started + .220
+        for offset in (0, .016, .048, .112):
+            if offset:
+                now = time.monotonic()
+                if not settle or now >= deadline:
                     break
-                time.sleep(delay)
+                # Charge capture and scaling time against the repaint delay.
+                if now < started + offset:
+                    time.sleep(started + offset - now)
                 self.guard()
             image = self.desktop.capture(target, w, h)
             self.guard()
+            self.scene_id = self.scene(image)
             image.thumbnail((1600, 1200), Image.Resampling.BILINEAR)
             signature = (self.rect, image.size, hashlib.sha256(image.tobytes()).digest())
             if not reuse or signature != self.signature:
@@ -414,7 +428,15 @@ class Session:
     def act(self, actions):
         require(not self.preview_only, "Read-only window check.")
         self.focus()
+        self.guard()
         x, y, w, h = self.rect
+        # Window identity and bounds survive navigation. Check once per batch
+        # after refocus without JPEG encoding or another model request.
+        current = self.scene(self.desktop.capture(self.target, w, h))
+        self.guard()
+        if sum(a != b for a, b in zip(current, self.scene_id)) * 6 >= len(current):
+            self.rect = None
+            raise Refused("Window contents changed. Refresh and review before acting.")
         next_action = 0
         for a in actions:
             # Pace start-to-start, accounting for time spent inside OS calls.

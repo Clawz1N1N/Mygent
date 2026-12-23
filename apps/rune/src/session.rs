@@ -315,7 +315,14 @@ pub fn with_tools(
     // overflow. Never move old user text or tool results to the system role.
     let history = &chat.messages[..chat.messages.len() - 1];
     let cost = |m: &Message| m.content.len() + 40;
-    let truncated = history.iter().map(cost).sum::<usize>() > limit - used;
+    // Optional rolling context keeps the opening exchange and two most recent
+    // completed turns. Only the request changes. Stored transcripts stay intact.
+    let floor = if chat.compact_history && history.len() > 6 {
+        history.len() - 4
+    } else {
+        0
+    };
+    let truncated = floor > 0 || history.iter().map(cost).sum::<usize>() > limit - used;
     let mut opening = Vec::new();
     if truncated {
         let note = "\nEarlier turns are omitted. The first exchange may be excerpted. Current corrections take precedence. Recover missing details before acting.";
@@ -339,7 +346,7 @@ pub fn with_tools(
         }
     }
     let mut first = history.len();
-    while first >= opening.len() + 2 {
+    while first >= opening.len().max(floor) + 2 {
         let pair = history[first - 2..first].iter().map(cost).sum::<usize>();
         if used + pair > limit {
             break;
