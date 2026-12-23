@@ -21,15 +21,16 @@ final class FreefallPlan {
             "scrollUp", "scrollDown", "scrollLeft", "scrollRight");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     record Step(String operation, String id) {
-        boolean observes() { return List.of("focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
+        boolean observes() { return List.of("ready", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
         String label() { return operation + " " + id; }
     }
 
     private final List<Step> steps = new ArrayList<>();
     private final StringBuilder times = new StringBuilder();
     private int index, interval;
-    private long start, missingSince = -1;
-    private int missingWindow = -1;
+    private long start, stableSince = -1;
+    private int stableWindow = -1;
+    private String stableBounds;
     private boolean stopped;
     // Stable numeric codes for the Rune JNI boundary. No app IDs leave the activity.
     static final int CANCELLED = 1, EXPIRED = 2, INTERRUPTED = 3;
@@ -101,19 +102,28 @@ final class FreefallPlan {
 
     // Positive delay for a read or next step, zero on completion, -1 on failure.
     int observe(boolean success, long now, int window) {
+        return observe(success, now, window, null);
+    }
+
+    int observe(boolean success, long now, int window, String bounds) {
         if (interval == 0 || stopped || now < start) throw new IllegalStateException();
         long elapsed = now - start;
-        if (step().operation().equals("gone")) {
+        boolean ready = step().operation().equals("ready");
+        int timeout = ready ? 10000 : 2500;
+        if (ready || step().operation().equals("gone")) {
             // A transition can temporarily remove a whole subtree. Require a
             // second observation after a quiet interval in the same window.
-            if (!success || window < 0) missingSince = -1;
-            else if (missingSince < 0 || window != missingWindow) missingSince = now;
-            missingWindow = window;
-            success = missingSince >= 0 && now - missingSince >= 96;
+            if (!success || window < 0 || (ready && bounds == null)) stableSince = -1;
+            else if (stableSince < 0 || window != stableWindow ||
+                    (ready && !bounds.equals(stableBounds))) stableSince = now;
+            stableBounds = bounds;
+            stableWindow = window;
+            success = stableSince >= 0 && now - stableSince >= 96;
         }
-        if (step().observes() && elapsed > 2500) success = false;
-        if (!success && step().observes() && elapsed < 2500) {
-            int delay = Math.min(interval, (int)(2500 - elapsed));
+        if (step().observes() && elapsed > timeout) success = false;
+        if (!success && step().observes() && elapsed < timeout) {
+            int delay = Math.min(interval, (int)(timeout - elapsed));
+            if (stableSince >= 0) delay = Math.min(delay, (int)(96 - (now - stableSince)));
             interval = Math.min(interval * 2, 128);
             return delay;
         }
@@ -123,7 +133,7 @@ final class FreefallPlan {
         stopped = !success || index == steps.size();
         if (stopped) { duration = now - began; return success ? 0 : -1; }
         start = now;
-        missingSince = -1;
+        stableSince = -1;
         interval = 16;
         return interval;
     }

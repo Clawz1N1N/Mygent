@@ -1,5 +1,13 @@
 [
   {
+    "lang": "js",
+    "file": "opencode-plugin.ts",
+    "source": "import { type Plugin, tool } from '@opencode-ai/plugin'\nexport const Numbers: Plugin = async () => ({tool:{ twice: tool({args:{x:tool.schema.number().int()},execute({x}){return String(x*2)}}), upper:tool({args:{s:tool.schema.string()},execute({s}){return s.toUpperCase()}}) }})",
+    "params": {"name":"twice","arguments":{"x":21}},
+    "bad": {"name":"twice","arguments":{"x":1.5}},
+    "out": "42"
+  },
+  {
     "lang": "py",
     "file": "agent.py",
     "url": "https://raw.githubusercontent.com/google/adk-python/636c3bc77bfd780ed293912286ab8435b07842eb/contributing/samples/live/parallel_tools_agent/agent.py",

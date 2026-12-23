@@ -35,9 +35,22 @@ async function javascript(module,source,input,validate){
   // object-style tool({execute}) interface. There is no dynamic import bridge.
   const pi=/\bpi\.registerTool\s*\(/.test(source)
   let adk=false,iface=false
-  const names=[]
+  const names=[],factories=[]
+  let opencode=false
   const body=source.split('\n').map(line=>{
     const key=line.replace(/[\s;'"]/g,'')
+    if(/^import(?:type\{Plugin\}|\{(?:type)?Plugin(?:,tool)?\}|\{tool,(?:type)?Plugin\})from@opencode-ai\/plugin$/.test(key)){
+      opencode=true
+      return ''
+    }
+    if(opencode){
+      const plugin=line.match(/^\s*export const ([A-Za-z_$]\w*)\s*:\s*Plugin\s*=(.*)$/)
+      if(plugin){
+        factories.push(plugin[1])
+        return 'const '+plugin[1]+' ='+plugin[2]
+      }
+      if(/^\s*export default async\b/.test(line))factories.push('module.exports')
+    }
     if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain|ai)$/.test(key))return ''
     if(/^import\{(?:Agent,tool|tool,Agent|tool)\}from@openai\/agents(?:-core)?$/.test(key))
       return sdkAdapter+'tool=__mgSdkTool;const Agent=__mgAgent;'
@@ -66,7 +79,7 @@ async function javascript(module,source,input,validate){
     return line.replace(/^\s*export default /,'module.exports = ').replace(/^\s*export /,'')
   }).join('\n')
   const script=toolAdapter+body+'\n;'+names.map(n=>'module.exports.'+n+'='+n+';').join('')+
-    '__mgInvoke('+JSON.stringify(input)+','+pi+')'
+    '__mgInvoke('+JSON.stringify(input)+','+pi+',['+factories.join(',')+'])'
   let e
   const env={host_interrupt:()=>0,host_get_timezone_offset:()=>0,host_promise_rejection:denied,
     host_call:denied,host_module_load:denied,host_module_normalize:denied}

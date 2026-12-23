@@ -23,6 +23,7 @@ private struct LabError: LocalizedError {
 @MainActor
 final class WebDriverAgentPlugin {
     private let lease = RunnerLease()
+    private(set) var guestHistory = GuestTestHistory()
     private var busy = false
     private var background = UIBackgroundTaskIdentifier.invalid
     private var work: Task<Void, Never>?
@@ -95,7 +96,16 @@ final class WebDriverAgentPlugin {
                     reply(["error": "Unable to reserve time to complete the test."], nil)
                     return
                 }
-                do { reply(try await step.execute(lease: self.lease), nil) }
+                do {
+                    let result = try await step.execute(lease: self.lease)
+                    if result["verifiedGuest"] as? Bool == true, let target = step.guestTest {
+                        self.guestHistory.record(target)
+                    }
+                    reply(result, nil)
+                }
+                catch is CleanupError {
+                    reply(["canRecover": true, "error": "Session cleanup unconfirmed. Review the interrupted session before retrying. No steps will be replayed."], nil)
+                }
                 catch is CancellationError { reply(["cancelled": true, "message": "Check stopped."], nil) }
                 catch let error as LabError { reply(["error": error.reason], nil) }
                 catch {
@@ -122,6 +132,8 @@ private actor RunnerLease {
     func owns(_ id: String) -> Bool { owned == id }
 }
 
+private struct CleanupError: Error {}
+
 private struct WDAStep {
     let action: String
     let bundle: String
@@ -131,7 +143,7 @@ private struct WDAStep {
     let direction: String
     let expected: String
     let review: String
-    private let guestTest: GuestRunnerTarget?
+    let guestTest: GuestRunnerTarget?
     private(set) var checkID: String? = nil
     private var checks = [(element: String, expect: String)]()
 
@@ -146,7 +158,7 @@ private struct WDAStep {
         // A web request cannot supply a launch URL. The target is a typed
         // value from the native IPA library and never comes from JSON.
         if let linkedGuest {
-            guard (action == "batch" || action == "capture"), bundle != guest,
+            guard ["batch", "capture", "verifyGuest"].contains(action), bundle != guest,
                   let target = GuestRunnerTarget(guest: linkedGuest, host: bundle, marker: element) else {
                 throw LabError("Check the LiveContainer host ID and enter an exact guest-only marker.")
             }
@@ -165,6 +177,10 @@ private struct WDAStep {
         var heading = "Launch or activate \(bundle).\n"
         if let linkedGuest {
             heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\n"
+            if action == "verifyGuest" {
+                review = heading + "Wait for the unique visible marker \(element)? No screenshots or gestures."
+                return
+            }
             heading += action == "capture" ? "Verify guest marker \(element) before and after capture.\n"
                 : "Verify visible guest marker \(element) at launch, immediately before each gesture and when confirming assertions.\n"
         }
@@ -407,6 +423,9 @@ private struct WDAStep {
                         try await Task.sleep(for: .milliseconds(interval))
                         interval = min(320, interval * 2)
                     }
+                    if action == "verifyGuest" {
+                        return ["verifiedGuest": true, "message": "Host active and guest marker visible. Review your test sequence. The target will be checked again before running."]
+                    }
                     if action == "capture" {
                         return try await capture {
                             guard try await inspect((guestTest.marker, "visible")) else {
@@ -509,7 +528,7 @@ private struct WDAStep {
             _ = try? await call(base + "/wda/apps/activate", ["bundleId": guest])
         }
         do { try await Task { try await releaseSession(id) }.value }
-        catch { throw LabError("Could not end the session. Inspect the result, then choose Check runner to recover.") }
+        catch { throw CleanupError() }
         return try result.get()
     }
 

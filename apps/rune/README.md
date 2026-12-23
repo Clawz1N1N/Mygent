@@ -105,7 +105,7 @@ Enable **English work** in the composer before sending. The selected model first
 
 ## Browser
 
-**Browser** opens a local home screen with three search engines, saved HTTPS bookmarks and up to eight tabs. Only explicit bookmarks and display preferences are saved by Rune. The system web engine maintains its own site data. URLs in bookmarks can contain private query parameters.
+**Browser** opens a local home screen with three search engines, saved HTTPS bookmarks and a scrollable tab switcher without a fixed tab cap. Use the arrows to cycle through open tabs or page through the bookmark bar. Desktop and iOS embedded views offer **Find** with forward and reverse search where the web engine supports it. The query runs in the current page context and clears on navigation. Avoid entering secrets as search terms. Only explicit bookmarks and display preferences are saved by Rune. The system web engine maintains its own site data. URLs in bookmarks can contain private query parameters.
 
 Windows uses WebView2, macOS and iOS use WKWebView, and Linux X11 needs WebKitGTK and GTK 3. The embedded engine starts on navigation. **Share & plan** sends a task, visible page excerpt and control labels to the selected model. A site can include sensitive information in displayed text. Review it before sharing. The last step shows input, output and cached tokens, with estimates marked. **Apply once** validates the proposed action against the current tab. Sign-in and secure fields need manual input.
 
@@ -133,9 +133,15 @@ Messages, bookmark URLs, shared notes and script content may contain private tex
 
 ## Android device tests
 
+Use `ready resourceId` before tapping a control that appears during a transition. It waits up to ten seconds for the enabled, visible, clickable control to keep its position in the same window for at least 96 ms.
+
+
 Ask for a plan with resource IDs from your debug application. Open **Device tests · Review plan** for a valid `mygent-android` block in the latest reply. The editor retrieves it from process memory with a single-use ticket valid for 30 seconds. Select the target and review each step locally. Every gesture requires an assertion. Interrupted tests report partial progress. Review whether a gesture may already have run before retrying. When a reviewed sequence from chat finishes, **Add test summary to chat draft** returns only step counts, outcome and duration to the original draft.
 
 ## iOS device tests
+
+From the IPA library, choose **Test guest in LiveContainer** and **Launch and verify guest**. The loopback WDA session verifies a unique visible guest marker before interaction. Successful host and marker choices are held in memory per guest and data folder. If ending the runner session fails, recover that session before retrying any gestures.
+
 
 Use **Link guest without IPA** to save a shortcut to an existing LiveContainer guest and container without importing a duplicate. Forgetting a shortcut leaves the installed guest untouched. In Rune, ask for a UI test using accessibility IDs from your test app. **Device tests** and **IPA & LiveContainer** offer **Review plan** when the latest answer contains a valid `mygent-wda` block. Choose an installed test app or linked guest yourself. Review each line before starting. A tap or directional swipe must be followed by an assertion. A linked guest also needs a visible marker specific to that guest. These controls require a signed WebDriverAgent runner on loopback. Guest launches require an installed LiveContainer host. After a reviewed sequence, add a numeric summary to the original chat draft. Screen contents, identifiers and screenshots are excluded. Review the draft before sending.
 

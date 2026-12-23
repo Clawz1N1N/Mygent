@@ -60,6 +60,7 @@ public enum RunnerGesture: String, Sendable, CaseIterable {
 /// Native WDA tests always launch a linked guest in a named, signed host.
 /// The marker is an accessibility ID chosen by the tester, not proof of identity.
 public struct GuestRunnerTarget: Sendable {
+    public let host: String
     public let marker: String
     public let launchURL: URL
 
@@ -74,7 +75,25 @@ public struct GuestRunnerTarget: Sendable {
               host.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil,
               marker.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil,
               let link = guest.url else { return nil }
+        self.host = host
         self.marker = marker
         self.launchURL = link
+    }
+}
+
+/// Remember only successful preflights, scoped to the exact guest and data folder.
+/// This cache never authorizes an action or replaces live marker checks.
+public struct GuestTestHistory {
+    private var targets = [URL: GuestRunnerTarget]()
+
+    public init() {}
+
+    public mutating func record(_ target: GuestRunnerTarget) {
+        targets[target.launchURL] = target
+    }
+
+    public func target(for guest: GuestLaunch) -> GuestRunnerTarget? {
+        guard let url = guest.url else { return nil }
+        return targets[url]
     }
 }

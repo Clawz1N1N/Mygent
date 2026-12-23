@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 #[derive(Default)]
 pub(super) struct Guide {
     pub goal: TextEdit,
+    pub find_open: bool,
+    pub query: TextEdit,
+    pub find_generation: u64,
+    pub find_status: &'static str,
     epoch: u64,
     busy: bool,
     proposal: Option<(String, Value)>,
@@ -13,9 +17,28 @@ pub(super) struct Guide {
     usage: String,
 }
 impl Guide {
+    pub fn clear_find(&mut self) {
+        self.find_generation += 1;
+        self.find_open = false;
+        self.find_status = "";
+        self.query = Default::default();
+    }
+    pub fn find_script(&mut self, url: &str, back: bool) -> Option<String> {
+        if !self.find_open || self.query.text.is_empty() {
+            return None;
+        }
+        let query = serde_json::to_string(&self.query.text).ok()?;
+        let url = serde_json::to_string(url).ok()?;
+        self.find_generation += 1;
+        self.find_status = "Searching…";
+        Some(format!(
+            "location.href==={url} && typeof window.find==='function' ? window.find({query},false,{back},true,false,false,false) : null"
+        ))
+    }
     pub fn reset(&mut self) {
         *self = Self {
             epoch: self.epoch + 1,
+            find_generation: self.find_generation + 1,
             ..Default::default()
         };
     }
@@ -333,6 +356,23 @@ pub(super) fn panel(s: &State, tab: &Tab) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn search_is_local_and_clears_on_navigation() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let b = &mut rt.state.browser;
+        b.add();
+        b.navigate("https://example.org");
+        let t = &mut b.tabs[0];
+        t.guide.find_open = true;
+        t.guide.query = TextEdit::new("Test \"quoted\"");
+        let cmd = t.guide.find_script(&t.url, false).unwrap();
+        assert!(cmd.contains(r#"Test \"quoted\""#));
+        let epoch = t.guide.find_generation;
+        b.navigate("https://other.test");
+        let t = &b.tabs[0];
+        assert!(!t.guide.find_open && t.guide.query.text.is_empty());
+        assert_ne!(epoch, t.guide.find_generation);
+    }
     #[test]
     fn cancellation_and_navigation_invalidate_queued_actions() {
         let mut rt = app().headless_runtime((390., 840.), rune::Env::default());

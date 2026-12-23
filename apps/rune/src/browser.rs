@@ -28,6 +28,8 @@ pub struct Browser {
     pub open: bool,
     pub prefs: Preferences,
     address: TextEdit,
+    choosing: bool,
+    bar_start: usize,
     tabs: Vec<Tab>,
     #[cfg(target_os = "linux")]
     pump: Option<std::sync::mpsc::Sender<()>>,
@@ -118,10 +120,6 @@ impl Browser {
         self.tabs.get(self.active)
     }
     fn add(&mut self) {
-        if self.tabs.len() >= 8 {
-            self.status = "Close a tab before opening another.".into();
-            return;
-        }
         self.next += 1;
         self.tabs.push(Tab {
             id: self.next,
@@ -159,8 +157,12 @@ impl Browser {
         self.select(self.tabs.len() - 1)
     }
     fn select(&mut self, index: usize) {
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        self.choosing = false;
         self.active = index;
-        self.address = TextEdit::new(self.tabs[index].url.clone());
+        self.address = TextEdit::new(tab.url.clone());
         self.status.clear()
     }
     fn remove(&mut self) {
@@ -194,6 +196,7 @@ impl Browser {
             target_os = "linux"
         ))]
         {
+            tab.guide.clear_find();
             tab.guide.cancel();
             if checked(&tab.url).map(|u| u.origin()) != checked(&url).map(|u| u.origin()) {
                 tab.guide.goal = Default::default()
@@ -387,6 +390,7 @@ mod desktop {
                                 return;
                             }
                             tab.loaded = false;
+                            tab.guide.clear_find();
                             tab.guide.cancel();
                             if checked(&tab.url).map(|u| u.origin())
                                 != checked(&url).map(|u| u.origin())
@@ -431,6 +435,40 @@ mod desktop {
             }
             Ok(())
         }
+        fn find_page(&mut self, back: bool) {
+            let b = &mut self.browser;
+            let Some(tab) = b.tabs.get_mut(b.active) else {
+                return;
+            };
+            let Some(web) = tab.web.as_ref() else { return };
+            let Some(js) = tab.guide.find_script(&tab.url, back) else {
+                return;
+            };
+            let id = tab.id;
+            let generation = tab.guide.find_generation;
+            let handle = self.handle.clone();
+            if web
+                .evaluate_script_with_callback(&js, move |raw| {
+                    handle.update(move |s, _| {
+                        if let Some(t) = s
+                            .browser
+                            .tabs
+                            .iter_mut()
+                            .find(|t| t.id == id && t.guide.find_generation == generation)
+                        {
+                            t.guide.find_status = match raw.trim() {
+                                "true" => "Match selected",
+                                "false" => "No match",
+                                _ => "Find unavailable on this page",
+                            };
+                        }
+                    });
+                })
+                .is_err()
+            {
+                tab.guide.find_status = "Cannot search this page";
+            }
+        }
         fn page_action(&mut self, action: &str) {
             let Some(web) = self.browser.tab().and_then(|t| t.web.as_ref()) else {
                 return;
@@ -446,8 +484,8 @@ mod desktop {
         }
     }
     pub(super) fn nav(s: &State) -> El {
-        row()
-            .gap(6.)
+        let mut nav = row()
+            .gap(4.)
             .child(button("site-back", "Back", false, s.dark, |s| {
                 s.page_action("back")
             }))
@@ -456,7 +494,65 @@ mod desktop {
             }))
             .child(button("site-reload", "Reload", false, s.dark, |s| {
                 s.page_action("reload")
-            }))
+            }));
+        let Some(t) = s.browser.tab().filter(|t| t.loaded) else {
+            return nav;
+        };
+        nav = nav.child(button(
+            "site-find",
+            "Find",
+            t.guide.find_open,
+            s.dark,
+            |s| {
+                let b = &mut s.browser;
+                let g = &mut b.tabs[b.active].guide;
+                if g.find_open {
+                    g.clear_find()
+                } else {
+                    g.find_open = true
+                }
+            },
+        ));
+        if !t.guide.find_open {
+            return nav;
+        }
+        let theme = tok::theme(s.dark);
+        col()
+            .gap(4.)
+            .child(nav)
+            .child(
+                row()
+                    .w_full()
+                    .gap(4.)
+                    .child(
+                        text_input(&t.guide.query, type_::BODY)
+                            .key("page-query")
+                            .grow(1.)
+                            .min_w(0.)
+                            .h(36.)
+                            .color(theme.text)
+                            .placeholder("Find on page", theme.text_secondary)
+                            .on_edit(|s: &mut State| {
+                                let b = &mut s.browser;
+                                let g = &mut b.tabs[b.active].guide;
+                                g.find_generation += 1;
+                                g.find_status = "";
+                                &mut g.query
+                            })
+                            .on_submit(|s: &mut State, _| s.find_page(false)),
+                    )
+                    .child(button("match-prev", "Prev", false, s.dark, |s| {
+                        s.find_page(true)
+                    }))
+                    .child(button("match-next", "Next", false, s.dark, |s| {
+                        s.find_page(false)
+                    })),
+            )
+            .child(
+                text(t.guide.find_status)
+                    .color(theme.text_secondary)
+                    .font(type_::LABEL),
+            )
     }
 }
 
@@ -520,21 +616,39 @@ pub fn view(s: &State, small: bool) -> El {
     let t = tok::theme(s.dark);
     let Some(tab) = b.tab() else { return el() };
     let label = |v: &str| text(v.to_owned()).wrap().color(t.text);
-    let mut tabs = row().w_full().gap(6.).items_center();
-    for (i, tab) in b.tabs.iter().enumerate() {
-        let title = if small || b.tabs.len() > 3 {
-            format!("{}", i + 1)
-        } else {
-            short(&tab.url).chars().take(16).collect()
-        };
-        tabs = tabs.child(button(
-            &format!("site-tab-{i}"),
-            &title,
-            i == b.active,
-            s.dark,
-            move |s| s.browser.select(i),
-        ))
+    let count = b.tabs.len();
+    let mut tabs = row().w_full().gap(5.).items_center();
+    if count > 1 {
+        tabs = tabs
+            .child(button("site-prev-tab", "‹", false, s.dark, |s| {
+                let b = &mut s.browser;
+                b.select(if b.active == 0 {
+                    b.tabs.len() - 1
+                } else {
+                    b.active - 1
+                })
+            }))
+            .child(button("site-next-tab", "›", false, s.dark, |s| {
+                let b = &mut s.browser;
+                b.select((b.active + 1) % b.tabs.len())
+            }));
     }
+    let title = short(&tab.url);
+    tabs = tabs.child(button(
+        "site-tabs",
+        &format!(
+            "{}/{} · {}",
+            b.active + 1,
+            count,
+            title
+                .chars()
+                .take(if small { 14 } else { 48 })
+                .collect::<String>()
+        ),
+        b.choosing,
+        s.dark,
+        |s| s.browser.choosing ^= true,
+    ));
     let mut body = col()
         .h_full()
         .grow(1.)
@@ -557,35 +671,65 @@ pub fn view(s: &State, small: bool) -> El {
                     s.browser.remove()
                 })),
         )
-        .child(
-            row()
-                .w_full()
-                .h(40.)
+        .child(tabs);
+    if b.choosing {
+        let mut pages = col().w_full().gap(5.);
+        for (i, page) in b.tabs.iter().enumerate() {
+            let id = page.id;
+            let title = if page.url.is_empty() {
+                "New tab"
+            } else {
+                page.url.as_str()
+            };
+            pages = pages.child(button(
+                &format!("site-tab-{id}"),
+                &format!(
+                    "{} · {}",
+                    i + 1,
+                    title
+                        .chars()
+                        .take(if small { 28 } else { 80 })
+                        .collect::<String>()
+                ),
+                i == b.active,
+                s.dark,
+                move |s| {
+                    if let Some(idx) = s.browser.tabs.iter().position(|t| t.id == id) {
+                        s.browser.select(idx)
+                    }
+                },
+            ));
+        }
+        return body.child(
+            col()
+                .grow(1.)
+                .min_h(0.)
                 .scroll(ScrollSpec::default())
-                .child(tabs),
-        )
-        .child(
-            row()
-                .w_full()
-                .gap(6.)
-                .items_center()
-                .child(button("site-home", "Home", false, s.dark, |s| {
-                    s.browser.home()
-                }))
-                .child(
-                    text_input(&b.address, type_::BODY)
-                        .key("site-url")
-                        .label("Address or search")
-                        .placeholder("Search or HTTPS address", t.text_secondary)
-                        .grow(1.)
-                        .min_w(0.)
-                        .h(40.)
-                        .color(t.text)
-                        .on_edit(|s: &mut State| &mut s.browser.address)
-                        .on_submit(|s: &mut State, _| s.browse()),
-                )
-                .child(button("site-go", "Go", true, s.dark, State::browse)),
+                .child(pages),
         );
+    }
+    body = body.child(
+        row()
+            .w_full()
+            .gap(6.)
+            .items_center()
+            .child(button("site-home", "Home", false, s.dark, |s| {
+                s.browser.home()
+            }))
+            .child(
+                text_input(&b.address, type_::BODY)
+                    .key("site-url")
+                    .label("Address or search")
+                    .placeholder("Search or HTTPS address", t.text_secondary)
+                    .grow(1.)
+                    .min_w(0.)
+                    .h(40.)
+                    .color(t.text)
+                    .on_edit(|s: &mut State| &mut s.browser.address)
+                    .on_submit(|s: &mut State, _| s.browse()),
+            )
+            .child(button("site-go", "Go", true, s.dark, State::browse)),
+    );
     if !b.status.is_empty() {
         body = body.child(label(&b.status))
     }
@@ -677,14 +821,28 @@ pub fn view(s: &State, small: bool) -> El {
             ),
     );
     if b.prefs.always && !b.prefs.bookmarks.is_empty() {
+        let size = if small { 1 } else { 3 };
+        let total = b.prefs.bookmarks.len();
+        let start = b.bar_start.min(total - 1);
         let mut links = row().gap(6.);
-        for (i, url) in b
-            .prefs
-            .bookmarks
-            .iter()
-            .enumerate()
-            .take(if small { 2 } else { 5 })
-        {
+        if total > size {
+            links = links
+                .child(button("bar-prev", "‹", false, s.dark, move |s| {
+                    s.browser.bar_start = if start == 0 {
+                        (total - 1) / size * size
+                    } else {
+                        start.saturating_sub(size)
+                    }
+                }))
+                .child(button("bar-next", "›", false, s.dark, move |s| {
+                    s.browser.bar_start = if start + size >= total {
+                        0
+                    } else {
+                        start + size
+                    }
+                }));
+        }
+        for (i, url) in b.prefs.bookmarks.iter().enumerate().skip(start).take(size) {
             links = links.child(button(
                 &format!("bar{i}"),
                 &short(url).chars().take(12).collect::<String>(),
@@ -767,7 +925,8 @@ mod tests {
         for _ in 0..10 {
             b.add()
         }
-        assert_eq!(b.tabs.len(), 8);
+        assert_eq!(b.tabs.len(), 11);
+        assert_eq!(b.active, 10);
     }
     #[test]
     fn browser_home_has_navigation_on_phone_and_desktop() {
@@ -776,6 +935,24 @@ mod tests {
             rt.state.open_browser();
             rt.frame(0.);
             assert!(rt.find("site-go").is_some());
+            for _ in 0..21 {
+                rt.state.browser.add()
+            }
+            rt.state.browser.choosing = true;
+            rt.invalidate();
+            rt.frame(0.1);
+            assert!(rt.find("site-tab-22").is_some());
+            rt.state.browser.select(0);
+            assert!(!rt.state.browser.choosing);
+            rt.state.browser.prefs.always = true;
+            rt.state.browser.prefs.bookmarks = (0..10)
+                .map(|n| format!("https://example.org/{n}"))
+                .collect();
+            rt.state.browser.bar_start = 9;
+            rt.state.browser.navigate("https://example.org");
+            rt.invalidate();
+            rt.frame(0.2);
+            assert!(rt.find("bar9").is_some());
         }
     }
 }

@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
+pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. Use ready before tapping a control that loads asynchronously. It waits up to 10 seconds for a visible, enabled, clickable control with stable bounds in the same window. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let message = chat.messages.last()?;
@@ -40,7 +40,7 @@ fn proposal(chat: &Chat) -> Option<&str> {
             return None;
         }
         need_check = match op {
-            "editable" | "focused" | "empty" => false,
+            "editable" | "focused" | "empty" | "ready" => false,
             "fillSample" if previous == Some(("empty", id)) => true,
             "matchesSample" if previous == Some(("fillSample", id)) => false,
             "tap" | "longPress" | "forward" | "backward" | "scrollUp" | "scrollDown"
@@ -207,7 +207,7 @@ fn reviewed_android_steps() {
         }];
         assert!(proposal(&c).is_none());
     }
-    let script = "focused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nscrollDown list\r\nvisible login\r\ntap login\r\ngone login";
+    let script = "focused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nscrollDown list\r\nready login\r\ntap login\r\ngone login";
     c.messages[0].content = format!("Review\r\n```mygent-android\r\n{script}\r\n```");
     assert_eq!(proposal(&c), Some(script));
     c.pending = true;

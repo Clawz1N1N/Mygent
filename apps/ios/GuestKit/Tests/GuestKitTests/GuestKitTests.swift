@@ -4,6 +4,19 @@ import ZIPFoundation
 @testable import GuestKit
 
 final class GuestKitTests: XCTestCase {
+    func testVerifiedTargetCannotCrossGuestOrDataFolder() throws {
+        let guest = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Work"))
+        let target = try XCTUnwrap(GuestRunnerTarget(guest: guest, host: "org.example.Host", marker: "demo.ready"))
+        var history = GuestTestHistory()
+        XCTAssertNil(history.target(for: guest))
+        history.record(target)
+        XCTAssertEqual(history.target(for: guest)?.host, "org.example.Host")
+        XCTAssertEqual(history.target(for: guest)?.marker, "demo.ready")
+        XCTAssertNil(history.target(for: try XCTUnwrap(GuestLaunch(name: "Demo.app"))))
+        XCTAssertNil(history.target(for: try XCTUnwrap(GuestLaunch(name: "Other.app", container: "Work"))))
+        XCTAssertNil(GuestTestHistory().target(for: guest))
+    }
+
     func testGuestRunnerTargetsAreLocalAndRequireVisibleMarkerIDs() throws {
         let guest = try XCTUnwrap(GuestLaunch(name: "Test Guest.app", container: "Debug-2"))
         let host = "org.example.LiveContainer"

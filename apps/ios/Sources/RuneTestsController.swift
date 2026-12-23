@@ -23,6 +23,7 @@ final class RuneTestsController: UIViewController {
     private let reviewToken: UInt64
     private let originalPlan: String
     private var shareResult: (() -> Bool)?
+    private let verifyGuest = UIButton(configuration: .bordered())
     private let guestPreview = UIButton(configuration: .bordered())
     private let run = UIButton(configuration: .filled())
     private let stop = UIButton(configuration: .bordered())
@@ -94,6 +95,11 @@ final class RuneTestsController: UIViewController {
             element.placeholder = "Guest-only visible accessibility ID"
             element.accessibilityLabel = element.placeholder
             result.text = "Use a signed WDA runner with your own guest. Enter the host bundle ID from your signing profile, not the guest ID."
+            if let previous = runner.guestHistory.target(for: target) {
+                bundle.text = previous.host
+                element.text = previous.marker
+                result.text = "Loaded the last verified host and marker for this guest and data folder. Review both before testing."
+            }
             help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible throughout the test, including after navigation.\n" + (help.text ?? "")
         }
         if !script.text.isEmpty {
@@ -137,13 +143,15 @@ final class RuneTestsController: UIViewController {
             UIAccessibility.post(notification: .announcement, argument: feedback)
         }
         addReport.isHidden = true
+        verifyGuest.isHidden = linkedGuest == nil
+        command(verifyGuest, "Launch and verify guest") { $0.submit("verifyGuest") }
         guestPreview.isHidden = linkedGuest == nil
         command(guestPreview, "Review guest preview") { $0.submit("capture") }
         command(run, "Review test") { $0.submit($0.mode) }
         command(stop, "Stop active test") { $0.runner.cancelLocal() }
         command(clear, "Clear preview") { $0.clearPreview() }
         for view in [result, addReport, ping, recovery, bundle, tool, element, expected, direction,
-                     sample, help, guestPreview, script, run, stop, clear, preview] as [UIView] {
+                     sample, help, verifyGuest, guestPreview, script, run, stop, clear, preview] as [UIView] {
             stack.addArrangedSubview(view)
         }
         recovery.isHidden = true
@@ -207,7 +215,7 @@ final class RuneTestsController: UIViewController {
         let changed = originalPlan.isEmpty || script.text != originalPlan
         setPending(true)
         result.text = "Waiting for local review and runner response…"
-        runner.handle(fields, from: self, linkedGuest: (action == "batch" || action == "capture") ? linkedGuest : nil) { [weak self] value, error in
+        runner.handle(fields, from: self, linkedGuest: ["batch", "capture", "verifyGuest"].contains(action) ? linkedGuest : nil) { [weak self] value, error in
             guard let self else { return }
             setPending(false)
             let data = value as? [String: Any]
@@ -250,6 +258,7 @@ final class RuneTestsController: UIViewController {
         script.isEditable = !busy
         direction.isEnabled = !busy
         run.isEnabled = !busy
+        verifyGuest.isEnabled = !busy
         guestPreview.isEnabled = !busy
         ping.isEnabled = !busy
         tool.isEnabled = !busy

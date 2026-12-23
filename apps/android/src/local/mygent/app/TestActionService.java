@@ -323,6 +323,7 @@ public final class TestActionService extends AccessibilityService {
     }
 
     private int observedWindow;
+    private String observedBounds;
 
     private void scheduleRead(Runnable read, int delay) {
         if (pendingRead != null) main.removeCallbacks(pendingRead);
@@ -342,9 +343,10 @@ public final class TestActionService extends AccessibilityService {
             if (!label.contentEquals(description.getText())) description.setText(label);
             resource = target + ":id/" + step.id();
             operation = step.operation();
+            observedBounds = null;
             boolean ok = perform();
             if (expired()) { stopSequence("Test expired.", FreefallPlan.EXPIRED); return; }
-            int delay = plan.observe(ok, SystemClock.elapsedRealtime(), observedWindow);
+            int delay = plan.observe(ok, SystemClock.elapsedRealtime(), observedWindow, observedBounds);
             if (delay <= 0) {
                 String summary = (delay == 0 ? "PASS" : "FAIL") + " · " + progress + " · " + plan.times() + " ms";
                 finishAction(summary);
@@ -404,6 +406,7 @@ public final class TestActionService extends AccessibilityService {
             return false;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null && plan != null && plan.step().observes()) return false;
         if (root == null || !target.equals(root.getPackageName())) {
             if (plan != null) throw new IllegalStateException();
             return false;
@@ -430,6 +433,13 @@ public final class TestActionService extends AccessibilityService {
             AccessibilityNodeInfo active = getRootInActiveWindow();
             boolean matches = switch (operation) {
                 case "visible" -> true;
+                case "ready" -> {
+                    android.graphics.Rect rect = new android.graphics.Rect();
+                    node.getBoundsInScreen(rect);
+                    observedWindow = root.getWindowId();
+                    observedBounds = rect.flattenToString();
+                    yield !rect.isEmpty() && node.isEnabled() && node.isClickable();
+                }
                 case "focused" -> node.isFocused();
                 case "editable" -> normalText(node);
                 case "empty" -> emptyField(node);

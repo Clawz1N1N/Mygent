@@ -42,6 +42,8 @@ public final class RuneBrowser extends Activity {
     private void dismissFind() {
         findBar.setVisibility(View.GONE);
         web.clearMatches();
+        query.setText("");
+        count.setText("");
         query.clearFocus();
         getSystemService(android.view.inputmethod.InputMethodManager.class)
                 .hideSoftInputFromWindow(query.getWindowToken(), 0);
@@ -57,7 +59,7 @@ public final class RuneBrowser extends Activity {
         query.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         query.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         query.setHint("Find on page");
-        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        query.setImeOptions(EditorInfo.IME_ACTION_SEARCH | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         query.setOnEditorActionListener((field, action, event) -> {
             if (action != EditorInfo.IME_ACTION_SEARCH) return false;
             find();
@@ -76,7 +78,7 @@ public final class RuneBrowser extends Activity {
         findBar.addView(controls);
         root.addView(findBar);
         web.setFindListener((i, n, done) -> {
-            if (done) count.setText(n == 0 ? "No results" : (i + 1) + " / " + n);
+            if (done && findBar.getVisibility() == View.VISIBLE && query.length() > 0) count.setText(n == 0 ? "No results" : (i + 1) + " / " + n);
         });
     }
 

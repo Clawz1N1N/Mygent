@@ -82,9 +82,20 @@ async function __mgPi(register,arg){
   const result=await spec.execute("mygent",spec.parameters.parse(args))
   return __mgContent(result)
 }
-async function __mgInvoke(arg,pi){
+async function __mgInvoke(arg,pi,factories=[]){
   const p=module.exports
   if(pi)return __mgPi(p,arg)
+  if(factories.length){
+    for(const factory of factories){
+      const hooks=await factory(Object.freeze({}))
+      if(!__mgRecord(hooks?.tool)||Object.keys(hooks).some(k=>k!=="tool"))throw Error("Only standalone OpenCode tools are supported")
+      for(const [name,spec] of Object.entries(hooks.tool)){
+        if(typeof spec?.execute!=="function")throw Error("Invalid OpenCode tool")
+        __mgRegister(name,spec)
+      }
+    }
+    if(!__mgTools.size)throw Error("Missing OpenCode tools")
+  }
   if(__mgTools.size){
     const [cmd,args]=__mgSelect(__mgTools,arg)
     return cmd.execute(args)

@@ -345,6 +345,8 @@ impl Vm {
         let pi = src.contains("pi.registerTool(");
         let mut code = adapter("toolAdapter").to_owned();
         let mut exports = String::new();
+        let mut opencode = false;
+        let mut factories = Vec::new();
         let mut adk = false;
         let mut interface = false;
         for line in src.lines() {
@@ -352,6 +354,16 @@ impl Vm {
             if normalized.starts_with("import") {
                 let key = line.replace([' ', '\t', ';', '"', '\''], "");
                 match key.as_str() {
+                    "importtype{Plugin}from@opencode-ai/plugin"
+                    | "import{Plugin}from@opencode-ai/plugin"
+                    | "import{typePlugin}from@opencode-ai/plugin"
+                    | "import{typePlugin,tool}from@opencode-ai/plugin"
+                    | "import{Plugin,tool}from@opencode-ai/plugin"
+                    | "import{tool,Plugin}from@opencode-ai/plugin"
+                    | "import{tool,typePlugin}from@opencode-ai/plugin" => {
+                        opencode = true;
+                        continue;
+                    }
                     "import{tool}from@opencode-ai/plugin"
                     | "import{tool}from@opencode-ai/plugin/tool"
                     | "import{tool}from@langchain/core/tools"
@@ -473,6 +485,9 @@ impl Vm {
             }
             if let Some(body) = normalized.strip_prefix("export default ") {
                 code.push_str("module.exports = ");
+                if opencode && body.starts_with("async") {
+                    factories.push("module.exports");
+                }
                 if pi {
                     code.push_str(
                         &body
@@ -487,6 +502,19 @@ impl Vm {
                     body.strip_prefix("const ").and_then(|v| v.split_once('='))
                 {
                     let name = name.trim();
+                    if opencode
+                        && let Some((id, ty)) = name.split_once(':')
+                        && ty.trim() == "Plugin"
+                        && !id.trim().is_empty()
+                        && id
+                            .trim()
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
+                    {
+                        factories.push(id.trim());
+                        code.push_str(&format!("const {id}={rhs}\n"));
+                        continue;
+                    }
                     if !name.is_empty()
                         && name
                             .bytes()
@@ -503,8 +531,9 @@ impl Vm {
             code.push('\n')
         }
         code.push_str(&format!(
-            ";{exports}__mgInvoke({},{pi})",
-            serde_json::json!(input)
+            ";{exports}__mgInvoke({},{pi},[{}])",
+            serde_json::json!(input),
+            factories.join(",")
         ));
         self.call("_initialize", &[])?;
         if self.call("qjs_init", &[])? != 0 {

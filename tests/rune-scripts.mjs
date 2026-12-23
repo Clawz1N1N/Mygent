@@ -32,7 +32,7 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
-        if(c.url){
+        if(c.file){
           const installed=await page.evaluate(async ([source,name,args])=>{
             const {inspect,install,isolated,setEnabled}=await import('./plugins.js')
             const pkg=await inspect(new File([source],name))
@@ -45,6 +45,8 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
           assert.deepEqual(installed,{runtime:c.lang==='js'?'QuickJS':'MicroPython',out:c.out,disabled:true})
         }
       }
+      await assert.rejects(run('js',`import type { Plugin } from '@opencode-ai/plugin'
+export const Hooks: Plugin = async () => ({event:async()=>{},tool:{echo:tool({args:{},execute(){return 'ignored'}})}})`, '{}'))
       await assert.rejects(run('py','from pydantic_ai import Agent\na=Agent()\n@a.tool_plain(requires_approval=True)\ndef restricted(): return 1','{}'))
       await assert.rejects(run('py','from google.adk import Agent\ndef restricted(): return 1\na=Agent(name="a",tools=[restricted],before_tool_callback=restricted)','{}'))
       const strands='from strands import tool\n@tool(name="echo",description="Read back")\ndef echo(value): return value'
