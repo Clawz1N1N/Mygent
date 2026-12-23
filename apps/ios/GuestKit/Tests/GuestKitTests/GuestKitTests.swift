@@ -15,6 +15,17 @@ final class GuestKitTests: XCTestCase {
         XCTAssertTrue(target.needsConfirmation(element: target.marker, expect: "unique"))
         XCTAssertFalse(target.needsConfirmation(element: target.marker, expect: "visible"))
         XCTAssertFalse(target.needsConfirmation(element: "save", expect: "tap"))
+        XCTAssertEqual(RunnerGesture.allCases.compactMap { $0.direction }, ["up", "down", "left", "right"])
+        for gesture in RunnerGesture.allCases {
+            let op = gesture.rawValue
+            XCTAssertFalse(target.needsConfirmation(element: "list", expect: op))
+            XCTAssertTrue(RunnerGesture.allowed(op, next: "visible", batch: true))
+            XCTAssertFalse(RunnerGesture.allowed(op, next: "visible", batch: false))
+            XCTAssertFalse(RunnerGesture.allowed(op, next: nil, batch: true))
+            for next in RunnerGesture.allCases {
+                XCTAssertFalse(RunnerGesture.allowed(op, next: next.rawValue, batch: true))
+            }
+        }
         for id in ["", " ", "one\ntwo", "abc\u{202e}def", String(repeating: "x", count: 129)] {
             XCTAssertNil(GuestRunnerTarget(guest: guest, host: host, marker: id))
         }

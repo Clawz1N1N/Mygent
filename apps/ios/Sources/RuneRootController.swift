@@ -1,11 +1,50 @@
 #if MYGENT_RUNE
 import UIKit
 
+// Called by Rune. Copy the borrowed buffer before returning to Rust.
+@_cdecl("mygent_review_device")
+public func mygentReviewDevice(_ library: Int32, _ bytes: UnsafePointer<UInt8>?, _ length: UInt) {
+    guard library == 0 || library == 1, length <= 16384 else { return }
+    var text = ""
+    if length > 0 {
+        guard let bytes, let value = String(bytes: UnsafeBufferPointer(start: bytes, count: Int(length)), encoding: .utf8) else { return }
+        text = value
+    }
+    DispatchQueue.main.async { [text] in
+        RuneRootController.visible?.review(library: library == 1, plan: text)
+    }
+}
+
 /// Own the Rust view for the lifetime of this navigation stack. Returning from
 /// a lab or the existing workspace never replaces an active Rune conversation.
 @MainActor
 final class RuneRootController: UIViewController {
     private let runner = WebDriverAgentPlugin()
+
+    fileprivate static weak var visible: RuneRootController?
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        Self.visible = self
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        if Self.visible === self { Self.visible = nil }
+        super.viewWillDisappear(animated)
+    }
+
+    fileprivate func review(library: Bool, plan: String) {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil,
+              navigationController?.topViewController === self else { return }
+        if library {
+            let host = GuestLibraryController()
+            host.testRunner = runner
+            host.suggestedPlan = plan
+            present(UINavigationController(rootViewController: host), animated: true)
+        } else {
+            navigationController?.pushViewController(RuneTestsController(runner: runner, suggestedPlan: plan), animated: true)
+        }
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -14,14 +53,10 @@ final class RuneRootController: UIViewController {
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [
                 UIAction(title: "Device tests · WebDriverAgent") { [weak self] _ in
-                    guard let self else { return }
-                    navigationController?.pushViewController(RuneTestsController(runner: runner), animated: true)
+                    self?.review(library: false, plan: "")
                 },
                 UIAction(title: "IPA library and LiveContainer") { [weak self] _ in
-                    guard let self, presentedViewController == nil else { return }
-                    let library = GuestLibraryController()
-                    library.testRunner = runner
-                    present(UINavigationController(rootViewController: library), animated: true)
+                    self?.review(library: true, plan: "")
                 },
                 UIAction(title: "Workspace and device tests") { [weak self] _ in self?.openWorkspace() }
             ]))

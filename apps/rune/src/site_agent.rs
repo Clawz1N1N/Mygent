@@ -13,6 +13,12 @@ pub(super) struct Guide {
     usage: String,
 }
 impl Guide {
+    pub fn reset(&mut self) {
+        *self = Self {
+            epoch: self.epoch + 1,
+            ..Default::default()
+        };
+    }
     pub fn cancel(&mut self) {
         self.epoch += 1;
         self.busy = false;
@@ -120,6 +126,13 @@ fn active(s: &mut State, id: u64, epoch: u64) -> Option<&mut Tab> {
 }
 impl State {
     fn site_step(&mut self, approve: bool) {
+        if self.blocked(self.active, self.provider, &self.accounts.id(self.provider)) {
+            if let Some(tab) = self.browser.tabs.get_mut(self.browser.active) {
+                tab.guide.cancel();
+                tab.guide.note = "This account is disabled in this chat.".into();
+            }
+            return;
+        }
         let handle = self.handle.clone();
         let route = team::Route {
             provider: self.provider,
@@ -182,6 +195,11 @@ impl State {
         route: team::Route,
         raw: String,
     ) {
+        let changed = self.provider != route.provider
+            || self.accounts.id(self.provider) != route.profile
+            || self.model.text != route.model
+            || self.endpoint != route.base
+            || self.blocked(self.active, route.provider, &route.profile);
         let s = self;
         let Some(tab) = active(s, id, epoch) else {
             return;
@@ -195,6 +213,11 @@ impl State {
                 "The control changed or the tab is unavailable. Review the page."
             }
             .into();
+            return;
+        }
+        if changed {
+            g.cancel();
+            g.note = "Account changed. Request a fresh observation.".into();
             return;
         }
         let Some(view) = Observation::parse(&raw) else {
@@ -321,8 +344,14 @@ mod tests {
         t.guide.proposal = Some(("Select".into(), json!({"action":"click"})));
         let id = t.id;
         let epoch = t.guide.epoch;
-        t.guide.cancel();
+        s.reset_automation();
         assert!(active(s, id, epoch).is_none());
+        s.provider = Provider::Api;
+        s.chats[0]
+            .excluded_accounts
+            .push(State::account_key(&s.endpoint, Provider::Api, ""));
+        s.site_step(false);
+        assert!(s.browser.tabs[0].guide.note.contains("disabled"));
         assert!(s.browser.tabs[0].guide.proposal.is_none());
         s.browser.navigate("another.test");
         assert!(s.browser.tabs[0].guide.goal.text.is_empty());

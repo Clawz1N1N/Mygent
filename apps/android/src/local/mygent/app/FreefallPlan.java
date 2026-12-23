@@ -16,7 +16,8 @@ final class FreefallPlan {
         return due < scheduled ? (int) (due - now) : -1;
     }
 
-    private static final List<String> mutations = List.of("tap", "forward", "backward", "longPress");
+    private static final List<String> mutations = List.of("tap", "forward", "backward", "longPress",
+            "scrollUp", "scrollDown", "scrollLeft", "scrollRight");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     record Step(String operation, String id) {
         boolean observes() { return assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }

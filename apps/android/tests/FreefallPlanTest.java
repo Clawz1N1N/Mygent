@@ -20,6 +20,16 @@ public final class FreefallPlanTest {
         for (String text : new String[]{null, "", "tap ok", "tap a\ntap b\nenabled c", "enabled a\ntap b",
                 "tap a\nenabled A:b", "tap a\ntext b", "tap x\n\nenabled y", "enabled a\n".repeat(2000),
                 "enabled a\nenabled " + "a".repeat(81)}) invalid(text);
+        for (String direction : new String[]{"scrollUp","scrollDown","scrollLeft","scrollRight"}) {
+            String step = direction+" list";
+            invalid(step);
+            invalid(step+"\ntap button\nenabled next");
+            FreefallPlan scroll = new FreefallPlan(step+"\nvisible next");
+            scroll.begin(0);
+            check(!scroll.step().observes());
+            check(scroll.observe(false, 1, 5) == -1);
+            stopped(scroll);
+        }
         String extended = "tap save\nenabled saved\n".repeat(50);
         invalid(extended + "tap final");
         FreefallPlan large = new FreefallPlan(extended);

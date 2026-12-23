@@ -121,7 +121,7 @@ export function androidSteps(text, allowed) {
     const observes = ['visible','enabled','disabled','checked','unchecked','selected','gone'].includes(op)
     if (op === 'gone' && !seen.has(id)) invalid()
     seen.add(id)
-    if (!observes && (needsCheck || !['tap','forward','backward','longPress'].includes(op))) invalid()
+    if (!observes && (needsCheck || !['tap','forward','backward','longPress','scrollUp','scrollDown','scrollLeft','scrollRight'].includes(op))) invalid()
     needsCheck = !observes
     return op+' '+id
   })
@@ -336,7 +336,7 @@ export function mountMobile(root) {
     }
     const batch = append(test,'details')
     append(batch,'summary','Freefall · Run a sequence')
-    append(batch,'p','Use at least two lines. Keep within the 16 KiB bridge budget and 30-second session. Follow each tap, longPress, forward or backward with visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only for an ID seen earlier. Only checks can retry.')
+    append(batch,'p','Use at least two lines. Keep within the 16 KiB bridge budget and 30-second session. Follow each tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight with visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only for an ID seen earlier. Only checks can retry.')
     const steps = append(append(batch,'label','Action and resource ID per line'),'textarea')
     steps.rows = 5
     steps.maxLength = 16 * 1024
@@ -424,7 +424,7 @@ export function mountMobile(root) {
       if (!confirm('Send the displayed screenshot, test goal and these view IDs to '+new URL(account.baseUrl).host+' · '+account.model+'?\n'+allowed.join(', ')+'\nMake sure the image contains no personal information. No backup provider will receive it.')) return
       const before = {id:viewId.value,op:op.value,sample:sample.value,multiple:multiple.checked,steps:steps.value}
       const instruction = before.multiple
-        ? 'Draft a UI test for a debug app. Use the shortest sufficient sequence within a 30-second session, at least two plain lines, each exactly an operation, a space and an ID from allowed. Follow every tap, longPress, forward or backward with a check using visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only to verify removal of an ID seen earlier in the same test. Return none if unsure. '
+        ? 'Draft a UI test for a debug app. Use the shortest sufficient sequence within a 30-second session, at least two plain lines, each exactly an operation, a space and an ID from allowed. Follow every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight with a check using visible, enabled, disabled, checked, unchecked, selected or gone. Use gone only to verify removal of an ID seen earlier in the same test. Return none if unsure. '
         : 'Suggest one UI test action for a debug app. Use exactly one allowed view ID. Return only a JSON object with viewId (exact string from allowed) and operation (tap, forward or backward). '+(before.sample?'You can also choose text. The user supplies all test input locally. ':'')
       const entries = []
       const controller = session = new AbortController()

@@ -41,16 +41,32 @@ public struct GuestLaunch: Equatable, Sendable {
     }
 }
 
+/// Element-scoped actions can only run once, followed by an observation.
+public enum RunnerGesture: String, Sendable, CaseIterable {
+    case tap, swipeUp, swipeDown, swipeLeft, swipeRight
+
+    public var direction: String? {
+        self == .tap ? nil : String(rawValue.dropFirst(5)).lowercased()
+    }
+
+    public static func allowed(_ operation: String, next: String?, batch: Bool) -> Bool {
+        let states = ["unique", "visible", "enabled", "disabled", "selected", "absent"]
+        if states.contains(operation) { return true }
+        guard batch, Self(rawValue: operation) != nil, let next else { return false }
+        return states.contains(next)
+    }
+}
+
 /// Native WDA tests always launch a linked guest in a named, signed host.
 /// The marker is an accessibility ID chosen by the tester, not proof of identity.
 public struct GuestRunnerTarget: Sendable {
     public let marker: String
     public let launchURL: URL
 
-    /// A tap has its own preflight and mandatory postcondition. Only a visible
+    /// A gesture has its own preflight and mandatory postcondition. Only a visible
     /// assertion on this exact marker already proved continued guest presence.
     public func needsConfirmation(element: String, expect: String) -> Bool {
-        expect != "tap" && !(element == marker && expect == "visible")
+        RunnerGesture(rawValue: expect) == nil && !(element == marker && expect == "visible")
     }
 
     public init?(guest: GuestLaunch, host: String, marker: String) {

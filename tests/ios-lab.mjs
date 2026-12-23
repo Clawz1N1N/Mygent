@@ -130,6 +130,22 @@ test('A WDA batch uses one target session, repeats only observations and reports
   await run({op:'end'})
 })
 
+test('Reviewed element swipe runs once and must be followed by a read-only check',async()=>{
+  const {run,calls,state}=fixture()
+  const swipe={...tap,expect:'swipeLeft'}
+  for(const checks of [[swipe,tap,visible],[tap,swipe,visible],[visible,swipe],[{...swipe,expect:'swipeOther'},visible]]){
+    await assert.rejects(run({op:'batch',checks}),/Invalid batch/)
+  }
+  await run({op:'start'})
+  await assert.rejects(run({op:'check',checks:[swipe,visible]}),/Invalid assertions/)
+  state.enabled=true
+  state.delayed=true
+  assert.deepEqual((await run({op:'batch',checks:[swipe,visible]})).passed,[true,true])
+  assert.equal(calls.filter(c=>c.endsWith('/swipe')).length,1)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,0)
+  await run({op:'end'})
+})
+
 test('Batch validates every step before starting, including checks after taps',async()=>{
   const {run,calls}=fixture()
   for(const checks of [[],[tap],[tap,tap,visible],[tap,visible,tap],Array(500).fill(visible),

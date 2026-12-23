@@ -164,7 +164,7 @@ private struct WDAStep {
         else { throw LabError("Enter the bundle ID of your own installed test app.") }
         var heading = "Launch or activate \(bundle).\n"
         if let linkedGuest {
-            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\nVerify visible guest marker \(element) at launch, immediately before each tap and when confirming assertions.\n"
+            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\nVerify visible guest marker \(element) at launch, immediately before each gesture and when confirming assertions.\n"
         }
         if action == "capture" {
             review = heading + "Capture the whole device screen, including overlays, for local preview?"
@@ -185,8 +185,7 @@ private struct WDAStep {
                 guard let name = item["element"], let expectation = item["expect"],
                       item.count == 2,
                       !batch || name.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil,
-                      ["unique", "visible", "enabled", "disabled", "selected", "absent"].contains(expectation) ||
-                        (batch && expectation == "tap" && index + 1 < list.count && list[index+1]["expect"] != "tap"),
+                      RunnerGesture.allowed(expectation, next: index + 1 < list.count ? list[index+1]["expect"] : nil, batch: batch),
                       name.utf8.count <= 128, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       name.rangeOfCharacter(from: forbidden) == nil
                 else { throw LabError("Invalid assertion.") }
@@ -196,7 +195,7 @@ private struct WDAStep {
                 labels.append("• \(expectation) · \(name)")
             }
             checkID = id
-            review = heading + (batch ? "Run once? Taps may change app data.\n" : "Run these read-only checks?\n") + labels.joined(separator: "\n")
+            review = heading + (batch ? "Run once? Gestures may change app data.\n" : "Run these read-only checks?\n") + labels.joined(separator: "\n")
             return
         }
         guard !element.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -343,19 +342,24 @@ private struct WDAStep {
                             else { throw LabError("Unexpected element state.") }
                             return value
                         }
-                        if item.expect == "tap" {
+                        if let gesture = RunnerGesture(rawValue: item.expect) {
                             if try await read("displayed"), try await read("enabled") {
                                 try await foreground()
                                 // The host bundle can remain active after a guest exits.
-                                // Resolve its marker after all checks on the tap target.
+                                // Resolve its marker after all checks on the gesture target.
                                 if let guestTest {
                                     guard try await inspect((guestTest.marker, "visible"), checked: true) else {
                                         throw LabError("Guest marker lost. Remaining actions cancelled.")
                                     }
                                 }
-                                let response = try await call(path + "click", [:])
+                                let response: JSON
+                                if let direction = gesture.direction {
+                                    response = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
+                                } else {
+                                    response = try await call(path + "click", [:])
+                                }
                                 guard response["sessionId"] as? String == id
-                                else { throw LabError("Session changed after tap. Inspect the app.") }
+                                else { throw LabError("Session changed after gesture. Inspect the app.") }
                                 ok = true
                             } else { ok = false }
                         } else {
@@ -374,7 +378,7 @@ private struct WDAStep {
                     var interval = 32
                     while !(try await inspect((guestTest.marker, "visible"))) {
                         guard ContinuousClock.now < until else {
-                            throw LabError("Guest marker not visible. No taps were sent. Check the launch in LiveContainer.")
+                            throw LabError("Guest marker not visible. No gestures were sent. Check the launch in LiveContainer.")
                         }
                         try await Task.sleep(for: .milliseconds(interval))
                         interval = min(320, interval * 2)
@@ -385,9 +389,10 @@ private struct WDAStep {
                 for item in checks {
                     let start = ContinuousClock.now
                     // Share the preceding foreground guard only for adjacent observations.
-                    var ok = try await inspect(item, checked: !passed.isEmpty && item.expect != "tap")
+                    let observes = RunnerGesture(rawValue: item.expect) == nil
+                    var ok = try await inspect(item, checked: !passed.isEmpty && observes)
                     var interval = 16
-                    while batch && !ok && item.expect != "tap" && start.duration(to: .now) < .milliseconds(2500) {
+                    while batch && !ok && observes && start.duration(to: .now) < .milliseconds(2500) {
                         try await Task.sleep(for: .milliseconds(interval))
                         if start.duration(to: .now) >= .milliseconds(2500) { break }
                         interval = min(320, interval * 2)

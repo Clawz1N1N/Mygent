@@ -50,3 +50,46 @@ test('Two independent profiles: WebRTC without STUN/TURN and a real Wasm plugin'
     assert.deepEqual(errors,[])
   }finally{await browser.close()}
 })
+
+test('Rune browser bridge exchanges binary files with the web workspace over WebRTC',{skip:!url,timeout:45000},async()=>{
+  const {readFile}=await import('node:fs/promises')
+  const rust=await readFile('apps/rune/src/peer_web.rs','utf8')
+  const source=rust.split('inline_js = r#"')[1].split('"#)]')[0]
+  const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,args:['--allow-loopback-in-peer-connection']})
+  try{
+    const [a,b]=await Promise.all([browser.newPage(),browser.newPage()])
+    await Promise.all([a.goto(url),b.goto(url)])
+    await a.route('**/rune-peer-source.js',route=>route.fulfill({contentType:'text/javascript',body:source}))
+    await a.evaluate(async()=>{
+      window.events={}
+      window.bridge=await import('./rune-peer-source.js')
+      await bridge.launch('offer','',(k,v)=>events[k]=v)
+    })
+    const offer=await a.evaluate(()=>events.offer)
+    assert.ok(offer)
+    const answer=await b.evaluate(async offer=>{
+      const {Peer}=await import('./mesh.js')
+      window.peer=new Peer({status:()=>{},compare:code=>window.code=code,receiveFile:async(name,blob)=>{
+        window.received=[name,blob.size,new Uint8Array(await blob.arrayBuffer())[50000]]
+      }})
+      return peer.answer(offer)
+    },offer)
+    await a.evaluate(answer=>bridge.launch('finish',answer,null),answer)
+    await a.waitForFunction(()=>events.compare)
+    await b.waitForFunction(()=>window.code)
+    assert.equal(await a.evaluate(()=>events.compare),await b.evaluate(()=>code))
+    await a.evaluate(()=>bridge.transmit('',''))
+    await b.evaluate(()=>peer.confirm())
+    await a.waitForFunction(()=>Object.hasOwn(events,'ready'))
+    await b.waitForFunction(()=>peer.ready)
+    await Promise.all([
+      a.evaluate(()=>bridge.sendfile('тест.zip',new Uint8Array(50001).fill(241))),
+      b.evaluate(()=>peer.sendFile(new File([new Uint8Array(51000).fill(123)],'data.bin')))
+    ])
+    await a.waitForFunction(()=>events.file)
+    await b.waitForFunction(()=>window.received)
+    assert.deepEqual(await b.evaluate(()=>received),['тест.zip',50001,241])
+    assert.equal(await a.evaluate(()=>events.file),'data.bin:'+Buffer.alloc(51000,123).toString('base64'))
+    await a.evaluate(()=>bridge.disconnect())
+  }finally{await browser.close()}
+})

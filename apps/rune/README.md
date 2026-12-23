@@ -12,6 +12,8 @@ Open the model settings in the chat. The API option defaults to an OpenAI-compat
 
 ## Conversations and model selection
 
+Pin an additional model in a conversation and select **Allow quota backup** to let it receive that task's prompts, history, attachments and worker results. Backups are tried in pin order and stay scoped to that task. For a subscription with a backup, reported usage of 95% requests a concise checkpoint. At 98% the next call moves to the backup. Explicit HTTP 402/429 responses also trigger handover. Unknown balances, timeouts and ambiguous transport errors do not authorize a replay.
+
 Open **Model** to choose the main provider. A request keeps its original account while it runs. The next request sends the conversation to your new selection.
 
 - **API** accepts an OpenAI-compatible base URL and a masked session key. **Apply endpoint and key** replaces the active credential. Leave the field blank to clear it. The endpoint persists on this device. Re-enter the key after reopening. **Fetch models** uses the active endpoint. Browser connections require CORS and a compatible content security policy.
@@ -101,6 +103,8 @@ Android opens a private Mygent WebView activity in a separate process. The web t
 
 Choose a name, create an invitation and compare the pairing code on both devices using a trusted channel. After both confirmations the clients exchange names and receive subsequent renames. The displayed name is a peer-provided label. Trust the code comparison. Send a completed chat, project chats or all completed chats, then review and accept on the other side. Imports create separate chats and skip duplicates. The archive limit is 4 MiB. Settings, account secrets, draft data and local model files are excluded. Message text may contain private data.
 
+**Send file** transfers one file directly to a verified peer. Choosing it sends immediately. Native clients accept up to 4 MiB minus 194 bytes per file. Rune in the browser uses the web workspace's 5 MiB WebRTC file protocol. Check the name and size, then **Save as…** or discard. Disconnecting drops unsaved transfers. The chat model never receives file bytes. Sensitive filenames and common model formats are blocked, but check the contents yourself before sending.
+
 **Automatic sync** lasts for the current verified connection. Each device chooses what to share. The same option must be enabled at both ends. After a local save, changes are sent in both directions. The receiving client acknowledges storage. Disabling sync stops subsequent imports. Deletions stay local and an item can return on a later pairing.
 
 - **Sync all chats** shares completed text turns and project labels. Matching histories gain new turns. Divergent replies are preserved in separate conversations.
@@ -114,6 +118,10 @@ Messages, bookmark URLs, shared notes and script content may contain private tex
 - **Share selected MCP servers** sends individually approved names and eligible HTTPS addresses. Received entries stay disabled and unshared after review. Loopback addresses, sessions, tool arguments and results stay local.
 - Native Rune peers use direct TLS 1.3 with X25519MLKEM768 and a fresh certificate for the invitation. Enter a reachable local IP and port. Port 0 selects a free port. Invitations expire after five minutes. Compatible clients retry a broken connection for up to five minutes while both processes remain open. They authenticate the previously paired device before resuming selected scopes and reconciling missed changes. Manual transfers are not replayed. Disconnecting or restarting clears in-memory trust.
 - Rune web peers use the existing WebRTC implementation. Serve `mesh.js` and its dependencies alongside the page. Exchange the offer and reply privately. Temporary interruptions have a 15-second recovery window. Native TLS and WebRTC are separate transports. Firewalls and NAT may prevent a direct route.
+
+## iOS device tests
+
+In Rune, ask for a UI test using accessibility IDs from your test app. **Device tests** and **IPA & LiveContainer** offer **Review plan** when the latest answer contains a valid `mygent-wda` block. Choose an installed test app or linked guest yourself. Review each line before starting. A tap or directional swipe must be followed by an assertion. A linked guest also needs a visible marker specific to that guest. These controls require a signed WebDriverAgent runner on loopback. Guest launches require an installed LiveContainer host.
 
 ## Desktop computer use
 

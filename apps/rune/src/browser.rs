@@ -251,6 +251,22 @@ impl Browser {
     }
 }
 impl State {
+    // Never carry an approved action or a pending observation into another chat.
+    pub(super) fn reset_automation(&mut self) {
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if self.control.open {
+            self.control.close();
+        }
+        #[cfg(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux",
+            target_os = "ios"
+        ))]
+        for t in &mut self.browser.tabs {
+            t.guide.reset();
+        }
+    }
     pub fn open_browser(&mut self) {
         self.history = false;
         self.browser.open = true;

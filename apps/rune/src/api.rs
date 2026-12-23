@@ -141,6 +141,7 @@ export async function providerRequest(base,key,body){
  if(key)headers.Authorization='Bearer '+key
  if(body)headers['Content-Type']='application/json'
  const result=await fetch(url,{headers,method:body?'POST':'GET',body:body||undefined,signal:AbortSignal.timeout(body?120000:35000),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'})
+ if(result.status===402||result.status===429)throw result.status
  if(!result.ok||!result.body)throw Error()
  const reader=result.body.getReader(),dec=new TextDecoder()
  let size=0,out=''
@@ -161,7 +162,11 @@ export async function providerRequest(base,key,body){
         validate(base)?;
         let data = raw(base, key, body)
             .await
-            .map_err(|_| "API request failed. Check the endpoint, key and browser CORS policy.")?;
+            .map_err(|err| match err.as_f64() {
+                Some(402.) => "Provider returned HTTP 402",
+                Some(429.) => "Provider returned HTTP 429",
+                _ => "API request failed. Check the endpoint, key and browser CORS policy.",
+            })?;
         serde_json::from_str(&data).map_err(|_| "Invalid provider JSON.".into())
     }
     pub async fn reply(

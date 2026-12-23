@@ -238,33 +238,42 @@ impl Vm {
             .lines()
             .any(|line| line.starts_with("from claude_agent_sdk import "));
         let mut decorated = claude;
-        let body =
-            src.lines()
-                .map(|line| {
-                    let alias = match line.trim_end() {
-                        "from fastmcp import FastMCP"
-                        | "from mcp.server import FastMCP"
-                        | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
-                        "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
-                        "from agents import function_tool" => "function_tool=_mg_tool",
-                        "from strands import tool" => "tool=_mg_strands",
-                        "from crewai.tools import tool" => "tool=_mg_crew",
-                        "from semantic_kernel.functions import kernel_function" => {
-                            "kernel_function=_mg_kernel"
-                        }
-                        "from llama_index.core.tools import FunctionTool" => {
-                            "FunctionTool=_MgFunctionTool"
-                        }
-                        "from langchain_core.tools import tool"
-                        | "from langchain.tools import tool"
-                        | "from smolagents import tool" => "tool=_mg_tool",
-                        _ => return line,
-                    };
-                    decorated = true;
-                    alias
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+        let body = src
+            .lines()
+            .map(|line| {
+                let alias = match line.trim_end() {
+                    "from fastmcp import FastMCP"
+                    | "from mcp.server import FastMCP"
+                    | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
+                    "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
+                    "from agents import function_tool" => "function_tool=_mg_tool",
+                    "from strands import tool" => "tool=_mg_strands",
+                    "from google.adk.tools import FunctionTool"
+                    | "from google.adk.tools.function_tool import FunctionTool" => {
+                        "FunctionTool=_mg_adk"
+                    }
+                    "from agno.tools import tool"
+                    | "from agno.tools.decorator import tool"
+                    | "from agent_framework import tool" => "tool=_mg_sdk",
+                    "from anthropic import beta_tool" => "beta_tool=_mg_sdk",
+                    "from anthropic import async_beta_tool" => "async_beta_tool=_mg_sdk",
+                    "from crewai.tools import tool" => "tool=_mg_crew",
+                    "from semantic_kernel.functions import kernel_function" => {
+                        "kernel_function=_mg_kernel"
+                    }
+                    "from llama_index.core.tools import FunctionTool" => {
+                        "FunctionTool=_MgFunctionTool"
+                    }
+                    "from langchain_core.tools import tool"
+                    | "from langchain.tools import tool"
+                    | "from smolagents import tool" => "tool=_mg_tool",
+                    _ => return line,
+                };
+                decorated = true;
+                alias
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
         let code = if decorated {
             let setup = if claude { adapter("claudeAdapter") } else { "" };
             format!(

@@ -167,6 +167,7 @@ impl State {
         self.chats[self.active].draft = self.edit.text.clone();
         self.profile_editor = Default::default();
         self.quote = Default::default();
+        self.reset_automation();
         self.documents.close();
         self.library.close();
         self.note_editor = Default::default();
@@ -292,6 +293,8 @@ pub fn with_tools(
     let Some(current) = chat.messages.last() else {
         return Err("Empty request".into());
     };
+    #[cfg(target_os = "ios")]
+    system.push_str(super::ios_review::GUIDE);
     system.push_str(tools);
     super::library::instructions(&chat.skills, &mut system, &current.content);
     if !chat.instructions.trim().is_empty() {

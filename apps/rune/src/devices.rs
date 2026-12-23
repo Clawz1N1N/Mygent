@@ -1,6 +1,8 @@
 //! User-reviewed chat transfer. Transport payloads never deserialize into live client state.
 use super::*;
 use rune::prefs::Prefs;
+#[path = "peer_files.rs"]
+mod files;
 #[path = "peer_sync.rs"]
 mod sync;
 #[cfg(not(target_arch = "wasm32"))]
@@ -159,6 +161,7 @@ impl Default for Identity {
 pub struct Devices {
     pub open: bool,
     identity: Identity,
+    file: files::Transfer,
     mirror: sync::Mirror,
     remote: String,
     names: bool,
@@ -179,6 +182,9 @@ pub struct Devices {
     hook: Option<wasm_bindgen::closure::Closure<dyn Fn(String, String)>>,
 }
 impl Devices {
+    pub(crate) fn has_incoming(&self) -> bool {
+        !self.incoming.is_empty() || self.file.pending()
+    }
     pub(crate) fn paired(&self) -> bool {
         self.ready && self.approved
     }
@@ -198,6 +204,7 @@ impl Devices {
         self.approved = false;
         self.running = false;
         self.names = false;
+        self.file = Default::default();
         self.mirror = Default::default();
         self.remote.clear();
         self.incoming.clear();
@@ -269,6 +276,9 @@ impl Devices {
                 }
             }
             Event::Sent => self.status = "Sent. The recipient decides whether to import.".into(),
+            Event::Received(data) if data.first() == Some(&files::MAGIC) => {
+                self.received_file(data)
+            }
             Event::Received(data) => {
                 if !self.incoming.is_empty() {
                     self.status =
@@ -484,6 +494,9 @@ pub fn view(s: &State) -> El {
         }
     }
     if d.ready {
+        if d.paired() {
+            content = content.child(files::view(s));
+        }
         if d.mirror.available {
             content = content.child(sync::view(s));
         }
@@ -649,6 +662,14 @@ mod tests {
             };
             assert_eq!(received.len(), bytes.len());
             assert!(received == bytes);
+            let binary = vec![0xff; 400_001];
+            send.send(Command::Send(files::encode("пакет.zip", &binary).unwrap()))
+                .unwrap();
+            assert!(matches!(next(rx), Event::Sent));
+            let Event::Received(data) = next(peer) else {
+                panic!()
+            };
+            assert_eq!(files::unpack(&data), Some(("пакет.zip", binary.as_slice())));
         }
     }
     #[test]

@@ -42,7 +42,11 @@ export async function launch(op,text,callback){
        if(archive?.runeSync===1&&current.peer?.ready)emit('sync',JSON.stringify(archive.packet))
        else emit('in',JSON.stringify(archive))
      },
-     receiveFile:()=>emit('notice','Use the web workspace to receive files.')
+     receiveFile:async(name,blob)=>{
+       if(!current.peer?.ready||blob.size>5*1024*1024)return
+       const {b64}=await import(new URL('./backup.js',document.baseURI).href)
+       emit('file',name+':'+b64(new Uint8Array(await blob.arrayBuffer())))
+     }
    })
    emit('offer',op==='offer'?await peer.offer():await peer.answer(text))
  }catch{emit('closed')}
@@ -54,6 +58,13 @@ export async function synchronize(text){
    const packet=JSON.parse(text)
    await current.peer.sendBytes(new TextEncoder().encode(JSON.stringify({runeSync:1,packet})),1)
  }catch{if(current&&session===current)current.callback('closed','')}
+}
+export async function sendfile(name,bytes){
+ const current=session
+ try{
+   await current.peer.sendFile(new File([bytes],name))
+   if(session===current)current.callback('sent','')
+ }catch{if(session===current)current.callback('notice','File transfer failed. Check connection and file name.')}
 }
 export async function transmit(text,name){
  const current=session
@@ -68,6 +79,7 @@ export async function transmit(text,name){
 extern "C" {
     pub(super) fn disconnect();
     fn launch(op: &str, text: &str, callback: &JsValue);
+    fn sendfile(name: &str, bytes: &[u8]);
     fn transmit(text: &str, name: &str);
     fn synchronize(text: &str);
 }
@@ -76,6 +88,11 @@ pub(super) fn send(command: Command) {
         Command::Sync(data) => synchronize(std::str::from_utf8(&data).unwrap()),
         Command::Confirm => transmit("", ""),
         Command::Name(name) => transmit("", &name),
+        Command::Send(data) if data.first() == Some(&files::MAGIC) => {
+            if let Some((name, bytes)) = files::unpack(&data) {
+                sendfile(name, bytes)
+            }
+        }
         Command::Send(data) => transmit(std::str::from_utf8(&data).unwrap(), ""),
     }
 }
@@ -99,6 +116,22 @@ impl State {
                         "compare" => Event::Compare(value),
                         "ready" => Event::Ready { names: true },
                         "name" => Event::Name(value),
+                        "file" => {
+                            use base64::prelude::*;
+                            let Some((name, b64)) = value.split_once(':') else {
+                                return;
+                            };
+                            let Ok(bytes) = BASE64_STANDARD.decode(b64) else {
+                                return;
+                            };
+                            match files::encode(name, &bytes) {
+                                Ok(data) => Event::Received(data),
+                                Err(e) => {
+                                    s.devices.status = e;
+                                    return;
+                                }
+                            }
+                        }
                         "in" => Event::Received(value.into_bytes()),
                         "sent" => Event::Sent,
                         "sync-support" => Event::SupportsSync,

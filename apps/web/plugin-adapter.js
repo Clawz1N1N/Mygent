@@ -121,6 +121,11 @@ def _mg_crew(fn=None):
     return _mg_strands(fn)
 def _mg_kernel(func=None,name=None,description=None):
     return _mg_strands(func,name=name,description=description)
+def _mg_sdk(func=None,*,name=None,description=None):
+    return _mg_strands(func,name=name,description=description)
+def _mg_adk(func):
+    if not callable(func): raise TypeError()
+    return _mg_strands(func)
 class _MgFunctionTool:
     @staticmethod
     def from_defaults(fn=None,*,name=None,description=None,async_fn=None):

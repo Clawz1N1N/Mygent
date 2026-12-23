@@ -50,6 +50,10 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
       await assert.rejects(run('py',strands.replace('name="echo"','context=True'),'{"value":"no"}'))
       await assert.rejects(run('py',strands.replace('name="echo"','hooks=[]'),'{"value":"no"}'))
       await assert.rejects(run('py','from crewai.tools import tool\n@tool(max_usage_count=1)\ndef echo(): return 1','{}'))
+      await assert.rejects(run('py','from google.adk.tools import FunctionTool\ndef echo(): return 1\nt=FunctionTool(func=echo,require_confirmation=True)','{}'))
+      await assert.rejects(run('py','from agno.tools import tool\n@tool(requires_confirmation=True)\ndef echo(): return 1','{}'))
+      await assert.rejects(run('py','from agent_framework import tool\n@tool(approval_mode="always_require")\ndef echo(): return 1','{}'))
+      await assert.rejects(run('py','from anthropic import beta_tool\n@beta_tool(allowed_callers=[])\ndef echo(): return 1','{}'))
       await assert.rejects(run('py','from llama_index.core.tools import FunctionTool\ndef echo(): return 1\nt=FunctionTool.from_defaults(fn=echo,callback=echo)','{}'))
       const registration="import { tool, Agent } from '@openai/agents'\n"
       for(const policy of ['needsApproval:true','inputGuardrails:[{}]','isEnabled:false']){

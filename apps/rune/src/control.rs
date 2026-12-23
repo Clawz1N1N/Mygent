@@ -247,7 +247,7 @@ fn local_batch(raw: &str, w: u32, h: u32) -> Outcome<Vec<Value>> {
     actions(&Value::Array(batch).to_string(), w, h)
 }
 impl Panel {
-    fn close(&mut self) {
+    pub(super) fn close(&mut self) {
         if let Some(worker) = self.direct.take() {
             worker.stop()
         }
@@ -370,6 +370,15 @@ impl State {
         }
     }
     fn control_plan(&mut self) {
+        if self.provider != Provider::Api
+            || self.model.text.trim().is_empty()
+            || self.blocked(self.active, Provider::Api, "")
+        {
+            self.control.plan = None;
+            self.control.status =
+                "Select a vision API allowed in this chat. The window stayed local.".into();
+            return;
+        }
         let p = &mut self.control;
         let Some(f) = &p.frame else { return };
         if f.id.is_empty() || f.issued.elapsed() >= Duration::from_secs(30) {
@@ -533,7 +542,10 @@ pub fn view(s: &State) -> El {
                         s.dark,
                         State::local_plan,
                     ));
-                if s.provider == Provider::Api && !s.model.text.is_empty() {
+                if s.provider == Provider::Api
+                    && !s.model.text.trim().is_empty()
+                    && !s.blocked(s.active, Provider::Api, "")
+                {
                     content = content
                         .child(label(&format!("{} · {}", s.model.text, s.endpoint)))
                         .child(button(
@@ -636,7 +648,18 @@ mod tests {
         assert!(p.plan.is_none() && p.status.contains("unchanged"));
         p.apply(Event::Plan(vec![json!({"type":"key","key":"escape"})]));
         assert!(p.plan.is_some());
-        rt.state.control.close();
+        rt.state.provider = Provider::Api;
+        rt.state.model = TextEdit::new("vision");
+        rt.state.control.task = TextEdit::new("read");
+        rt.state.chats[0].excluded_accounts.push(State::account_key(
+            &rt.state.endpoint,
+            Provider::Api,
+            "",
+        ));
+        rt.state.control_plan();
+        assert!(!rt.state.control.busy && rt.state.control.plan.is_none());
+        assert!(rt.state.control.status.contains("stayed local"));
+        rt.state.reset_automation();
         assert!(rt.state.control.frame.is_none());
     }
     #[test]

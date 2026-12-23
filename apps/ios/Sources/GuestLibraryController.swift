@@ -17,6 +17,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
     private var launchTarget: GuestLaunch?
 #if MYGENT_RUNE
     var testRunner: WebDriverAgentPlugin?
+    var suggestedPlan = ""
 #endif
     private var fileTarget: UUID?
     private var expanded = false
@@ -238,7 +239,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
             if let runner = testRunner {
                 label("WebDriverAgent tests a separately installed app with this bundle ID. Verify the target before starting.")
                 _ = button("Test installed build", "library.wda") { host in
-                    let tests = RuneTestsController(runner: runner, testBundle: item.bundle)
+                    let tests = RuneTestsController(runner: runner, testBundle: item.bundle, suggestedPlan: host.suggestedPlan)
                     host.navigationController?.pushViewController(tests, animated: true)
                 }
             }
@@ -266,7 +267,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
 #if MYGENT_RUNE
             if let runner = testRunner {
                 _ = button("Test guest in LiveContainer", "library.testGuest") { host in
-                    let tests = RuneTestsController(runner: runner, linkedGuest: guest)
+                    let tests = RuneTestsController(runner: runner, linkedGuest: guest, suggestedPlan: host.suggestedPlan)
                     host.navigationController?.pushViewController(tests, animated: true)
                 }
             }

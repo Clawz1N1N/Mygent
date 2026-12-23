@@ -8,6 +8,8 @@ mod cloud;
 mod control;
 mod devices;
 mod english;
+#[cfg(any(test, target_os = "ios"))]
+mod ios_review;
 mod library;
 mod library_net;
 mod memory;
@@ -132,6 +134,7 @@ impl State {
     fn switch(&mut self, index: usize) {
         self.profile_editor = Default::default();
         self.quote = Default::default();
+        self.reset_automation();
         self.documents.close();
         self.library.close();
         self.note_editor = Default::default();
@@ -616,6 +619,8 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         s.control.open = true;
         s.history = false;
     }));
+    #[cfg(target_os = "ios")]
+    let side = side.child(ios_review::tools(s));
     #[cfg(target_os = "android")]
     let side = side.child(
         button(
@@ -649,7 +654,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     );
     let side = side.child(button(
         "devices",
-        if s.devices.incoming.is_empty() {
+        if !s.devices.has_incoming() {
             "Devices"
         } else {
             "Devices · incoming"

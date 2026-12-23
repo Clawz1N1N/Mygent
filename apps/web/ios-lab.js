@@ -43,6 +43,7 @@ const libraryIds=['library.import','library.refresh','library.details','library.
 // operation or target. Even the selector drafts live only in this modal.
 function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,scene=null){
   const choices=batch?new Map([...checks,['tap','Tap once']]):guest?guestChecks:checks
+  if(batch&&!scene)for(const dir of ['Up','Down','Left','Right'])choices.set('swipe'+dir,'Swipe '+dir.toLowerCase())
   const limit=batch?Infinity:4
   const ids=scene?.controls??(guest?guestIds:library?libraryIds:null)
   return new Promise(resolve=>{
@@ -61,7 +62,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
       batch?'Local batch · one reviewed sequence per session, up to 16 KiB. Never enter secrets.':'Agent request. Choose checks yourself. Never enter secrets.')
     const description=add(dialog,'pre',String(goal||'').slice(0,500).replace(/[\p{Cc}\p{Cf}]/gu,' '))
     description.dir='auto'
-    if(batch)add(dialog,'p','Follow each tap with a check. Mygent retries observations only and stops at the first failed check. Taps can change app data.')
+    if(batch)add(dialog,'p','Follow each gesture with a check. Mygent retries observations only and stops at the first failed check. Gestures can change app data.')
     else if(guest)add(dialog,'p','Select actions on a fresh, linked Task board. Taps change this temporary instance only. Approve the plan on the native screen. Frames stay local.')
     else add(dialog,'p','Read-only assertions. No taps, typing, screenshots or UI text. Only the outcome of each assertion can be shared after review.')
     const rows=add(dialog,'div')
@@ -110,8 +111,8 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
         return
       }
       if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||
-        expect==='tap'&&(i+1===values.length||values[i+1].expect==='tap')))){
-        info.textContent='Use at least two steps and follow every tap with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
+        !checks.has(expect)&&!checks.has(values[i+1]?.expect)))){
+        info.textContent='Use at least two steps and follow every tap'+(scene?'':' or swipe')+' with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
         return
       }
       if(batch&&new TextEncoder().encode(JSON.stringify({op:'batch',checks:values})).length>16*1024){

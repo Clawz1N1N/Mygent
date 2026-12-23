@@ -8,7 +8,7 @@ pub struct Exchange {
     content: String,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Route {
     pub provider: Provider,
     pub profile: String,
@@ -23,6 +23,8 @@ pub struct Route {
 // to this chat. Bind API models to the endpoint selected at pin time.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct Pin {
+    #[serde(default)]
+    backup: bool,
     provider: Provider,
     profile: String,
     model: String,
@@ -30,6 +32,13 @@ pub(super) struct Pin {
     base: String,
 }
 impl Pin {
+    fn matches(&self, other: &Self) -> bool {
+        self.provider == other.provider
+            && self.model == other.model
+            && self.base == other.base
+            && self.profile == other.profile
+            && self.effort == other.effort
+    }
     fn current(s: &State) -> Option<Self> {
         let p = s.provider;
         let model = s.model.text.trim();
@@ -37,6 +46,7 @@ impl Pin {
             return None;
         }
         Some(Self {
+            backup: false,
             provider: p,
             profile: s.accounts.id(p),
             model: model.into(),
@@ -95,7 +105,7 @@ pub(super) struct Pinned {
 }
 impl State {
     // Local-only identifier, never included in the model roster or sync records.
-    fn account_key(endpoint: &str, p: Provider, id: &str) -> String {
+    pub(super) fn account_key(endpoint: &str, p: Provider, id: &str) -> String {
         use sha2::{Digest, Sha256};
         let source = if p == Provider::Api {
             endpoint.trim_end_matches('/')
@@ -152,7 +162,7 @@ impl State {
             return;
         };
         let c = &mut self.chats[self.active];
-        if !c.pending && !c.pins.contains(&pin) {
+        if !c.pending && !c.pins.iter().any(|v| v.matches(&pin)) {
             c.pins.push(pin);
             c.disable_workers = false;
             self.save()
@@ -199,6 +209,13 @@ impl Route {
             }
         }
     }
+}
+
+#[path = "team_quota.rs"]
+mod quota;
+use quota::Chain;
+
+impl Chain {
     async fn ask(
         &self,
         stage: &mut super::english::Stage,
@@ -206,7 +223,7 @@ impl Route {
         mut history: Vec<Message>,
         extra: Vec<Message>,
     ) -> Result<String, String> {
-        super::session::adapt_prompt(&self.model, &mut history);
+        super::session::adapt_prompt(&self.primary().model, &mut history);
         let engine = async |messages: &[Message]| self.invoke(messages).await;
         if english {
             return stage.run(engine, history, extra).await;
@@ -215,7 +232,7 @@ impl Route {
         #[cfg(target_arch = "wasm32")]
         return stage.request(&engine, history).await;
         #[cfg(not(target_arch = "wasm32"))]
-        self.call(&history).map(|r| stage.plain(r))
+        self.invoke(&history).await.map(|r| stage.plain(r))
     }
 }
 
@@ -553,9 +570,24 @@ impl State {
             };
         if !background(move || async move {
             let mut stage = super::english::Stage::default();
-            let result = lead.ask(&mut stage, english, messages, vec![]).await;
+            let chain = Chain::new(&lead, &pins);
+            let result = chain.ask(&mut stage, english, messages, vec![]).await;
+            let promoted = chain.successor();
             handle.update(move |s, _| {
                 let c = &mut s.chats[i];
+                let (lead, lead_name, helper, helper_name) =
+                    if let Some((_, route, name)) = promoted {
+                        if let Some(a) = c.authors.last_mut() {
+                            *a = name.clone();
+                        }
+                        if helper == lead {
+                            (route.clone(), name.clone(), route, name)
+                        } else {
+                            (route, name, helper, helper_name)
+                        }
+                    } else {
+                        (lead, lead_name, helper, helper_name)
+                    };
                 let locale = stage.locale.clone();
                 stage.record(c);
                 if enabled
@@ -641,10 +673,19 @@ impl State {
             );
             let route = batch.offer.route(id);
             let request = batch.offer.worker(id, &route.model);
+            let chain = Chain::new(&route, &batch.offer.pins);
             let outgoing = request.clone();
             if !background(move || async move {
-                let result = route.invoke(&outgoing).await;
-                handle.update(move |s, _| s.worker_done(i, id, result))
+                let result = chain.invoke(&outgoing).await;
+                let promoted = chain.successor();
+                handle.update(move |s, _| {
+                    if let Some((to, _, _)) = promoted
+                        && let Some(batch) = s.chats[i].batch.as_mut()
+                    {
+                        batch.offer.tasks[id].to = to;
+                    }
+                    s.worker_done(i, id, result)
+                })
             }) {
                 batch.active -= 1;
                 batch.stopped = true;
@@ -692,7 +733,11 @@ impl State {
         let batch = c.batch.as_mut().unwrap();
         batch.active -= 1;
         let author = batch.offer.author(id);
-        if failed && (text.contains("quota exhausted") || text.contains("HTTP 429")) {
+        if failed
+            && (text.contains("quota exhausted")
+                || text.contains("HTTP 429")
+                || text.contains("HTTP 402"))
+        {
             batch.stopped = true
         }
         let log = batch.offer.resume || batch.stopped;
@@ -739,9 +784,21 @@ impl State {
                 let mut stage = super::english::Stage::default();
                 stage.locale = offer.locale.clone();
                 let english = !stage.locale.is_empty();
-                let result = offer.lead.ask(&mut stage, english, history, extra).await;
+                let chain = Chain::new(&offer.lead, &offer.pins);
+                let result = chain.ask(&mut stage, english, history, extra).await;
+                if let Some((_, route, name)) = chain.successor() {
+                    if offer.helper == offer.lead {
+                        offer.helper = route.clone();
+                        offer.helper_name = name.clone();
+                    }
+                    offer.lead = route;
+                    offer.lead_name = name;
+                }
                 handle.update(move |s, _| {
                     let c = &mut s.chats[i];
+                    if let Some(a) = c.authors.last_mut() {
+                        *a = offer.lead_name.clone();
+                    }
                     stage.record(c);
                     // Only the pinned lead's own output is eligible. Worker text
                     // and reports are never parsed here as delegation requests.
@@ -779,11 +836,9 @@ impl State {
             background(move || async move {
                 let mut stage = super::english::Stage::default();
                 stage.locale = batch.offer.locale;
+                let chain = Chain::new(&batch.offer.lead, &batch.offer.pins);
                 let result = stage
-                    .finish(
-                        &async |m: &[Message]| batch.offer.lead.invoke(m).await,
-                        answer,
-                    )
+                    .finish(&async |m: &[Message]| chain.invoke(m).await, answer)
                     .await;
                 handle.update(move |s, _| {
                     stage.record(&mut s.chats[i]);
@@ -901,7 +956,7 @@ pub fn controls(s: &State) -> El {
     if !chat.pending
         && !blocked
         && let Some(pin) = Pin::current(s)
-        && !chat.pins.contains(&pin)
+        && !chat.pins.iter().any(|v| v.matches(&pin))
     {
         out = out.child(button(
             "pin-model",
@@ -912,7 +967,7 @@ pub fn controls(s: &State) -> El {
         ));
     }
     if !chat.pins.is_empty() {
-        out=out.child(text("Additional models for this chat · select your lead before sending. Account names stay private.").wrap().color(tok::theme(s.dark).text_secondary));
+        out=out.child(text("Additional models for this chat · select your lead before sending. Account names stay private. Quota backups can receive full chat history, attachments and worker requests in pin order when quota runs low or credit runs out.").wrap().color(tok::theme(s.dark).text_secondary));
         for (idx, pin) in chat.pins.iter().enumerate() {
             let mut label = pin.label(s);
             if !pin.available(s) {
@@ -923,6 +978,25 @@ pub fn controls(s: &State) -> El {
             }
             out = out.child(text(label).wrap().color(tok::theme(s.dark).text));
             if !chat.pending {
+                out = out.child(button(
+                    &format!("backup-pin-{idx}"),
+                    if pin.backup {
+                        "Quota backup on · disable"
+                    } else {
+                        "Allow quota backup"
+                    },
+                    pin.backup,
+                    s.dark,
+                    move |s| {
+                        let c = &mut s.chats[s.active];
+                        if !c.pending
+                            && let Some(pin) = c.pins.get_mut(idx)
+                        {
+                            pin.backup = !pin.backup;
+                            s.save()
+                        }
+                    },
+                ));
                 out = out.child(button(
                     &format!("remove-pin-{idx}"),
                     "Remove from team",
@@ -975,6 +1049,9 @@ pub fn review(s: &State, offer: &Offer) -> El {
     let n = offer.tasks.len();
     let round = offer.round;
     let mut list = String::new();
+    for (_, name) in offer.pins.members.iter().filter(|(pin, _)| pin.backup) {
+        list.push_str(&format!("Approved quota backup · {name}\n"));
+    }
     for (i, task) in offer.tasks.iter().enumerate() {
         use std::fmt::Write;
         let _ = writeln!(list, "{}. {}\n{}\n", i + 1, offer.label(i), task.task);

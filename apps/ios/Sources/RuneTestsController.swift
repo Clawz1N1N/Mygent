@@ -27,12 +27,13 @@ final class RuneTestsController: UIViewController {
     private var mode = "find"
     private var pending = false
 
-    init(runner: WebDriverAgentPlugin, testBundle: String? = nil, linkedGuest: GuestLaunch? = nil) {
+    init(runner: WebDriverAgentPlugin, testBundle: String? = nil, linkedGuest: GuestLaunch? = nil, suggestedPlan: String = "") {
         self.linkedGuest = linkedGuest
         self.runner = runner
         super.init(nibName: nil, bundle: nil)
         bundle.text = testBundle
-        if linkedGuest != nil { mode = "batch" }
+        if linkedGuest != nil || !suggestedPlan.isEmpty { mode = "batch" }
+        script.text = suggestedPlan
     }
 
     required init?(coder: NSCoder) { nil }
@@ -67,7 +68,7 @@ final class RuneTestsController: UIViewController {
             label.adjustsFontForContentSizeCategory = true
         }
         result.text = "Use a dedicated, signed WebDriverAgent runner on 127.0.0.1:8100. Test your own apps only."
-        help.text = "At least two lines, 16 KiB and 21 seconds per session. Enter an operation and accessibility ID per line. Follow each tap with unique, visible, enabled, disabled, selected or absent."
+        help.text = "At least two lines, 16 KiB and 21 seconds per session. Enter an operation and accessibility ID per line. Follow each tap, swipeLeft, swipeRight, swipeUp or swipeDown with unique, visible, enabled, disabled, selected or absent."
         for (field, hint) in [(bundle, "Test app bundle ID"), (element, "Accessibility ID"),
                               (expected, "Expected enabled control ID (optional)"),
                               (sample, "Sample text only, no secrets")] {
@@ -87,6 +88,12 @@ final class RuneTestsController: UIViewController {
             element.accessibilityLabel = element.placeholder
             result.text = "Use a signed WDA runner with your own guest. Enter the host bundle ID from your signing profile, not the guest ID."
             help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible throughout the test, including after navigation.\n" + (help.text ?? "")
+        }
+        if !script.text.isEmpty {
+            let notice = UILabel()
+            notice.numberOfLines = 0
+            notice.text = "Draft from chat. Verify the target, every gesture and expected state before starting."
+            stack.addArrangedSubview(notice)
         }
         script.accessibilityLabel = "Freefall sequence"
         script.font = .preferredFont(forTextStyle: .body)

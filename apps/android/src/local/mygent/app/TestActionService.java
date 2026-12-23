@@ -439,6 +439,10 @@ public final class TestActionService extends AccessibilityService {
             case "longPress" -> action = AccessibilityNodeInfo.ACTION_LONG_CLICK;
             case "forward" -> action = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;
             case "backward" -> action = AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD;
+            case "scrollUp" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.getId();
+            case "scrollDown" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId();
+            case "scrollLeft" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId();
+            case "scrollRight" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId();
             case "text" -> {
                 int input = node.getInputType();
                 if (!node.isEditable() || (input & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT

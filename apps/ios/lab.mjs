@@ -52,11 +52,13 @@ export function runner(bundleId,send=fetch){
   return async({op,element,text,direction,checks,expected=''},signal)=>{
     check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
     const batch=op==='batch'
+    const gestures=new Set(['tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
+    const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)
     if(batch){
       check(Array.isArray(checks)&&checks.length>=2&&Buffer.byteLength(JSON.stringify({op,checks}))<=16*1024&&checks.every((item,i)=>
         typeof item?.element==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(item.element)&&Object.keys(item).length===2&&
-        (['unique','visible','enabled','disabled','selected','absent'].includes(item.expect)||
-         item.expect==='tap'&&i+1<checks.length&&checks[i+1]?.expect!=='tap')),'Invalid batch. Follow every tap with a check.')
+        (observes(item.expect)||gestures.has(item.expect)&&observes(checks[i+1]?.expect))),
+        'Invalid batch. Follow every gesture with a check.')
       const timeout=AbortSignal.timeout(16000)
       signal=signal?AbortSignal.any([signal,timeout]):timeout
     }
@@ -80,7 +82,7 @@ export function runner(bundleId,send=fetch){
     const base='/session/'+id
     if(op==='check'||batch){
       if(!batch)check(Array.isArray(checks)&&checks.length>=1&&checks.length<=4&&checks.every(item=>
-        ['unique','visible','enabled','disabled','selected','absent'].includes(item?.expect)&&typeof item.element==='string'&&
+        observes(item?.expect)&&typeof item.element==='string'&&
         item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
       const passed=[],times=[]
       async function inspect(item,checked=false){
@@ -102,12 +104,13 @@ export function runner(bundleId,send=fetch){
             check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
             return result.value
           }
-          if(item.expect==='tap'){
+          if(gestures.has(item.expect)){
             ok=await read('displayed')&&await read('enabled')
             if(ok){
               await foreground(signal)
-              const response=await call(path+'click',{},'POST',signal)
-              check(response.sessionId===id,'Session changed after tap. Inspect the app.')
+              const response=item.expect==='tap'?await call(path+'click',{},'POST',signal):
+                await call(base+'/wda/element/'+ref+'/swipe',{direction:item.expect.slice(5).toLowerCase()},'POST',signal)
+              check(response.sessionId===id,'Session changed after gesture. Inspect the app.')
             }
           }else{
             const flag=await read(item.expect==='visible'?'displayed':item.expect==='selected'?'selected':'enabled')
@@ -121,9 +124,9 @@ export function runner(bundleId,send=fetch){
         const start=performance.now()
         // Adjacent observations share one foreground guard. Taps and
         // delayed retries always acquire a fresh check.
-        let ok=await inspect(item,passed.length>0&&item.expect!=='tap')
+        let ok=await inspect(item,passed.length>0&&observes(item.expect))
         // Retry observations only. Never replay a mutation after an uncertain result.
-        for(let ms=16;batch&&!ok&&item.expect!=='tap'&&performance.now()-start<2500;ms=Math.min(ms*2,320)){
+        for(let ms=16;batch&&!ok&&observes(item.expect)&&performance.now()-start<2500;ms=Math.min(ms*2,320)){
           await delay(ms,undefined,{signal})
           if(performance.now()-start>=2500)break
           ok=await inspect(item)

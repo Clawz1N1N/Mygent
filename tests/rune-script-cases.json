@@ -1,6 +1,34 @@
 [
   {
     "lang": "py",
+    "source": "from google.adk.tools import FunctionTool\ndef twice(x: int) -> int: return x*2\nt=FunctionTool(func=twice)",
+    "params": {"x":5},
+    "bad": {"y":5},
+    "out": "10"
+  },
+  {
+    "lang": "py",
+    "source": "from agno.tools import tool\n@tool(name='triple',description='Triple x')\ndef multiply(x: int): return x*3\n@tool\ndef double(x): return x*2",
+    "params": {"name":"triple","arguments":{"x":3}},
+    "bad": {"name":"multiply","arguments":{"x":3}},
+    "out": "9"
+  },
+  {
+    "lang": "py",
+    "source": "from agent_framework import tool\n@tool(description='Count words')\nasync def count(text: str) -> int: return len(text.split())",
+    "params": {"text":"one two"},
+    "bad": {"x":1},
+    "out": "2"
+  },
+  {
+    "lang": "py",
+    "source": "from anthropic import beta_tool\nfrom anthropic import async_beta_tool\n@beta_tool\ndef double(x): return x*2\n@async_beta_tool(name='quad')\nasync def four(x): return x*4",
+    "params": {"name":"quad","arguments":{"x":5}},
+    "bad": {"name":"four","arguments":{"x":5}},
+    "out": "20"
+  },
+  {
+    "lang": "py",
     "source": "from crewai.tools import tool\n@tool('Add')\ndef add(a: int,b: int) -> int:\n    \"\"\"Sum the operands.\"\"\"\n    return a+b\n@tool\ndef twice(x: int) -> int:\n    \"\"\"Double x.\"\"\"\n    return 2*x",
     "params": {"name":"Add","arguments":{"a":7,"b":3}},
     "bad": {"name":"add","arguments":{"a":7,"b":3}},
