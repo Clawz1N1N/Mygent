@@ -1,5 +1,36 @@
 import Foundation
 
+/// Bound a cooperative runner request, even if the transport keeps delivering
+/// bytes often enough to reset its idle timeout. Never retry a timed-out action.
+@available(macOS 13, iOS 16, *)
+public enum RunnerDeadline: Error {
+    case expired
+
+    public static func run<T: Sendable>(until deadline: ContinuousClock.Instant,
+                                        operation: @escaping @Sendable () async throws -> T) async throws -> T {
+        try Task.checkCancellation()
+        guard ContinuousClock.now < deadline else { throw RunnerDeadline.expired }
+        return try await withThrowingTaskGroup(of: T.self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw RunnerDeadline.expired }
+                let result = try await operation()
+                try Task.checkCancellation()
+                guard ContinuousClock.now < deadline else { throw RunnerDeadline.expired }
+                return result
+            }
+            group.addTask {
+                try await Task.sleep(until: deadline, clock: .continuous)
+                throw RunnerDeadline.expired
+            }
+            guard let first = try await group.next() else { throw CancellationError() }
+            try Task.checkCancellation()
+            return first
+        }
+    }
+}
+
 /// Only keep the two identifiers needed to open a guest. Never replay an
 /// imported URL, which might include a callback, deep link or another action.
 public struct GuestLaunch: Equatable, Sendable {

@@ -94,6 +94,8 @@ function mygentPage(origin, snapshot, command) {
   const last = globalThis.mygentControls
   delete globalThis.mygentControls
   if (action === 'scroll') {
+    if (last?.page !== location.href || last.x !== scrollX || last.y !== scrollY)
+      return fail('The page moved. Take a fresh snapshot.')
     window.scrollBy({top:(direction === 'down' ? 1 : -1) * innerHeight * 0.8, behavior:'instant'})
     return {}
   }
@@ -122,6 +124,7 @@ function mygentPage(origin, snapshot, command) {
   const controls = []
   const refs = globalThis.mygentControls = new Map()
   const page = location.href
+  Object.assign(refs, {page, x:scrollX, y:scrollY})
   let excerpt = ''
   const nodes = document.createTreeWalker(body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {

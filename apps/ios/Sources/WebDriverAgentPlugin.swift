@@ -261,20 +261,41 @@ private struct WDAStep {
                 request.httpBody = try JSONSerialization.data(withJSONObject: body)
             }
             let limit = path.hasSuffix("/screenshot") ? 16 * 1024 * 1024 : 256 * 1024
-            let bytes: URLSession.AsyncBytes
-            let response: URLResponse
-            do { (bytes, response) = try await client.bytes(for: request) }
-            catch where path == "/status" {
+            let receive: @Sendable () async throws -> Data = { [request] in
+                let (bytes, response) = try await client.bytes(for: request)
+                let transfer = bytes.task
+                guard (response as? HTTPURLResponse)?.statusCode == 200,
+                      response.expectedContentLength <= Int64(limit) else {
+                    transfer.cancel()
+                    throw LabError("Runner rejected a step. Inspect the test before retrying.")
+                }
+                return try await withTaskCancellationHandler {
+                    var data = Data()
+                    for try await byte in bytes {
+                        guard data.count < limit else {
+                            transfer.cancel()
+                            throw LabError("Runner response too large.")
+                        }
+                        data.append(byte)
+                    }
+                    return data
+                } onCancel: { transfer.cancel() }
+            }
+            // Keep cleanup and session creation independent. A late session ID
+            // must still be recorded and released after cancellation or expiry.
+            let data: Data
+            do {
+                if delete || path == "/status" || path == "/session" {
+                    data = try await receive()
+                } else {
+                    data = try await RunnerDeadline.run(until: deadline, operation: receive)
+                }
+            } catch RunnerDeadline.expired {
+                throw LabError("Test timed out. Verify the app before retrying.")
+            } catch where Task.isCancelled {
+                throw CancellationError()
+            } catch where path == "/status" {
                 throw LabError("No WebDriverAgent response on 127.0.0.1:8100. Start the signed XCTest runner on this device, then check again.")
-            }
-            guard (response as? HTTPURLResponse)?.statusCode == 200,
-                  response.expectedContentLength <= Int64(limit) else {
-                throw LabError("Runner rejected a step. Inspect the test before retrying.")
-            }
-            var data = Data()
-            for try await byte in bytes {
-                guard data.count < limit else { throw LabError("Runner response too large.") }
-                data.append(byte)
             }
             guard let json = try JSONSerialization.jsonObject(with: data) as? JSON, json["value"] != nil,
                   (json["value"] as? JSON)?["error"] == nil else { throw LabError("Unexpected WebDriverAgent response.") }

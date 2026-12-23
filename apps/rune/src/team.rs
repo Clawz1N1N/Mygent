@@ -204,7 +204,7 @@ impl Route {
             p => super::subscription(p, &self.profile, &self.model, history, &self.effort),
         }
     }
-    async fn invoke(&self, m: &[Message]) -> Result<super::usage::Reply, String> {
+    pub(super) async fn invoke(&self, m: &[Message]) -> Result<super::usage::Reply, String> {
         #[cfg(not(target_arch = "wasm32"))]
         let start = std::time::Instant::now();
         #[cfg(target_arch = "wasm32")]

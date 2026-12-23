@@ -39,6 +39,22 @@ function call(action,params={},signal){
     window.postMessage({source:'mygent-browser',id,action,...params},location.origin)
   })
 }
+// Rune shares the extension transport. Site access is granted only by the toolbar.
+export async function runeTab(command,origin){
+  const {action,...args}=command
+  if(nativeBrowser())throw Error('Use the native browser on this device.')
+  if(['click','type','scroll','snapshot'].includes(action)){
+    const state=await call('status')
+    if(!state.open||!state.granted||state.paused||!origin||origin!==state.origin)
+      throw Error('Site access changed. Refresh and read the page again.')
+  }else if(!['open','navigate','show','hide','status','stop','pause','resume'].includes(action)){
+    throw Error('Unknown browser action.')
+  }
+  const state=await call(action,args)
+  if(action==='snapshot'&&(!state.granted||state.origin!==origin||state.paused))
+    throw Error('Site changed during observation.')
+  return state
+}
 function destination(address){
   const url=new URL(address.includes(':')?address:'https://'+address)
   if(url.username||url.password||!(url.protocol==='https:'||url.protocol==='http:'&&['127.0.0.1','localhost'].includes(url.hostname)))

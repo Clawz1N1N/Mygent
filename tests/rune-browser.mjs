@@ -27,6 +27,12 @@ test('Rune browser driver matches visible controls, refuses stale targets, and s
       const current=(await snapshot()).controls[1]
       assert.deepEqual(await driver({action:'click',target:current.id}),{})
       assert.equal(await page.title(),'clicked')
+      await snapshot()
+      await page.evaluate(()=>history.pushState({},'', '/new'))
+      assert.match((await driver({action:'scroll',direction:'down'})).error,/fresh snapshot/)
+      await snapshot()
+      assert.deepEqual(await driver({action:'scroll',direction:'down'}),{})
+      assert.match((await driver({action:'scroll',direction:'down'})).error,/fresh snapshot/)
       await page.evaluate(()=>document.querySelector('input').type='password')
       assert.match((await snapshot()).error,/manual mode/)
     }finally{await browser.close()}

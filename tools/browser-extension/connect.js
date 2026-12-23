@@ -1,10 +1,11 @@
 // Only the public web client can act as the controller. No local desktop hosts.
+const controllerPaths = ['/Mygent/', '/Mygent/index.html', '/Mygent/rune.html']
 if (window === window.top && location.origin === 'https://clawz1n1n.github.io' &&
-    ['/Mygent/', '/Mygent/index.html'].includes(location.pathname)) {
+    controllerPaths.includes(location.pathname)) {
   const api = globalThis.browser || chrome
   const origin = location.origin
   const instance = crypto.randomUUID()
-  const valid = () => location.origin === origin && ['/Mygent/', '/Mygent/index.html'].includes(location.pathname)
+  const valid = () => location.origin === origin && controllerPaths.includes(location.pathname)
   addEventListener('message', async event => {
     const data = event.data
     if (!valid() || event.source !== window || event.origin !== origin || data?.source !== 'mygent-browser' ||
@@ -50,6 +51,10 @@ if (window === window.top && location.origin === 'https://clawz1n1n.github.io' &
       return void reply({ok:true})
     }
     if (sender.id !== api.runtime.id || sender.url !== api.runtime.getURL('popup.html') || !valid()) return
+    if (location.pathname === '/Mygent/rune.html') {
+      if (request.op === 'state') return void reply({instance, rune:true, ready:false, title:'Mygent · Rune'})
+      return void reply({error:'Open Mygent Rune to manage the chat.'})
+    }
     const get = id => document.getElementById(id)
     const prompt = get('prompt'), composer = get('composer'), send = get('send')
     const ready = Boolean(prompt && send && composer && get('browser'))

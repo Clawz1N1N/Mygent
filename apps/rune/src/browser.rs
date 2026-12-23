@@ -7,6 +7,15 @@
 ))]
 #[path = "site_agent.rs"]
 mod guide;
+#[cfg(not(target_os = "android"))]
+mod observation {
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+    include!("site_observation.rs");
+}
+#[cfg(target_arch = "wasm32")]
+#[path = "web_tab.rs"]
+mod extension;
 use super::*;
 use rune::native_view::NativeView;
 use url::Url;
@@ -25,6 +34,8 @@ pub struct Preferences {
 }
 #[derive(Default)]
 pub struct Browser {
+    #[cfg(target_arch = "wasm32")]
+    extension: extension::Panel,
     pub open: bool,
     pub prefs: Preferences,
     address: TextEdit,
@@ -257,7 +268,10 @@ impl State {
     // Never carry an approved action or a pending observation into another chat.
     pub(super) fn reset_automation(&mut self) {
         #[cfg(target_arch = "wasm32")]
-        self.voice.cancel();
+        {
+            self.voice.cancel();
+            self.browser.extension.reset();
+        }
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if self.control.open {
             self.control.close();
@@ -614,6 +628,10 @@ fn site(tab: &Tab) -> El {
 pub fn view(s: &State, small: bool) -> El {
     let b = &s.browser;
     let t = tok::theme(s.dark);
+    #[cfg(target_arch = "wasm32")]
+    if b.extension.active {
+        return extension::panel(s);
+    }
     let Some(tab) = b.tab() else { return el() };
     let label = |v: &str| text(v.to_owned()).wrap().color(t.text);
     let count = b.tabs.len();
@@ -672,6 +690,16 @@ pub fn view(s: &State, small: bool) -> El {
                 })),
         )
         .child(tabs);
+    #[cfg(target_arch = "wasm32")]
+    {
+        body = body.child(button(
+            "agent-tab",
+            "Agent tab · browser extension",
+            false,
+            s.dark,
+            extension::open,
+        ));
+    }
     if b.choosing {
         let mut pages = col().w_full().gap(5.);
         for (i, page) in b.tabs.iter().enumerate() {

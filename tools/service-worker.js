@@ -42,6 +42,7 @@ self.addEventListener('fetch',event=>{
   if(r.mode==='navigate'&&[scope,scope+'index.html'].includes(url.origin+url.pathname)){
     url.href=scope+'index.html'
   }
+  if(r.mode==='navigate'&&url.origin+url.pathname===scope+'rune.html')url.search=''
   if(!urls.has(url.href))return
   event.respondWith((async()=>{
     const cache=await caches.open(version)

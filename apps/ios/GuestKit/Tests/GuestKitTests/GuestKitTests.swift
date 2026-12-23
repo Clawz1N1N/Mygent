@@ -4,6 +4,37 @@ import ZIPFoundation
 @testable import GuestKit
 
 final class GuestKitTests: XCTestCase {
+    @available(macOS 13, iOS 16, *)
+    func testRunnerDeadline() async throws {
+        let immediate = try await RunnerDeadline.run(until: .now + .seconds(5)) { 42 }
+        XCTAssertEqual(immediate, 42)
+        do {
+            try await RunnerDeadline.run(until: .now) { XCTFail("Expired gesture dispatched") }
+            XCTFail("Accepted an expired request")
+        } catch RunnerDeadline.expired {}
+        do {
+            try await RunnerDeadline.run(until: .now + .milliseconds(30)) {
+                try await Task.sleep(for: .seconds(5))
+                XCTFail("Stalled transfer was not cancelled")
+            }
+            XCTFail("Accepted a late result")
+        } catch RunnerDeadline.expired {}
+    }
+
+    @available(macOS 13, iOS 16, *)
+    func testRunnerStopCancelsPendingDeadline() async throws {
+        let work = Task {
+            try await RunnerDeadline.run(until: .now + .seconds(10)) {
+                try await Task.sleep(for: .seconds(5))
+            }
+        }
+        work.cancel()
+        do {
+            try await work.value
+            XCTFail("Stop was treated as success")
+        } catch is CancellationError {}
+    }
+
     func testPartialRunnerResultsNeverBecomeSuccessOrFailure() throws {
         func report(_ passed: [Bool], _ stopped: Bool) -> GuestRunReport? {
             GuestRunReport(planned: 2, passed: passed, times: passed.map { _ in 15 }, interrupted: stopped)

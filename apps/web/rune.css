@@ -1,0 +1,3 @@
+html,body{margin:0;height:100%;overflow:hidden;background:#19191b;color:#fafafa;font:16px system-ui,sans-serif}
+#startup{position:fixed;inset:0;z-index:1;display:grid;place-items:center;align-content:center;text-align:center;padding:1rem}
+#startup a{color:#ff946c;text-underline-offset:.2em}

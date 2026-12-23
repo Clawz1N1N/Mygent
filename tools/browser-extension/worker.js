@@ -14,7 +14,7 @@ const grantHelp = 'Show the dedicated tab, choose Allow site in the Mygent Brows
 function controller(url) {
   if (!url) return false
   const {origin, pathname} = new URL(url)
-  return origin === 'https://clawz1n1n.github.io' && ['/Mygent/', '/Mygent/index.html'].includes(pathname)
+  return origin === 'https://clawz1n1n.github.io' && ['/Mygent/', '/Mygent/index.html', '/Mygent/rune.html'].includes(pathname)
 }
 
 function destination(raw) {
@@ -60,6 +60,7 @@ async function grantTarget(tab, expected, screen=false) {
     await save(state)
     await announce(state)
     await badge(tab.id, allow ? 'ON' : 'OFF', allow ? 'Revoke Mygent access' : 'Allow Mygent access')
+    return true
   } catch {
     await badge(tab.id, '!', 'This page cannot be controlled.')
   }
@@ -74,7 +75,8 @@ async function toolbar(request) {
   try { origin = destination(tab.url).origin } catch { return {error:'Unavailable on this page.'} }
   if (request.op === 'toggle') {
     if (!request.expected || busy.has(state.owner)) return {error:'Wait for the current action, then retry.'}
-    await grantTarget(tab, request.expected, request.screen)
+    if (await grantTarget(tab, request.expected, request.screen) !== true)
+      return {error:'The page changed. Reopen the popup.'}
     const updated = await read(keyFor(state.owner))
     if (!updated || updated.target !== tab.id || updated.origin !== (request.expected.granted ? '' : request.expected.origin))
       return {error:'The page changed. Reopen the popup.'}
