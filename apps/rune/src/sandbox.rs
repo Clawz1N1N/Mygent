@@ -384,6 +384,16 @@ impl Vm {
                     | "import{tool}from@langchain/core/tools"
                     | "import{tool}fromlangchain"
                     | "import{tool}fromai" => continue,
+                    "import{tool}from@anthropic-ai/claude-agent-sdk"
+                    | "import{tool,createSdkMcpServer}from@anthropic-ai/claude-agent-sdk"
+                    | "import{createSdkMcpServer,tool}from@anthropic-ai/claude-agent-sdk" => {
+                        code.push_str(&format!(
+                            "const __mgClaudeServerRequired={};",
+                            key.contains("createSdkMcpServer")
+                        ));
+                        code.push_str(adapter("claudeJsAdapter"));
+                        continue;
+                    }
                     "import{FunctionTool}from@google/adk"
                     | "import{FunctionTool,LlmAgent}from@google/adk"
                     | "import{LlmAgent,FunctionTool}from@google/adk"
@@ -678,6 +688,7 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
     // budget for isolated interpreters loading the larger SDK declarations.
     store.set_fuel(match kind {
         "js" if src.contains("pi.registerTool")
+            || src.contains("@anthropic-ai/claude-agent-sdk")
             || src.contains("@openai/agents")
             || src.contains("@google/adk")
             || src.contains("@mastra/core/tools")

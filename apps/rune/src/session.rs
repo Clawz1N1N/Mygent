@@ -6,6 +6,8 @@ use std::cell::RefCell;
 #[derive(Serialize, Deserialize)]
 pub struct Session {
     #[serde(default)]
+    pub budgets: super::budget::Ledger,
+    #[serde(default)]
     pub profiles: super::profiles::Book,
     #[serde(default)]
     pub api_base: Option<String>,
@@ -28,6 +30,7 @@ pub struct Session {
 impl Default for Session {
     fn default() -> Self {
         Self {
+            budgets: Default::default(),
             accounts: Default::default(),
             mcp: Default::default(),
             api_base: None,
@@ -146,7 +149,7 @@ impl State {
             return;
         }
         self.chats[self.active].draft = self.edit.text.clone();
-        let data = serde_json::json!({"profiles":self.profiles,"api_base":self.api.saved(),"mcp":self.mcp,"accounts":self.accounts,"book":self.book,"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
+        let data = serde_json::json!({"budgets":self.budgets.snapshot(),"profiles":self.profiles,"api_base":self.api.saved(),"mcp":self.mcp,"accounts":self.accounts,"book":self.book,"browser":self.browser.prefs,"active":self.active,"chats":self.chats,"dark":self.dark,"provider":self.provider,"model":self.model.text,"effort":self.catalog.effort});
         if self
             .store
             .sessions

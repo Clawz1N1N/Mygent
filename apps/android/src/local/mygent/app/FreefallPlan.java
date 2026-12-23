@@ -17,11 +17,21 @@ final class FreefallPlan {
     }
 
     static final String SAMPLE = "Mygent test";
-    private static final List<String> mutations = List.of("fillSample", "tap", "forward", "backward", "longPress",
+    private static final List<String> mutations = List.of("focus", "blur", "select", "deselect", "fillSample", "tap", "forward", "backward", "longPress",
             "scrollUp", "scrollDown", "scrollLeft", "scrollRight");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     record Step(String operation, String id) {
-        boolean observes() { return List.of("ready", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
+        boolean observes() { return List.of("unfocused", "unselected", "ready", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
+        String requiredCheck() {
+            return switch (operation) {
+                case "focus" -> "focused";
+                case "blur" -> "unfocused";
+                case "select" -> "selected";
+                case "deselect" -> "unselected";
+                case "fillSample" -> "matchesSample";
+                default -> null;
+            };
+        }
         String label() { return operation + " " + id; }
     }
 
@@ -36,7 +46,7 @@ final class FreefallPlan {
     static final int CANCELLED = 1, EXPIRED = 2, INTERRUPTED = 3;
     // Timings and failure codes only. No screen text or app identifiers.
     static final int ASSERT_TIMEOUT = 1, ACTION_FAILED = 2, NOT_FOUND = 3,
-            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7;
+            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7, UNSUPPORTED = 8;
     private int failure, slowest;
     private long peak;
     int failure() { return failure; }
@@ -51,6 +61,7 @@ final class FreefallPlan {
             case DISABLED -> "Control disabled.";
             case FIELD_CHANGED -> "Field no longer empty or editable.";
             case WINDOW_CHANGED -> "Target window unavailable.";
+            case UNSUPPORTED -> "Control does not support this action in its current state.";
             default -> "";
         };
         return (reason.isEmpty() ? "" : "\n" + reason) +
@@ -91,8 +102,10 @@ final class FreefallPlan {
             Step previous = steps.isEmpty() ? null : steps.get(steps.size()-1);
             if (step.operation().equals("fillSample") && !new Step("empty",step.id()).equals(previous))
                 throw new IllegalArgumentException();
-            if (step.operation().equals("matchesSample") != (previous != null && previous.operation().equals("fillSample"))
-                    || (step.operation().equals("matchesSample") && !previous.id().equals(step.id())))
+            String check = previous == null ? null : previous.requiredCheck();
+            if (check != null && (!check.equals(step.operation()) || !previous.id().equals(step.id())))
+                throw new IllegalArgumentException();
+            if (step.operation().equals("matchesSample") && check == null)
                 throw new IllegalArgumentException();
             observed.add(step.id());
             steps.add(step);

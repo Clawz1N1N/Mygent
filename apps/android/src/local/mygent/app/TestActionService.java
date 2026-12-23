@@ -456,6 +456,8 @@ public final class TestActionService extends AccessibilityService {
                 case "checked" -> node.isCheckable() && node.isChecked();
                 case "unchecked" -> node.isCheckable() && !node.isChecked();
                 case "selected" -> node.isSelected();
+                case "unselected" -> !node.isSelected();
+                case "unfocused" -> !node.isFocused();
                 default -> false;
             };
             boolean bound = !expired() && active != null && active.getWindowId() == root.getWindowId()
@@ -467,6 +469,17 @@ public final class TestActionService extends AccessibilityService {
         int action;
         Bundle options = new Bundle();
         switch (operation) {
+            case "focus", "blur", "select", "deselect" -> {
+                AccessibilityNodeInfo.AccessibilityAction requested = switch (operation) {
+                    case "focus" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS;
+                    case "blur" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_FOCUS;
+                    case "select" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SELECT;
+                    default -> AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_SELECTION;
+                };
+                if (plan == null || !node.getActionList().contains(requested))
+                    return unavailable(FreefallPlan.UNSUPPORTED);
+                action = requested.getId();
+            }
             case "tap" -> action = AccessibilityNodeInfo.ACTION_CLICK;
             case "longPress" -> action = AccessibilityNodeInfo.ACTION_LONG_CLICK;
             case "forward" -> action = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD;

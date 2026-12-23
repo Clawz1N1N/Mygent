@@ -1,7 +1,7 @@
 //! Open native review only. Chat output cannot choose the target or start a test.
 use super::*;
 
-pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, absent; tap, swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. Only user-approved run summaries return as editable drafts. Match step numbers to the proposal only for an unchanged plan. A failed step stops the batch. No test result is implicit.";
+pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, absent; tap, swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. Only user-approved run summaries return as editable drafts. Match step numbers to the proposal only for an unchanged plan. A failed step stops the batch. An interruption can leave a gesture applied without confirmation. Inspect state before suggesting a retry. Never infer a pass or replay an uncertain action.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let msg = chat.messages.last()?;
@@ -48,18 +48,19 @@ use super::review_result::{deliver, register};
 fn summary(
     total: u32,
     done: u32,
-    failed: u32,
+    outcome: u32,
     elapsed: u64,
     guest: u32,
     changed: u32,
 ) -> Option<String> {
     if total < 2
-        || done == 0
+        || (done == 0 && outcome != 2)
         || done > total
-        || failed > 1
+        || outcome > 2
         || guest > 1
         || changed > 1
-        || failed == 0 && done != total
+        || outcome == 0 && done != total
+        || outcome == 2 && (done >= total || done == 0 && elapsed != 0)
     {
         return None;
     }
@@ -73,7 +74,12 @@ fn summary(
     } else {
         "unchanged chat plan"
     };
-    let result = if failed == 0 {
+    let result = if outcome == 2 {
+        format!(
+            "INTERRUPTED after {done}/{total} confirmed steps. Step {} is unconfirmed and may have run. Inspect the app before retrying.",
+            done + 1
+        )
+    } else if outcome == 0 {
         format!("PASS · all {total} steps")
     } else {
         format!(
@@ -92,12 +98,12 @@ pub extern "C" fn mygent_wda_result(
     id: u64,
     total: u32,
     done: u32,
-    failed: u32,
+    outcome: u32,
     elapsed: u64,
     guest: u32,
     changed: u32,
 ) -> i32 {
-    let Some(report) = summary(total, done, failed, elapsed, guest, changed) else {
+    let Some(report) = summary(total, done, outcome, elapsed, guest, changed) else {
         return 0;
     };
     deliver(id, report)
@@ -132,6 +138,19 @@ fn buttons(s: &State, open: fn(u64, bool, &str)) -> El {
         }));
     }
     out
+}
+
+#[test]
+fn interrupted_steps_are_not_failures_or_safe_retries() {
+    for done in 0..3 {
+        let report = summary(3, done, 2, u64::from(done) * 20, 1, 0).unwrap();
+        assert!(report.contains(&format!("Step {} is unconfirmed", done + 1)));
+        assert!(!report.contains("PASS") && !report.contains("FAIL"));
+    }
+    assert!(summary(3, 3, 2, 50, 1, 0).is_none());
+    assert!(summary(3, 0, 2, 5, 1, 0).is_none());
+    assert!(summary(3, 0, 1, 0, 1, 0).is_none());
+    assert!(summary(3, 1, 3, 0, 1, 0).is_none());
 }
 
 #[test]

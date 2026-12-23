@@ -36,7 +36,7 @@ final class WebDriverAgentPlugin {
         cancelReview?()
     }
 
-    func handle(_ fields: [String: Any], from host: UIViewController, linkedGuest: GuestLaunch? = nil, reply: @escaping PluginReply) {
+    func handle(_ fields: [String: Any], from host: UIViewController, linkedGuest: GuestLaunch? = nil, nativeReport: Bool = false, reply: @escaping PluginReply) {
         guard fields["scene"] == nil else {
             reply(nil, "Choose a linked scene in the local inspector.")
             return
@@ -97,7 +97,7 @@ final class WebDriverAgentPlugin {
                     return
                 }
                 do {
-                    let result = try await step.execute(lease: self.lease)
+                    let result = try await step.execute(lease: self.lease, nativeReport: nativeReport)
                     if result["verifiedGuest"] as? Bool == true, let target = step.guestTest {
                         self.guestHistory.record(target)
                     }
@@ -235,7 +235,7 @@ private struct WDAStep {
         }
     }
 
-    func execute(lease: RunnerLease) async throws -> [String: Any] {
+    func execute(lease: RunnerLease, nativeReport: Bool) async throws -> [String: Any] {
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
         settings.urlCredentialStorage = nil
@@ -358,6 +358,10 @@ private struct WDAStep {
             }
             return ["message": "Local preview. Review before sharing.", "jpeg": (output as Data).base64EncodedString()]
         }
+        // Retain only confirmed observations. If WDA disconnects in the
+        // middle of a gesture, never infer success, failure or a safe retry.
+        var passed = [Bool]()
+        var times = [Int]()
         func perform() async throws -> JSON {
             if action == "check" || action == "batch" || guestTest != nil {
                 let batch = action == "batch"
@@ -434,8 +438,6 @@ private struct WDAStep {
                         }
                     }
                 }
-                var passed = [Bool]()
-                var times = [Int]()
                 for item in checks {
                     let start = ContinuousClock.now
                     // Share the preceding foreground guard only for adjacent observations.
@@ -522,13 +524,26 @@ private struct WDAStep {
         }
         let result: Result<JSON, Error>
         do { result = .success(try await perform()) }
-        catch { result = .failure(error) }
+        catch {
+            if nativeReport && action == "batch" && passed.count < checks.count {
+                let message = (error as? LabError)?.reason
+                    ?? (Task.isCancelled ? "Test stopped." : "Lost contact with the runner.")
+                result = .success(["interrupted": true, "passed": passed, "times": times,
+                                   "message": message + " Inspect the app before retrying."])
+            } else { result = .failure(error) }
+        }
         // Return only to this app, never to an arbitrary URL or another bundle.
         if bundle != guest, (try? await foreground()) != nil {
             _ = try? await call(base + "/wda/apps/activate", ["bundleId": guest])
         }
         do { try await Task { try await releaseSession(id) }.value }
-        catch { throw CleanupError() }
+        catch {
+            guard nativeReport, action == "batch", var report = try? result.get() else { throw CleanupError() }
+            report["canRecover"] = true
+            report["message"] = ((report["message"] as? String).map { $0 + " " } ?? "")
+                + "Session cleanup unconfirmed. Review the interrupted session before retrying."
+            return report
+        }
         return try result.get()
     }
 

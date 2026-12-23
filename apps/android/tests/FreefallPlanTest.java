@@ -82,6 +82,22 @@ public final class FreefallPlanTest {
         check(failed.observe(false, 166, 1, null, FreefallPlan.DISABLED) == -1);
         check(failed.failure() == FreefallPlan.DISABLED && failed.diagnostics().contains("Control disabled"));
         check(failed.slowest() == 1 && failed.peak() == 146);
+        for (String[] pair : new String[][]{{"focus","focused"}, {"blur","unfocused"},
+                {"select","selected"}, {"deselect","unselected"}}) {
+            String command = pair[0] + " tab\n";
+            invalid(command + pair[1] + " other");
+            invalid(command + "visible tab");
+            invalid(command + "tap tab\nvisible tab");
+            FreefallPlan transition = new FreefallPlan(command + pair[1] + " tab");
+            transition.begin(0);
+            check(!transition.step().observes() && transition.observe(true, 10, 1) > 0);
+            check(transition.step().observes() && transition.observe(false, 26, 1) > 0);
+            check(transition.observe(true, 42, 1) == 0 && transition.passed() == 2);
+            FreefallPlan unsupported = new FreefallPlan(command + pair[1] + " tab");
+            unsupported.begin(0);
+            check(unsupported.observe(false, 10, 1, null, FreefallPlan.UNSUPPORTED) == -1);
+            check(unsupported.failure() == FreefallPlan.UNSUPPORTED && unsupported.passed() == 0);
+        }
         String extended = "tap save\nenabled saved\n".repeat(50);
         invalid(extended + "tap final");
         FreefallPlan large = new FreefallPlan(extended);

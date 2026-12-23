@@ -1,3 +1,4 @@
+use super::super::budget::{Admission, Gate};
 use super::super::usage::Reply;
 use super::{Message, Pinned, Provider, Route};
 use std::cell::Cell;
@@ -6,6 +7,7 @@ use std::cell::Cell;
 pub(super) struct Chain {
     routes: Vec<(usize, Route, String)>,
     selected: Cell<usize>,
+    gate: Gate,
 }
 
 fn retryable(error: &str) -> bool {
@@ -84,6 +86,7 @@ impl Chain {
         Self {
             routes,
             selected: Cell::new(0),
+            gate: pins.gate.clone(),
         }
     }
     pub(super) fn primary(&self) -> &Route {
@@ -94,14 +97,33 @@ impl Chain {
         (i > 0).then(|| self.routes[i].clone())
     }
     pub(super) async fn invoke(&self, messages: &[Message]) -> Result<Reply, String> {
+        let first = self.selected.get();
+        let mut wait = None::<u64>;
+        let mut rejected = std::collections::HashSet::new();
+        let mut pressures = vec![None; self.routes.len()];
         loop {
+            if self.gate.cancelled() {
+                return Err("Quota wait cancelled.".into());
+            }
             let index = self.selected.get();
             let route = &self.routes[index].1;
             let next = index + 1 < self.routes.len();
-            let used = if next { quota(route) } else { 0. };
-            if used >= 98. {
-                self.selected.set(index + 1);
-                continue;
+            let used = if next && !rejected.contains(&index) {
+                *pressures[index].get_or_insert_with(|| quota(route))
+            } else {
+                0.
+            };
+            if rejected.contains(&index) || used >= 98. {
+                if next {
+                    self.selected.set(index + 1);
+                    continue;
+                }
+                if let Some(ms) = wait.take() {
+                    self.gate.wait(ms).await;
+                    self.selected.set(first);
+                    continue;
+                }
+                return Err("No available quota backup.".into());
             }
             let mut copy;
             let outgoing = if used >= 95. {
@@ -113,8 +135,39 @@ impl Chain {
             } else {
                 messages
             };
-            match route.invoke(outgoing).await {
-                Err(error) if next && retryable(&error) => self.selected.set(index + 1),
+            if self.gate.cancelled() {
+                return Err("Quota wait cancelled.".into());
+            }
+            let ticket = match self.gate.reserve(route, outgoing) {
+                Admission::Start(id) => id,
+                other => {
+                    if let Admission::Wait(ms) = other {
+                        wait = Some(wait.map_or(ms, |old| old.min(ms)))
+                    }
+                    if next {
+                        self.selected.set(index + 1);
+                        continue;
+                    }
+                    let Some(ms) = wait.take() else {
+                        return Err("Estimated input exceeds the entire configured token window. Raise its limit or reduce context.".into());
+                    };
+                    self.gate.wait(ms).await;
+                    self.selected.set(first);
+                    continue;
+                }
+            };
+            let result = route.invoke(outgoing).await;
+            self.gate.settle(ticket, &result);
+            match result {
+                Err(error) if retryable(&error) && (next || wait.is_some()) => {
+                    rejected.insert(index);
+                    if next {
+                        self.selected.set(index + 1)
+                    } else if let Some(ms) = wait.take() {
+                        self.gate.wait(ms).await;
+                        self.selected.set(first);
+                    }
+                }
                 result => return result,
             }
         }
@@ -149,7 +202,13 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
-            for (model, status) in [("lead", 402), ("backup", 200), ("backup", 200)] {
+            for (model, status) in [
+                ("lead", 402),
+                ("backup", 200),
+                ("backup", 200),
+                ("backup", 200),
+                ("lead", 200),
+            ] {
                 let (mut stream, _) = listener.accept().unwrap();
                 let mut r = BufReader::new(&mut stream);
                 let mut len = 0;
@@ -199,6 +258,7 @@ mod tests {
                 ),
             ],
             keys: Default::default(),
+            gate: Default::default(),
         };
         let chain = Chain::new(&lead.route(""), &pins);
         let messages = [Message {
@@ -214,6 +274,37 @@ mod tests {
             );
             assert_eq!(chain.successor().unwrap().0, 4);
         }
+        // A local limit skips the lead before opening a socket, then a solo
+        // request waits for that window and sends exactly once.
+        let mut rt = crate::app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        s.provider = Provider::Api;
+        s.endpoint = lead.base.clone();
+        s.model = crate::TextEdit::new("lead");
+        s.edit_budget(true, 0);
+        s.budget_editor.requests = crate::TextEdit::new("1");
+        s.save_budget();
+        let mut pins = pins;
+        pins.gate = Gate::new(s, 0);
+        let start = std::time::Instant::now();
+        assert!(matches!(
+            pins.gate.reserve(&lead.route(""), &messages),
+            Admission::Start(_)
+        ));
+        let backup = Chain::new(&lead.route(""), &pins);
+        super::super::super::library_net::blocking(backup.invoke(&messages)).unwrap();
+        assert_eq!(backup.successor().unwrap().0, 4);
+        pins.members.clear();
+        let solo = Chain::new(&lead.route(""), &pins);
+        super::super::super::library_net::blocking(solo.invoke(&messages)).unwrap();
+        assert!(start.elapsed().as_millis() >= 990);
+        solo.gate.stop();
+        assert_eq!(
+            super::super::super::library_net::blocking(solo.invoke(&messages))
+                .err()
+                .unwrap(),
+            "Quota wait cancelled."
+        );
         server.join().unwrap();
     }
 }

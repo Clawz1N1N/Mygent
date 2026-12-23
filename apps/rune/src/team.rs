@@ -107,6 +107,7 @@ impl Pin {
 }
 #[derive(Clone, Default)]
 pub(super) struct Pinned {
+    gate: super::budget::Gate,
     members: Vec<(Pin, String)>,
     keys: std::collections::HashMap<String, String>,
 }
@@ -170,7 +171,11 @@ impl State {
                     .or_insert_with(|| self.api.key(&pin.base));
             }
         }
-        Pinned { members, keys }
+        Pinned {
+            members,
+            keys,
+            gate: super::budget::Gate::new(self, i),
+        }
     }
     pub(super) fn promote_pin(&mut self, index: usize) {
         let chat = &mut self.chats[self.active];
@@ -560,7 +565,10 @@ impl State {
         let pins = if enabled {
             self.roster(i)
         } else {
-            Pinned::default()
+            Pinned {
+                gate: super::budget::Gate::new(self, i),
+                ..Default::default()
+            }
         };
         let english = chat.english_work;
         let slow = chat.slow;
@@ -710,6 +718,7 @@ impl State {
                 })
             }) {
                 batch.active -= 1;
+                batch.offer.pins.gate.stop();
                 batch.stopped = true;
                 if batch.active == 0 {
                     c.batch = None;
@@ -730,6 +739,7 @@ impl State {
         let Some(batch) = self.chats[i].batch.as_mut() else {
             return;
         };
+        batch.offer.pins.gate.stop();
         batch.stopped = true;
         if batch.active == 0 {
             self.chats[i].batch = None;

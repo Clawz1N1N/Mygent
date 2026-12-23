@@ -22,6 +22,9 @@ pub struct Reply {
 }
 
 impl Reply {
+    pub(super) fn tokens(&self) -> u64 {
+        self.count.input.saturating_add(self.count.output)
+    }
     pub(super) fn measured(mut self, account: String, millis: u64) -> Self {
         self.count.account = account;
         self.count.millis = millis;

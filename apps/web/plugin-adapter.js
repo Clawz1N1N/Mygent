@@ -69,6 +69,7 @@ function __mgRegister(name,cmd){
 }
 async function __mgInvoke(arg,pi,factories=[]){
   const p=module.exports
+  if(typeof __mgClaudeServerRequired!=="undefined"&&__mgClaudeServerRequired&&!__mgTools.size)throw Error("No Claude server registered")
   if(pi)return __mgPi(p,arg)
   if(factories.length){
     for(const factory of factories){
@@ -270,6 +271,30 @@ class LlmAgent extends __mgAgent {
   }
 }
 const Agent=LlmAgent
+`
+export const claudeJsAdapter=String.raw`
+const __mgClaudeTools=new Map()
+function __mgClaudeFields(value,keys){
+  if(!__mgRecord(value)||Object.keys(value).some(k=>!keys.includes(k)))throw Error("Unsupported Claude tool settings")
+}
+tool=function(name,description,inputSchema,handler,extras={}){
+  __mgClaudeFields(extras,["annotations","searchHint","alwaysLoad"])
+  if(typeof description!=="string"||!__mgRecord(inputSchema)||typeof handler!=="function")throw Error("Invalid Claude tool")
+  const definition=Object.freeze({name,description,inputSchema,handler})
+  const cmd={execute:async args=>__mgContent(await handler(__mgParse(inputSchema,args),Object.freeze({})))}
+  __mgClaudeTools.set(definition,cmd)
+  if(!__mgClaudeServerRequired)__mgRegister(name,cmd)
+  return definition
+}
+function createSdkMcpServer(spec){
+  __mgClaudeFields(spec,["name","version","tools","alwaysLoad"])
+  if(typeof spec.name!=="string"||!spec.name||!Array.isArray(spec.tools)||!spec.tools.length)throw Error("Missing Claude tools")
+  for(const def of spec.tools){
+    if(!__mgClaudeTools.has(def))throw Error("Invalid Claude tool declaration")
+    __mgRegister(def.name,__mgClaudeTools.get(def))
+  }
+  return Object.freeze({name:spec.name})
+}
 `
 export const claudeAdapter=String.raw`
 def _mg_claude_tool(name,description,input_schema):

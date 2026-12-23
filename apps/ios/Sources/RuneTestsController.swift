@@ -19,10 +19,9 @@ final class RuneTestsController: UIViewController {
     private let help = UILabel()
     private let script = UITextView()
     private let preview = UIImageView()
-    private let addReport = UIButton(configuration: .bordered())
+    private let reports = UIStackView()
     private let reviewToken: UInt64
     private let originalPlan: String
-    private var shareResult: (() -> Bool)?
     private let verifyGuest = UIButton(configuration: .bordered())
     private let guestPreview = UIButton(configuration: .bordered())
     private let run = UIButton(configuration: .filled())
@@ -133,16 +132,9 @@ final class RuneTestsController: UIViewController {
         tool.changesSelectionAsPrimaryAction = true
         command(ping, "Check local runner") { $0.submit("status") }
         command(recovery, "Review interrupted session") { $0.submit("recover") }
-        command(addReport, "Add summary to chat draft") { screen in
-            guard let send = screen.shareResult else { return }
-            screen.shareResult = nil
-            screen.addReport.isHidden = true
-            let feedback = send() ? "Summary queued for the original draft. Review before sending."
-                                  : "The original review is no longer available."
-            screen.result.text = (screen.result.text ?? "") + "\n" + feedback
-            UIAccessibility.post(notification: .announcement, argument: feedback)
-        }
-        addReport.isHidden = true
+        reports.axis = .vertical
+        reports.spacing = 12
+        reports.isHidden = true
         verifyGuest.isHidden = linkedGuest == nil
         command(verifyGuest, "Launch and verify guest") { $0.submit("verifyGuest") }
         guestPreview.isHidden = linkedGuest == nil
@@ -150,7 +142,7 @@ final class RuneTestsController: UIViewController {
         command(run, "Review test") { $0.submit($0.mode) }
         command(stop, "Stop active test") { $0.runner.cancelLocal() }
         command(clear, "Clear preview") { $0.clearPreview() }
-        for view in [result, addReport, ping, recovery, bundle, tool, element, expected, direction,
+        for view in [result, ping, recovery, reports, bundle, tool, element, expected, direction,
                      sample, help, verifyGuest, guestPreview, script, run, stop, clear, preview] as [UIView] {
             stack.addArrangedSubview(view)
         }
@@ -209,36 +201,25 @@ final class RuneTestsController: UIViewController {
         }
         clearPreview()
         recovery.isHidden = true
-        shareResult = nil
-        addReport.isHidden = true
         let planned = (fields["checks"] as? [[String: String]])?.count ?? 0
         let changed = originalPlan.isEmpty || script.text != originalPlan
         setPending(true)
         result.text = "Waiting for local review and runner response…"
-        runner.handle(fields, from: self, linkedGuest: ["batch", "capture", "verifyGuest"].contains(action) ? linkedGuest : nil) { [weak self] value, error in
+        runner.handle(fields, from: self, linkedGuest: ["batch", "capture", "verifyGuest"].contains(action) ? linkedGuest : nil, nativeReport: true) { [weak self] value, error in
             guard let self else { return }
             setPending(false)
             let data = value as? [String: Any]
             recovery.isHidden = data?["canRecover"] as? Bool != true
             result.text = error ?? (data?["error"] as? String) ?? (data?["message"] as? String)
-            if let passed = data?["passed"] as? [Bool], let times = data?["times"] as? [Int] {
-                result.text = zip(passed, times).enumerated().map { index, pair in
-                    "\(index + 1) · \(pair.0 ? "PASS" : "FAIL") · \(pair.1) ms"
-                }.joined(separator: "\n")
-            }
-            if action == "batch", reviewToken != 0, error == nil, data?["error"] == nil,
+            if action == "batch", error == nil, data?["error"] == nil,
                let passed = data?["passed"] as? [Bool], let times = data?["times"] as? [Int],
-               let last = passed.last, passed.count == times.count, passed.count <= planned,
-               passed.dropLast().allSatisfy({ $0 }), !last || passed.count == planned,
-               times.allSatisfy({ (0...Int(UInt32.max)).contains($0) }) {
-                let duration = UInt64(times.reduce(0, +))
-                let guest = linkedGuest != nil
-                shareResult = { [reviewToken] in
-                    mygent_wda_result(reviewToken, UInt32(planned), UInt32(passed.count), last ? 0 : 1,
-                                      duration, guest ? 1 : 0, changed ? 1 : 0) == 1
+               let report = GuestRunReport(planned: planned, passed: passed, times: times,
+                                           interrupted: data?["interrupted"] as? Bool == true) {
+                let steps = zip(passed, times).enumerated().map { index, pair in
+                    "\(index + 1) \u{00b7} \(pair.0 ? "PASS" : "FAIL") \u{00b7} \(pair.1) ms"
                 }
-                result.text = (result.text ?? "") + "\n\(passed.count) of \(planned) steps · \(duration) ms. Share only counts, failure position, time, app type and plan edit status."
-                addReport.isHidden = false
+                result.text = ([result.text].compactMap { $0 } + steps).joined(separator: "\n")
+                addReport(report, changed: changed)
             }
             if let jpeg = data?["jpeg"] as? String, let bytes = Data(base64Encoded: jpeg),
                let image = UIImage(data: bytes) {
@@ -251,7 +232,49 @@ final class RuneTestsController: UIViewController {
         }
     }
 
+    private func addReport(_ report: GuestRunReport, changed: Bool) {
+        let card = UIStackView()
+        card.axis = .vertical
+        card.spacing = 6
+        let label = UILabel()
+        label.numberOfLines = 0
+        label.font = .preferredFont(forTextStyle: .callout)
+        label.adjustsFontForContentSizeCategory = true
+        let guest = linkedGuest != nil
+        let verdict: String
+        switch report.outcome {
+        case .passed: verdict = "PASS"
+        case .failed: verdict = "FAIL at step \(report.completed)"
+        case .interrupted: verdict = "INTERRUPTED. Step \(report.completed + 1) is unconfirmed."
+        }
+        label.text = "\(Date().formatted(date: .omitted, time: .standard)) \u{00b7} \(guest ? "LiveContainer" : "Installed app") \u{00b7} \(changed ? "manual or edited" : "chat plan")\n\(verdict) \(report.completed)/\(report.total) steps recorded, \(report.elapsed) ms."
+        card.addArrangedSubview(label)
+        if reviewToken != 0 {
+            let share = UIButton(configuration: .bordered())
+            command(share, "Add numeric summary to chat draft") { [weak card] screen in
+                let queued = mygent_wda_result(screen.reviewToken, report.total, report.completed, report.outcome.rawValue,
+                                                report.elapsed, guest ? 1 : 0, changed ? 1 : 0) == 1
+                if queued { screen.removeReport(card) }
+                screen.result.text = queued ? "Summary queued for the original draft. Review before sending."
+                                            : "The original review is no longer available."
+                UIAccessibility.post(notification: .announcement, argument: screen.result.text)
+            }
+            card.addArrangedSubview(share)
+        }
+        let dismiss = UIButton(configuration: .plain())
+        command(dismiss, "Dismiss summary") { [weak card] screen in screen.removeReport(card) }
+        card.addArrangedSubview(dismiss)
+        reports.insertArrangedSubview(card, at: 0)
+        reports.isHidden = false
+    }
+
+    private func removeReport(_ card: UIView?) {
+        card?.removeFromSuperview()
+        reports.isHidden = reports.arrangedSubviews.isEmpty
+    }
+
     private func setPending(_ busy: Bool) {
+        reports.isUserInteractionEnabled = !busy
         pending = busy
         navigationController?.isModalInPresentation = busy
         for field in [bundle, element, expected, sample] { field.isEnabled = !busy }

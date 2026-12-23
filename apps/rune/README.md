@@ -16,6 +16,14 @@ cargo +1.99.1 check --locked --lib --manifest-path apps/rune/Cargo.toml --target
 
 Open the model settings in the chat. The API option defaults to an OpenAI-compatible server at `http://127.0.0.1:11434/v1`. Set `MYGENT_RUNE_BASE_URL` and `MYGENT_RUNE_MODEL` to override it. The optional `MYGENT_RUNE_API_KEY` requires an explicit endpoint. Remote endpoints require HTTPS. Redirects are disabled.
 
+## Chat budgets
+
+In Rune, open **Limits** in the composer. Choose the account or selected model, then set requests and total tokens for any combination of rolling seconds, minutes, hours, days and weeks. Blank or zero means unlimited. Limits apply across chats on this client. The ledger is stored locally with the session. Clearing the rule clears its usage history.
+
+Lead, worker, translation and synthesis calls reserve request capacity and estimated input before sending. On a successful response the reservation is reconciled with reported input plus output, or an estimate if usage was omitted. Failed attempts retain their reservation. The budget gates new calls. It cannot interrupt a response already streaming or guarantee an exact spend ceiling. Native browser and desktop vision requests share these limits. Image tokens are only known if reported after inference. A blocked private observation requires fresh review and is never queued or transferred to a backup.
+
+When a route is at a local limit, approved backups are checked in order. If none is ready, the chat waits for the earliest available window. **Stop waiting** cancels pending attempts for that turn. If the prompt exceeds every eligible route’s entire token allowance, reduce the prompt or edit the limits.
+
 ## Conversations and model selection
 
 Use **New project** to create a named group with its first chat. **+** on a project adds an empty conversation in the same memory scope. Search temporarily reveals matching conversations inside collapsed groups. Project names are case sensitive.

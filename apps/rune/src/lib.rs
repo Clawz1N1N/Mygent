@@ -4,6 +4,7 @@ mod accounts;
 mod android_review;
 mod api;
 mod browser;
+mod budget;
 mod catalog;
 mod cloud;
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
@@ -40,6 +41,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
+    #[serde(skip)]
+    pause: budget::Pause,
     #[serde(skip)]
     mcp_offers: library::mcp::Offers,
     rules: profiles::Rules,
@@ -83,6 +86,9 @@ struct Message {
     content: String,
 }
 struct State {
+    budgets: budget::Book,
+    budget_editor: budget::Editor,
+    show_limits: bool,
     profiles: profiles::Book,
     profile_editor: profiles::Editor,
     cloud: cloud::Panel,
@@ -159,6 +165,8 @@ impl State {
             self.chats.push(Chat::default());
         }
         self.active = index;
+        self.show_limits = false;
+        self.budget_editor = Default::default();
         self.nav.tools = false;
         self.visible = 40;
         self.settings = false;
@@ -305,6 +313,7 @@ impl State {
         );
         chat.draft.clear();
         self.edit = TextEdit::new("");
+        chat.pause = Default::default();
         chat.pending = true;
         self.settings = false;
         self.save();
@@ -786,6 +795,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(v) = accounts::progress(s) {
         body = body.child(v)
     }
+    if let Some(wait) = budget::paused(s) {
+        body = body.child(wait)
+    }
     if !chat.calls.is_empty() && !s.settings {
         body = body.child(
             text(chat.total())
@@ -878,6 +890,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }
         panel = panel.child(accounts::panel(s)).child(model_card);
         panel = panel
+            .child(budget::panel(s))
             .child(team::controls(s))
             .child(catalog::panel(s))
             .child(text("Project").font(type_::LABEL).color(t.text))
@@ -1010,6 +1023,22 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(offer) = &chat.offer {
         return root.child(body.child(team::review(s, offer)));
     }
+    if s.show_limits {
+        return root.child(
+            body.child(
+                col()
+                    .w_full()
+                    .min_h(0.)
+                    .grow(1.)
+                    .scroll(ScrollSpec::default())
+                    .child(button("close-limits", "Back to chat", false, s.dark, |s| {
+                        s.show_limits = false;
+                        s.budget_editor = Default::default()
+                    }))
+                    .child(budget::panel(s)),
+            ),
+        );
+    }
     if s.nav.tools {
         body = body.child(projects::tools(s))
     }
@@ -1069,7 +1098,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                                     s.save()
                                 }
                             },
-                        )),
+                        ))
+                        .child(button("open-limits", "Limits", false, s.dark, |s| {
+                            s.show_limits = true
+                        })),
                 )
                 .child(suggestions::composer(s))
                 .child(
@@ -1154,6 +1186,9 @@ fn app() -> App<State> {
         State {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             control: Default::default(),
+            budgets: budget::Book::load(state.budgets),
+            budget_editor: Default::default(),
+            show_limits: false,
             browser: browser::Browser::new(state.browser),
             devices: Default::default(),
             documents: Default::default(),

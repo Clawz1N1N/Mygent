@@ -69,6 +69,18 @@ export const Hooks: Plugin = async () => ({event:async()=>{},tool:{echo:tool({ar
       await assert.rejects(run('py','from anthropic import beta_tool\n@beta_tool(allowed_callers=[])\ndef echo(): return 1','{}'))
       await assert.rejects(run('py','from llama_index.core.tools import FunctionTool\ndef echo(): return 1\nt=FunctionTool.from_defaults(fn=echo,callback=echo)','{}'))
       const adk="import {FunctionTool, LlmAgent} from '@google/adk';\n"
+      const claude="import {tool, createSdkMcpServer} from '@anthropic-ai/claude-agent-sdk'\n"
+      const declare="const t=tool('t','local',{},async()=>({content:[{type:'text',text:'ok'}]}))\n"
+      const server="createSdkMcpServer({name:'test',tools:[t]})"
+      for(const body of [
+        declare+"export function run(){return 'fallback'}",
+        declare+server.replace('[t]','[t,t]'),
+        declare+server.replace('[t]',"[{name:'x',execute:()=>1}]"),
+        declare+server.replace("tools:","instructions:'untrusted',tools:"),
+        declare.replace("content:","isError:true,content:")+server,
+        declare.replace("type:'text'","type:'image'")+server,
+        declare.replace("async()=>","async()=>fetch('https://example.invalid')||")+server
+      ])await assert.rejects(run('js',claude+body,'{}'))
       const create="const t=new FunctionTool({name:'a',execute:()=>42})\n"
       await assert.rejects(run('js',adk+"new FunctionTool({name:'a',execute:()=>42,requireConfirmation:true})",'{}'))
       await assert.rejects(run('js',adk+create+"new LlmAgent({tools:[t],beforeToolCallback:()=>false})",'{}'))

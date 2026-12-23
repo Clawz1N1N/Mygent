@@ -4,6 +4,24 @@ import ZIPFoundation
 @testable import GuestKit
 
 final class GuestKitTests: XCTestCase {
+    func testPartialRunnerResultsNeverBecomeSuccessOrFailure() throws {
+        func report(_ passed: [Bool], _ stopped: Bool) -> GuestRunReport? {
+            GuestRunReport(planned: 2, passed: passed, times: passed.map { _ in 15 }, interrupted: stopped)
+        }
+        let partial = try XCTUnwrap(report([true], true))
+        XCTAssertEqual(partial.outcome, .interrupted)
+        XCTAssertEqual(partial.completed, 1)
+        XCTAssertEqual(partial.elapsed, 15)
+        XCTAssertEqual(report([], true)?.completed, 0)
+        XCTAssertEqual(report([true, true], false)?.outcome, .passed)
+        XCTAssertEqual(report([false], false)?.outcome, .failed)
+        XCTAssertNil(report([true], false))
+        XCTAssertNil(report([false], true))
+        XCTAssertNil(report([true, true], true))
+        XCTAssertNil(report([false, true], false))
+        XCTAssertNil(GuestRunReport(planned: 2, passed: [true], times: [-1], interrupted: true))
+    }
+
     func testVerifiedTargetCannotCrossGuestOrDataFolder() throws {
         let guest = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Work"))
         let target = try XCTUnwrap(GuestRunnerTarget(guest: guest, host: "org.example.Host", marker: "demo.ready"))

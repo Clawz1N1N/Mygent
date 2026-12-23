@@ -97,3 +97,29 @@ public struct GuestTestHistory {
         return targets[url]
     }
 }
+
+/// Numeric chat reports never carry screen contents, identifiers or failure text.
+public struct GuestRunReport: Sendable {
+    public enum Outcome: UInt32, Sendable { case passed, failed, interrupted }
+    public let outcome: Outcome
+    public let total: UInt32
+    public let completed: UInt32
+    public let elapsed: UInt64
+
+    public init?(planned: Int, passed: [Bool], times: [Int], interrupted: Bool) {
+        guard let total = UInt32(exactly: planned), total >= 2,
+              passed.count <= planned, passed.count == times.count,
+              times.allSatisfy({ UInt32(exactly: $0) != nil }) else { return nil }
+        if interrupted {
+            guard passed.count < planned, passed.allSatisfy({ $0 }) else { return nil }
+            outcome = .interrupted
+        } else {
+            guard let last = passed.last, passed.dropLast().allSatisfy({ $0 }),
+                  !last || passed.count == planned else { return nil }
+            outcome = last ? .passed : .failed
+        }
+        self.total = total
+        completed = UInt32(passed.count)
+        elapsed = times.reduce(UInt64(0)) { $0 + UInt64($1) }
+    }
+}
