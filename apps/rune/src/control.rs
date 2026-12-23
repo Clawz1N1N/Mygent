@@ -23,6 +23,8 @@ pub struct Panel {
     plan: Option<Vec<Value>>,
     last_sent: Option<Vec<Value>>,
     report: Option<String>,
+    vision_plan: Option<Scope>,
+    next_frame: Option<Scope>,
     status: String,
 }
 #[derive(Deserialize)]
@@ -34,6 +36,16 @@ struct Target {
 struct Start {
     session: String,
     targets: Vec<Target>,
+}
+#[derive(PartialEq)]
+struct Scope {
+    chat: usize,
+    target: String,
+    account: String,
+    model: String,
+    task: String,
+    width: u32,
+    height: u32,
 }
 struct Frame {
     id: String,
@@ -291,6 +303,7 @@ impl Panel {
                 self.status = "Select a single window.".into()
             }
             Event::Frame(target, id, issued, data) => {
+                self.vision_plan = None;
                 if self.target != target
                     || data.as_ref().is_some_and(|(bytes, _)| {
                         self.frame.as_ref().is_none_or(|f| f.jpeg.as_ref() != bytes)
@@ -333,6 +346,7 @@ impl Panel {
                 self.status = "No active chat to review this proposal.".into()
             }
             Event::Plan(plan) => {
+                self.vision_plan = None;
                 self.plan = None;
                 if self.last_sent.as_ref() == Some(&plan) {
                     self.status="Same plan and unchanged window. Review the result or choose a different action.".into()
@@ -367,6 +381,9 @@ impl State {
                     return;
                 }
                 p.busy = false;
+                let follow=p.next_frame.take();
+                let changed=matches!(&event,Ok(Event::Applied(frame,_)) if matches!(&**frame,Event::Frame(target,_,_,Some((bytes,_))) if target==&p.target && p.frame.as_ref().is_some_and(|f|f.jpeg.as_slice()!=bytes.as_slice())));
+                let vision=matches!(&event,Ok(Event::Vision(..)));
                 let event = match event {
                     Ok(Event::Vision(reply, w, h)) => {
                         let raw = reply.record(&mut s.chats[s.active]);
@@ -377,6 +394,16 @@ impl State {
                 match event {
                     Ok(e) => p.apply(e),
                     Err(e) => p.status = e,
+                }
+                if vision && p.plan.is_some(){
+                    s.control.vision_plan=s.vision_scope();
+                }
+                if let Some(scope)=follow && changed {
+                    if s.vision_scope().as_ref()==Some(&scope){
+                        s.control_plan();
+                    }else{
+                        s.control.status="Context changed. The next preview stayed local.".into();
+                    }
                 }
             });
         });
@@ -400,6 +427,7 @@ impl State {
             p.status = "Refresh the window first.".into();
             return;
         }
+        p.vision_plan = None;
         match local_batch(&p.task.text, f.width, f.height) {
             Ok(plan) => {
                 p.plan = Some(plan);
@@ -407,6 +435,40 @@ impl State {
             }
             Err(error) => p.status = error,
         }
+    }
+    fn vision_scope(&self) -> Option<Scope> {
+        let p = &self.control;
+        if !p.open || p.busy || p.task.text.trim().is_empty() {
+            return None;
+        }
+        self.vision_target()?;
+        let frame = p.frame.as_ref()?;
+        if frame.id.is_empty() || frame.issued.elapsed() >= Duration::from_secs(30) {
+            return None;
+        }
+        Some(Scope {
+            chat: self.active,
+            target: p.target.clone(),
+            account: State::account_key(
+                &self.endpoint,
+                self.provider,
+                &self.accounts.id(self.provider),
+            ),
+            model: self.model.text.clone(),
+            task: p.task.text.clone(),
+            width: frame.width,
+            height: frame.height,
+        })
+    }
+    fn apply_and_plan(&mut self) {
+        let Some(scope) = self.vision_scope() else {
+            return;
+        };
+        if self.control.vision_plan.as_ref() != Some(&scope) || self.control.plan.is_none() {
+            return;
+        }
+        self.control.next_frame = Some(scope);
+        self.control_act();
     }
     fn vision_target(&self) -> Option<String> {
         let id = self.accounts.id(self.provider);
@@ -499,6 +561,7 @@ impl State {
     }
     fn control_act(&mut self) {
         let p = &mut self.control;
+        p.vision_plan = None;
         let (Some(plan), Some(f)) = (p.plan.take(), p.frame.as_mut()) else {
             return;
         };
@@ -626,8 +689,16 @@ pub fn view(s: &State) -> El {
                         State::control_act,
                     ))
                     .child(button("control-discard", "Discard", false, s.dark, |s| {
-                        s.control.plan = None
-                    }))
+                        s.control.plan = None;
+                        s.control.vision_plan = None;
+                    }));
+                if let Some(scope) = &p.vision_plan
+                    && s.vision_scope().as_ref() == Some(scope)
+                    && let Some(target) = s.vision_target()
+                {
+                    content=content.child(label(&format!("Share one changed preview with {target} for another proposal. No further input without review.")))
+                        .child(button("control-follow","Apply & share next frame",false,s.dark,State::apply_and_plan));
+                }
             } else {
                 content = content
                     .child(
@@ -867,7 +938,12 @@ mod tests {
         rt.state.control_plan();
         settle!();
         assert!(rt.find("control-approve").is_some());
-        rt.state.control_act();
+        assert!(rt.find("control-follow").is_some());
+        rt.state.model = TextEdit::new("different");
+        rt.state.apply_and_plan();
+        assert!(!rt.state.control.busy);
+        rt.state.model = TextEdit::new("synthetic");
+        rt.state.apply_and_plan();
         settle!();
         let frame = rt.state.control.frame.as_ref().unwrap();
         assert_ne!(frame.id, original);
@@ -883,6 +959,15 @@ mod tests {
                 .contains("unchanged")
         );
         assert_eq!(rt.state.chats[0].calls.len(), 1);
+        rt.state.control.task = TextEdit::new("Select a different point");
+        rt.state.control_plan();
+        settle!();
+        assert!(rt.state.control.plan.is_some());
+        rt.state.apply_and_plan();
+        settle!();
+        assert!(rt.state.control.plan.is_some());
+        assert!(rt.state.control.next_frame.is_none());
+        assert_eq!(rt.state.chats[0].calls.len(), 3);
         post("stop", json!({"session":rt.state.control.session})).unwrap();
     }
 }

@@ -22,7 +22,8 @@ class Host(TestCase):
         code = (sources / "lib.rs").read_text(encoding="utf8")
         code += (sources / "android_review.rs").read_text(encoding="utf8")
         urls = set(re.findall(r'open_url_redacted\("(https://mygent\.invalid/[^"]+)"\)', code))
-        self.assertEqual(urls, {"https://mygent.invalid/workspace", "https://mygent.invalid/tests"})
+        self.assertEqual(urls, {"https://mygent.invalid/workspace"})
+        self.assertIn('https://mygent.invalid/tests#{ticket:016x}', code)
         self.assertIn("https://mygent.invalid/view#{}", (sources / "browser.rs").read_text(encoding="utf8"))
         route = (android / "rune/RuneRoute.java").read_text(encoding="utf8").split("\n", 1)[1]
         checks = """

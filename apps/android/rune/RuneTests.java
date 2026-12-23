@@ -13,7 +13,8 @@ import android.widget.*;
 /** Local-only device tests from Rune. Intent data never supplies the plan or target. */
 public final class RuneTests extends Activity {
     private static native String takePlan(long ticket);
-    private static native int addResult(long ticket, int total, int passed, long millis, int interruption, int edited);
+    private static native int addResult(long ticket, int total, int passed, long millis, int interruption,
+                                        int origin, int failure, int slowest, long peak);
     private FreefallPlan reviewed;
     private Button report;
     private long ticket;
@@ -105,12 +106,16 @@ public final class RuneTests extends Activity {
             try {
                 long requested = getIntent().getLongExtra("reviewTicket", 0);
                 String draft = takePlan(requested);
-                new FreefallPlan(draft);
+                if ("".equals(draft)) {
+                    label("Create a Freefall sequence to add its result to the current chat draft.");
+                } else {
+                    new FreefallPlan(draft);
+                    original = draft;
+                    plan.setText(draft);
+                    action.setSelection(ACTIONS.length - 1);
+                    label("Draft from chat. Review every gesture and expected result before choosing your test app.");
+                }
                 ticket = requested;
-                original = draft;
-                plan.setText(draft);
-                action.setSelection(ACTIONS.length - 1);
-                label("Draft from chat. Review every gesture and expected result before choosing your test app.");
             } catch (IllegalArgumentException | UnsatisfiedLinkError unavailable) {
                 label("Draft unavailable or expired. Return to Rune to request a fresh review.");
             }
@@ -118,7 +123,8 @@ public final class RuneTests extends Activity {
         report = button("Add test summary to chat draft", () -> {
             if (ticket == 0 || reviewed == null || !reviewed.complete()) return;
             if (addResult(ticket, reviewed.total(), reviewed.passed(), reviewed.elapsed(),
-                    reviewed.interruption(), edited ? 1 : 0) == 1) {
+                    reviewed.interruption(), original == null ? 2 : edited ? 1 : 0,
+                    reviewed.failure(), reviewed.slowest(), reviewed.peak()) == 1) {
                 reviewed = null;
                 finish();
             } else status.setText("The original review is no longer active.");
@@ -137,7 +143,7 @@ public final class RuneTests extends Activity {
             String script = plan.getText().toString();
             try { new FreefallPlan(script); }
             catch (IllegalArgumentException e) { plan.setError("Check view IDs and add an assertion after each action."); return; }
-            edited = !script.equals(original);
+            edited = original != null && !script.equals(original);
             reviewed = TestActionService.choosePlan(this, script);
         } else {
             reviewed = null;
@@ -162,7 +168,7 @@ public final class RuneTests extends Activity {
                 default -> reviewed.passed() == reviewed.total() ? "PASS" : "FAIL";
             };
             status.setText(end + " · " + reviewed.passed() + "/" + reviewed.total() + " steps passed · "
-                    + reviewed.elapsed() + " ms" + (edited ? " · edited plan" : "")
+                    + reviewed.elapsed() + " ms" + (edited ? " · edited plan" : "") + reviewed.diagnostics()
                     + (reviewed.interruption() == 0 ? "" : "\nInspect the app before retrying. The last action may have run."));
         } else status.setText(TestActionService.status());
     }

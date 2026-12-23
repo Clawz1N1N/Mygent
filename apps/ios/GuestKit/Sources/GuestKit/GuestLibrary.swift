@@ -225,15 +225,41 @@ public actor GuestLibrary {
         return target
     }
 
+    // A document handoff only proves the user selected a destination. Never
+    // infer installation, create a launch link or replay a test on return.
+    private func handoff(_ id: UUID) -> URL {
+        directory(id).appendingPathComponent("pending-handoff")
+    }
+
+    public func setHandoffPending(_ pending: Bool, for id: UUID) throws {
+        guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
+        let marker = handoff(id)
+        if pending { try Data().write(to: marker, options: .atomic) }
+        else if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }
+    }
+
+    public func pendingHandoffs(in profiles: [GuestProfile]) -> Set<UUID> {
+        Set(profiles.map(\.id).filter { fm.fileExists(atPath: handoff($0).path) })
+    }
+
     public func setLaunchTarget(_ target: GuestLaunch?, for id: UUID) throws {
         guard fm.fileExists(atPath: package(id).path) else { throw GuestError.missing }
         let url = directory(id).appendingPathComponent("livecontainer.url")
         if let target {
             guard let link = target.url else { throw GuestError.file }
             try link.absoluteString.write(to: url, atomically: true, encoding: .utf8)
+            try setHandoffPending(false, for: id)
         } else if fm.fileExists(atPath: url.path) {
             try fm.removeItem(at: url)
         }
+    }
+
+    /// Storage-saving conversion after external installation. Never remove
+    /// the package unless its canonical launch link was saved successfully.
+    public func keepShortcutAndRemove(_ id: UUID) throws {
+        guard let target = try launchTarget(id) else { throw GuestError.missing }
+        try linkInstalled(target)
+        try remove(id)
     }
 
     public func remove(_ id: UUID) throws { try fm.removeItem(at: directory(id)) }

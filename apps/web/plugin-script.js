@@ -29,12 +29,12 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {toolAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
+import {toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
   const pi=/\bpi\.registerTool\s*\(/.test(source)
-  let adk=false,iface=false
+  let adk=false,iface=false,typebox=false
   const names=[],factories=[]
   let opencode=false
   const body=source.split('\n').map(line=>{
@@ -70,7 +70,12 @@ async function javascript(module,source,input,validate){
     if(key==='import{createTool}from@mastra/core/tools')return sdkAdapter+'const createTool=__mgSdkTool;'
     if(/^import(?:z|\{z\}|\*asz)fromzod(?:\/v[34])?$/.test(key))return 'const z=__mgTool.schema;'
     if(key==='import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js')return mcpAdapter+'const McpServer=__mgMcpServer;'
-    if(/^import\{Type\}from(?:@earendil-works\/pi-ai|@mariozechner\/pi-ai|@sinclair\/typebox|typebox)$/.test(key))return 'const Type=__mgType;'
+    if(/^import\{Type\}from(?:@earendil-works\/pi-ai|@mariozechner\/pi-ai|@sinclair\/typebox|typebox)$/.test(key)){
+      typebox=true
+      return 'const Type=__mgType;'
+    }
+    if(pi&&/^import\{(?:StringEnum|StringEnum,Type|Type,StringEnum)\}from@(?:earendil-works|mariozechner)\/pi-ai$/.test(key))return key.includes('Type')?'const Type=__mgType;':''
+    if(pi&&line.includes('StringEnum(['))line=line.replace('] as const)','])').replace('] as const,','],')
     if(/^import\{(?:defineTool(?:,typeExtensionAPI)?|typeExtensionAPI)\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return key.includes('defineTool')?'const defineTool=value=>value;':''
     if(/^importtype\{ExtensionAPI\}from@(?:earendil-works|mariozechner)\/pi-coding-agent$/.test(key))return ''
     const match=line.match(/^\s*export const ([A-Za-z_$]\w*)\s*=\s*tool\(/)
@@ -78,7 +83,7 @@ async function javascript(module,source,input,validate){
     if(pi&&line.trimStart().startsWith('export default '))line=line.replace(/pi:\s*ExtensionAPI\b/,'pi')
     return line.replace(/^\s*export default /,'module.exports = ').replace(/^\s*export /,'')
   }).join('\n')
-  const script=toolAdapter+body+'\n;'+names.map(n=>'module.exports.'+n+'='+n+';').join('')+
+  const script=toolAdapter+(pi||typebox?piAdapter:'')+body+'\n;'+names.map(n=>'module.exports.'+n+'='+n+';').join('')+
     '__mgInvoke('+JSON.stringify(input)+','+pi+',['+factories.join(',')+'])'
   let e
   const env={host_interrupt:()=>0,host_get_timezone_offset:()=>0,host_promise_rejection:denied,

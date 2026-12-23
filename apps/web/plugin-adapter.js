@@ -50,11 +50,6 @@ __mgTool.schema={
   union:fields=>__mgField(v=>{for(const field of fields){try{return field.parse(v)}catch{}}throw Error("Invalid union")})
 }
 let tool=__mgTool
-const __mgType={
-  Object:tool.schema.object, Optional:tool.schema.optional, Array:tool.schema.array,
-  Union:tool.schema.union, Literal:tool.schema.literal, Boolean:tool.schema.boolean,
-  String:tool.schema.string, Number:tool.schema.number, Integer:()=>tool.schema.number().int()
-}
 function __mgSelect(map,arg){
   const args=JSON.parse(arg)
   if(map.size===1)return [map.values().next().value,args]
@@ -71,16 +66,6 @@ function __mgRegister(name,cmd){
   if(typeof name!=="string"||!name||__mgTools.has(name))throw Error("Invalid or duplicate tool name")
   __mgTools.set(name,cmd)
   return cmd
-}
-async function __mgPi(register,arg){
-  const map=new Map()
-  await register({registerTool(spec){
-    if(!spec.name||map.has(spec.name))throw Error("Duplicate or missing name")
-    map.set(spec.name,spec)
-  }})
-  const [spec,args]=__mgSelect(map,arg)
-  const result=await spec.execute("mygent",spec.parameters.parse(args))
-  return __mgContent(result)
 }
 async function __mgInvoke(arg,pi,factories=[]){
   const p=module.exports
@@ -106,6 +91,48 @@ async function __mgInvoke(arg,pi,factories=[]){
   if(typeof p.execute==="function")return p.execute(JSON.parse(arg))
   const [cmd,args]=__mgSelect(new Map(Object.entries(p)),arg)
   return cmd.execute(args)
+}
+`
+export const piAdapter=String.raw`
+function __mgBounds(field,options={},min,max){
+  for(const [key,value] of Object.entries(options)){
+    if(["description","title","default","examples"].includes(key))continue
+    if(typeof value!=="number")throw Error("Unsupported TypeBox constraint")
+    if(key===min)field=field.min(value)
+    else if(key===max)field=field.max(value)
+    else throw Error("Unsupported TypeBox constraint")
+  }
+  return field
+}
+const __mgType={
+  Object:tool.schema.object, Optional:tool.schema.optional,
+  Union:tool.schema.union, Literal:tool.schema.literal, Boolean:tool.schema.boolean,
+  Array:(t,o)=>__mgBounds(tool.schema.array(t),o,"minItems","maxItems"),
+  String:o=>__mgBounds(tool.schema.string(),o,"minLength","maxLength"),
+  Number:o=>__mgBounds(tool.schema.number(),o,"minimum","maximum"),
+  Integer:o=>__mgBounds(tool.schema.number().int(),o,"minimum","maximum")
+}
+function StringEnum(values){
+  if(!Array.isArray(values)||!values.length||values.some(v=>typeof v!=="string"))throw Error("Invalid enum")
+  return tool.schema.enum(values)
+}
+async function __mgPi(register,arg){
+  const map=new Map(),starts=[]
+  await register({
+    registerTool(spec){
+      if(!spec.name||map.has(spec.name))throw Error("Duplicate or missing name")
+      if(spec.defaultActive===false||!["direct","model-only"].includes(spec.exposure??"direct"))throw Error("Inactive tool")
+      map.set(spec.name,spec)
+    },
+    on(event,fn){
+      if(event!=="session_start"||typeof fn!=="function")throw Error("Unsupported Pi event")
+      starts.push(fn)
+    }
+  })
+  for(const fn of starts.slice())await fn(Object.freeze({type:"session_start"}))
+  const [spec,args]=__mgSelect(map,arg)
+  const result=await spec.execute("mygent",spec.parameters.parse(args),Object.freeze({aborted:false}))
+  return __mgContent(result)
 }
 `
 export const pythonAdapter=String.raw`

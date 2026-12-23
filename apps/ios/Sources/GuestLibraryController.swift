@@ -4,7 +4,7 @@ import GuestKit
 
 /// All paths and picker grants stay native. The page can only request presentation.
 @MainActor
-final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
+final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, UIDocumentInteractionControllerDelegate {
     private static let library = GuestLibrary(root: URL.applicationSupportDirectory
         .appendingPathComponent("GuestLibrary", isDirectory: true))
     private let stack = UIStackView()
@@ -13,6 +13,8 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
     private let scroll = UIScrollView()
     private let inspector = NativeInspector()
     private var handoff: UIDocumentInteractionController?
+    private var handoffProfile: UUID?
+    private var pendingHandoffs = Set<UUID>()
     private var selected: UUID?
     private var launchTarget: GuestLaunch?
     private var shortcuts: [GuestLibrary.Shortcut] = []
@@ -118,6 +120,8 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         stack.addArrangedSubview(status)
         stack.addArrangedSubview(content)
         stack.addArrangedSubview(inspector.panel(in: content))
+        NotificationCenter.default.addObserver(self, selector: #selector(resumeLibrary),
+            name: UIApplication.didBecomeActiveNotification, object: nil)
         reload()
     }
 
@@ -148,7 +152,20 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         return control
     }
 
+    @objc private func resumeLibrary() {
+        guard job == nil, !busy, presentedViewController == nil,
+              navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
+        reload(afterSave: { [weak self] in
+            guard let self, let id = selected, pendingHandoffs.contains(id) else { return }
+            scroll.setContentOffset(.zero, animated: false)
+        }) { _ in nil }
+    }
+
     private func reload(_ mutation: @escaping (GuestLibrary) async throws -> UUID? = { _ in nil }) {
+        reload(afterSave: nil, mutation)
+    }
+
+    private func reload(afterSave: (() -> Void)?, _ mutation: @escaping (GuestLibrary) async throws -> UUID?) {
         guard !busy else { return }
         busy = true
         stack.isUserInteractionEnabled = false
@@ -168,7 +185,9 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
                 if let id = try await mutation(Self.library) { selected = id }
                 let profiles = try await Self.library.profiles()
                 shortcuts = try await Self.library.shortcuts()
-                let item = profiles.first(where: { $0.id == selected }) ?? profiles.first
+                pendingHandoffs = await Self.library.pendingHandoffs(in: profiles)
+                let item = profiles.first(where: { $0.id == selected })
+                    ?? profiles.first(where: { pendingHandoffs.contains($0.id) }) ?? profiles.first
                 selected = item?.id
                 var files = [URL]()
                 var ipa: URL?
@@ -181,6 +200,8 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
                 status.text = "On this device · \(profiles.count) profiles. Packages are stored as data. Mygent cannot execute imported apps."
                 draw(profiles, current: item, ipa: ipa, files: files)
                 prepareReview()
+                if job == nil, let afterSave, UIApplication.shared.applicationState == .active,
+                   navigationController?.topViewController === self { afterSave() }
             } catch {
                 status.text = error.localizedDescription
                 finish(nil)
@@ -193,6 +214,17 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         _ = button("Import IPA as a new profile", "library.import") { $0.pick(nil) }
         _ = button("Refresh", "library.refresh", testable: true) { $0.reload() }
         if job == nil {
+            if let item = current, pendingHandoffs.contains(item.id) {
+                label("Continue setup · " + item.title, heading: true)
+                label("You selected a destination for this IPA. Confirm installation in LiveContainer, then check the installed filename and data folder here. Sharing alone does not confirm installation.")
+                _ = button("Review installed guest", "library.resume") { $0.editTarget(item) }
+                _ = button("Dismiss reminder", "library.dismissReminder") { host in
+                    host.reload { library in
+                        try await library.setHandoffPending(false, for: item.id)
+                        return item.id
+                    }
+                }
+            }
             label("LiveContainer · installed guests", heading: true)
             label("Link an existing guest without copying its IPA. Shortcuts stay on this device.")
             _ = button("Link guest without IPA", "library.shortcut") { $0.editTarget(nil) }
@@ -218,7 +250,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         for profile in profiles {
             let id = profile.id
             let title = "\(profile.title) · \(profile.version) · \(id.uuidString.prefix(8))"
-            let select = button(title, "profile." + id.uuidString, testable: true) {
+            let select = button((pendingHandoffs.contains(id) ? "Continue setup · " : "") + title, "profile." + id.uuidString, testable: true) {
                 $0.selected = id
                 $0.reload()
             }
@@ -252,7 +284,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         }
         label("To install this profile in LiveContainer, send a copy and choose LiveContainer in the iOS menu. Review the package there before installing. Only the original IPA is shared.")
         _ = button("Open IPA in…", "library.handoff") { host in
-            host.openIn(ipa)
+            host.openIn(ipa, profile: item.id)
         }
         _ = button("Export original IPA", "library.export") { $0.export(ipa) }
         if job == nil {
@@ -335,20 +367,39 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
         }
-        form.addAction(UIAlertAction(title: "Save", style: .default) { [weak self, weak form] _ in
-            guard let self, let fields = form?.textFields, fields.count == 2 else { return }
-            let name = (fields[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let folder = (fields[1].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let guest = GuestLaunch(link: name) ?? GuestLaunch(name: name, container: folder) else {
-                status.text = "Invalid guest. Check the .app filename, folder or LiveContainer launch link."
-                return
+        func save(_ title: String, test: Bool) -> UIAlertAction {
+            UIAlertAction(title: title, style: .default) { [weak self, weak form] _ in
+                guard let self, let fields = form?.textFields, fields.count == 2 else { return }
+                let name = (fields[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let folder = (fields[1].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                guard let guest = GuestLaunch(link: name) ?? GuestLaunch(name: name, container: folder) else {
+                    status.text = "Invalid guest. Check the .app filename, folder or LiveContainer launch link."
+                    return
+                }
+                var next: (() -> Void)?
+#if MYGENT_RUNE
+                if test, let runner = testRunner {
+                    next = { [weak self] in
+                        guard let self else { return }
+                        let tests = RuneTestsController(runner: runner, linkedGuest: guest,
+                            suggestedPlan: suggestedPlan, reviewToken: reviewToken)
+                        navigationController?.pushViewController(tests, animated: true)
+                    }
+                }
+#endif
+                reload(afterSave: next) { library in
+                    if let id { try await library.setLaunchTarget(guest, for: id) }
+                    else { try await library.linkInstalled(guest) }
+                    return id
+                }
             }
-            reload { library in
-                if let id { try await library.setLaunchTarget(guest, for: id) }
-                else { try await library.linkInstalled(guest) }
-                return id
-            }
-        })
+        }
+        form.addAction(save("Save", test: false))
+#if MYGENT_RUNE
+        if testRunner != nil, UIApplication.shared.canOpenURL(URL(string: "livecontainer://livecontainer-launch")!) {
+            form.addAction(save("Save and review test", test: true))
+        }
+#endif
         if let id, current != nil {
             form.addAction(UIAlertAction(title: "Unlink", style: .destructive) { [weak self] _ in
                 self?.reload { library in try await library.setLaunchTarget(nil, for: id); return id }
@@ -358,7 +409,19 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         present(form, animated: true)
     }
 
-    private func openIn(_ ipa: URL) {
+    func documentInteractionController(_ controller: UIDocumentInteractionController,
+                                       willBeginSendingToApplication application: String?) {
+        guard controller === handoff, let id = handoffProfile, job == nil else { return }
+        handoffProfile = nil
+        reload(afterSave: { [weak self] in
+            self?.scroll.setContentOffset(.zero, animated: false)
+        }) { library in
+            try await library.setHandoffPending(true, for: id)
+            return id
+        }
+    }
+
+    private func openIn(_ ipa: URL, profile: UUID) {
         guard job == nil, !busy, presentedViewController == nil,
               UIApplication.shared.applicationState == .active,
               let anchor = content.arrangedSubviews.first(where: { $0.accessibilityIdentifier == "library.handoff" }),
@@ -368,8 +431,11 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
         // system document picker, never via a network URL or a loopback file server.
         let menu = UIDocumentInteractionController(url: ipa)
         handoff = menu
+        handoffProfile = profile
+        menu.delegate = self
         if !menu.presentOpenInMenu(from: anchor.bounds, in: anchor, animated: true) {
             handoff = nil
+            handoffProfile = nil
             status.text = "No compatible app appeared. Export the IPA to Files and choose it from LiveContainer’s import menu."
         }
     }
@@ -403,6 +469,14 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate {
             message: "\(profile.bundle) · \(profile.id.uuidString.prefix(8))\nThe imported package and all test files in this profile will be removed.",
             preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        if launchTarget != nil {
+            alert.addAction(UIAlertAction(title: "Delete profile and keep guest shortcut", style: .destructive) { [weak self] _ in
+                self?.reload { library in
+                    try await library.keepShortcutAndRemove(profile.id)
+                    return nil
+                }
+            })
+        }
         alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { [weak self] _ in
             self?.reload { library in
                 try await library.remove(profile.id)

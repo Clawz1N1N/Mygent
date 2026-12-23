@@ -165,9 +165,29 @@ pub struct Library {
     review: bool,
     preview: Option<Skill>,
     server: Option<Server>,
+    tool_filter: TextEdit,
+    tool_offset: usize,
     tool: Option<usize>,
     arguments: TextEdit,
     result: String,
+}
+const TOOL_PAGE: usize = 16;
+fn matching_tools(server: &Server, filter: &str) -> Vec<usize> {
+    let query = filter.trim().to_lowercase();
+    server
+        .tools
+        .iter()
+        .enumerate()
+        .filter(|(_, tool)| {
+            query.is_empty()
+                || ["name", "description"].iter().any(|field| {
+                    tool[*field]
+                        .as_str()
+                        .is_some_and(|s| s.to_lowercase().contains(&query))
+                })
+        })
+        .map(|(i, _)| i)
+        .collect()
 }
 impl Library {
     pub fn close(&mut self) {
@@ -446,6 +466,7 @@ pub fn view(s: &State) -> El {
                             let Some(server) = s.library.server.as_ref() else {
                                 return;
                             };
+                            if !s.mcp.allowed(&server.url){return}
                             let mut server = server.clone();
                             let args = s.library.arguments.text.clone();
                             s.library.result.clear();
@@ -475,8 +496,47 @@ pub fn view(s: &State) -> El {
                         .child(note(&l.result))
                 }
             } else {
-                content = content.child(note(&format!("{} tools available", server.tools.len())));
-                for (i, tool) in server.tools.iter().enumerate() {
+                let matches = matching_tools(server, &l.tool_filter.text);
+                let start = l.tool_offset.min(matches.len());
+                let end = (start + TOOL_PAGE).min(matches.len());
+                content = content.child(
+                    text_input(&l.tool_filter, type_::BODY)
+                        .key("mcp-filter")
+                        .w_full()
+                        .h(40.)
+                        .color(t.text)
+                        .placeholder("Filter by name or description", t.text_secondary)
+                        .on_edit(|s: &mut State| {
+                            s.library.tool_offset = 0;
+                            &mut s.library.tool_filter
+                        }),
+                );
+                if matches.is_empty() {
+                    content = content.child(note("No matching tools."));
+                } else {
+                    content = content.child(note(&format!(
+                        "{}–{} of {} matching · {} available",
+                        start + 1,
+                        end,
+                        matches.len(),
+                        server.tools.len()
+                    )));
+                }
+                let mut pages = row().gap(6.);
+                if start > 0 {
+                    pages =
+                        pages.child(button("tools-prev", "Previous", false, s.dark, move |s| {
+                            s.library.tool_offset = start.saturating_sub(TOOL_PAGE)
+                        }));
+                }
+                if end < matches.len() {
+                    pages = pages.child(button("tools-next", "Next", false, s.dark, move |s| {
+                        s.library.tool_offset = end
+                    }));
+                }
+                content = content.child(pages);
+                for &i in &matches[start..end] {
+                    let tool = &server.tools[i];
                     content = content.child(button(
                         &format!("mcp-tool-{i}"),
                         &tool["name"]
@@ -499,11 +559,25 @@ pub fn view(s: &State) -> El {
                 "Documentation servers · inspect tools without sharing chats.",
             ));
             for (i, (name, url)) in SERVERS.iter().enumerate() {
+                if s.mcp.registered(url) {
+                    continue;
+                }
                 content = content
                     .child(button(&format!("mcp-{i}"), name, false, s.dark, move |s| {
-                        s.load_library(async move { Server::connect(i).await.map(Load::Connected) })
+                        if !s.mcp.registered(SERVERS[i].1) {
+                            s.load_library(
+                                async move { Server::connect(i).await.map(Load::Connected) },
+                            )
+                        }
                     }))
                     .child(note(url))
+                    .child(button(
+                        &format!("save-builtin-{i}"),
+                        "Save to my servers",
+                        false,
+                        s.dark,
+                        move |s| s.save_builtin(i),
+                    ))
             }
         }
     } else if let Some(p) = &l.preview {
@@ -856,6 +930,16 @@ pub fn view(s: &State) -> El {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn mcp_tool_filter_retains_original_dispatch_indices() {
+        let mut srv = Server::default();
+        srv.tools=(0..180).map(|i|serde_json::json!({"name":format!("task_{i}"),"description":if i%2==1{"Check files"}else{"List"}})).collect();
+        let matches = matching_tools(&srv, " CHECK ");
+        assert_eq!(matches.len(), 90);
+        assert_eq!(matches[TOOL_PAGE], 33);
+        assert_eq!(matching_tools(&srv, "task_179"), vec![179]);
+        assert!(matching_tools(&srv, "unknown").is_empty());
+    }
     #[test]
     fn more_than_twelve_reviewed_items_can_be_installed() {
         let mut rt = app().headless_runtime((375., 812.), rune::Env::default());

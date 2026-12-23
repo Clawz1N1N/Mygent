@@ -34,6 +34,28 @@ final class FreefallPlan {
     private boolean stopped;
     // Stable numeric codes for the Rune JNI boundary. No app IDs leave the activity.
     static final int CANCELLED = 1, EXPIRED = 2, INTERRUPTED = 3;
+    // Timings and failure codes only. No screen text or app identifiers.
+    static final int ASSERT_TIMEOUT = 1, ACTION_FAILED = 2, NOT_FOUND = 3,
+            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7;
+    private int failure, slowest;
+    private long peak;
+    int failure() { return failure; }
+    int slowest() { return slowest; }
+    long peak() { return peak; }
+    String diagnostics() {
+        String reason = switch (failure) {
+            case ASSERT_TIMEOUT -> "Expected state timed out.";
+            case ACTION_FAILED -> "Action not confirmed. Inspect before retrying.";
+            case NOT_FOUND -> "Control not found.";
+            case UNAVAILABLE -> "Control hidden or stale.";
+            case DISABLED -> "Control disabled.";
+            case FIELD_CHANGED -> "Field no longer empty or editable.";
+            case WINDOW_CHANGED -> "Target window unavailable.";
+            default -> "";
+        };
+        return (reason.isEmpty() ? "" : "\n" + reason) +
+                (slowest == 0 ? "" : "\nLongest measured step: " + slowest + " (" + peak + " ms)");
+    }
     private int interruption;
     int interruption() { return interruption; }
     void interrupt(int reason, long now) {
@@ -106,6 +128,10 @@ final class FreefallPlan {
     }
 
     int observe(boolean success, long now, int window, String bounds) {
+        return observe(success, now, window, bounds, 0);
+    }
+
+    int observe(boolean success, long now, int window, String bounds, int cause) {
         if (interval == 0 || stopped || now < start) throw new IllegalStateException();
         long elapsed = now - start;
         boolean ready = step().operation().equals("ready");
@@ -129,6 +155,11 @@ final class FreefallPlan {
         }
         if (index != 0) times.append(" / ");
         times.append(elapsed);
+        if (slowest == 0 || elapsed > peak) {
+            slowest = index + 1;
+            peak = elapsed;
+        }
+        if (!success) failure = cause != 0 ? cause : step().observes() ? ASSERT_TIMEOUT : ACTION_FAILED;
         if (success) index++;
         stopped = !success || index == steps.size();
         if (stopped) { duration = now - began; return success ? 0 : -1; }

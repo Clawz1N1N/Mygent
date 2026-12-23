@@ -72,6 +72,16 @@ public final class FreefallPlanTest {
         timeout.begin(0);
         check(timeout.observe(true, 9999, 1, "A") == 1);
         check(timeout.observe(true, 10000, 1, "A") == -1);
+        check(timeout.failure() == FreefallPlan.ASSERT_TIMEOUT && timeout.peak() == 10000);
+        check(async.failure() == 0 && async.slowest() == 2 && async.peak() == 3586);
+        FreefallPlan failed = new FreefallPlan("ready start\ntap start\nvisible finish");
+        failed.begin(0);
+        check(failed.observe(false, 5, 1, null, FreefallPlan.NOT_FOUND) > 0);
+        check(failed.observe(true, 50, 1, "A") > 0 && failed.observe(true, 146, 1, "A") > 0);
+        check(failed.failure() == 0);
+        check(failed.observe(false, 166, 1, null, FreefallPlan.DISABLED) == -1);
+        check(failed.failure() == FreefallPlan.DISABLED && failed.diagnostics().contains("Control disabled"));
+        check(failed.slowest() == 1 && failed.peak() == 146);
         String extended = "tap save\nenabled saved\n".repeat(50);
         invalid(extended + "tap final");
         FreefallPlan large = new FreefallPlan(extended);

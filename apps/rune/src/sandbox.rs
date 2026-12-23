@@ -342,14 +342,29 @@ impl Vm {
     }
 
     fn js(&mut self, src: &str, input: &str, validate: bool) -> Res<String> {
-        let pi = src.contains("pi.registerTool(");
+        let pi = src
+            .split("pi.registerTool")
+            .skip(1)
+            .any(|tail| tail.trim_start().starts_with('('));
         let mut code = adapter("toolAdapter").to_owned();
+        if pi || src.contains("typebox") || src.contains("/pi-ai") {
+            code.push_str(adapter("piAdapter"));
+        }
         let mut exports = String::new();
         let mut opencode = false;
         let mut factories = Vec::new();
         let mut adk = false;
         let mut interface = false;
         for line in src.lines() {
+            let fixed;
+            let line = if pi && line.contains("StringEnum([") {
+                fixed = line
+                    .replace("] as const)", "])")
+                    .replace("] as const,", "],");
+                fixed.as_str()
+            } else {
+                line
+            };
             let normalized = line.trim_start();
             if normalized.starts_with("import") {
                 let key = line.replace([' ', '\t', ';', '"', '\''], "");
@@ -410,6 +425,22 @@ impl Vm {
                     "import{McpServer}from@modelcontextprotocol/sdk/server/mcp.js" => {
                         code.push_str(adapter("mcpAdapter"));
                         code.push_str("const McpServer=__mgMcpServer;\n");
+                        continue;
+                    }
+                    _ if pi
+                        && matches!(
+                            key.split_once("from"),
+                            Some((
+                                "import{StringEnum}"
+                                    | "import{StringEnum,Type}"
+                                    | "import{Type,StringEnum}",
+                                "@earendil-works/pi-ai" | "@mariozechner/pi-ai"
+                            ))
+                        ) =>
+                    {
+                        if key.contains("Type") {
+                            code.push_str("const Type=__mgType;\n");
+                        }
                         continue;
                     }
                     "import{Type}from@earendil-works/pi-ai"
@@ -486,7 +517,7 @@ impl Vm {
             if let Some(body) = normalized.strip_prefix("export default ") {
                 code.push_str("module.exports = ");
                 if opencode && body.starts_with("async") {
-                    factories.push("module.exports");
+                    factories.push("module.exports".to_owned());
                 }
                 if pi {
                     code.push_str(
@@ -511,7 +542,7 @@ impl Vm {
                             .bytes()
                             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$'))
                     {
-                        factories.push(id.trim());
+                        factories.push(id.trim().to_owned());
                         code.push_str(&format!("const {id}={rhs}\n"));
                         continue;
                     }
@@ -646,7 +677,8 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
     // Charge the guest for both SDK parsing and execution. Only extend the
     // budget for isolated interpreters loading the larger SDK declarations.
     store.set_fuel(match kind {
-        "js" if src.contains("@openai/agents")
+        "js" if src.contains("pi.registerTool")
+            || src.contains("@openai/agents")
             || src.contains("@google/adk")
             || src.contains("@mastra/core/tools")
             || src.contains("@modelcontextprotocol/sdk") =>

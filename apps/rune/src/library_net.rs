@@ -422,6 +422,72 @@ fn unpack(raw: &str, id: u64) -> Result<Value> {
     }
     Ok(value["result"].clone())
 }
+// Never present a truncated tool list as a complete capability check.
+#[derive(Default)]
+struct ToolPages {
+    seen: std::collections::HashSet<String>,
+    names: std::collections::HashSet<String>,
+    bytes: u64,
+}
+impl ToolPages {
+    fn append(&mut self, mut page: Value, tools: &mut Vec<Value>) -> Result<Option<String>> {
+        self.bytes += page.to_string().len() as u64;
+        if self.bytes > 8 * MAX {
+            return Err("MCP catalogue exceeds the 8 MiB discovery budget.".into());
+        }
+        let next = match &page["nextCursor"] {
+            Value::Null => None,
+            Value::String(c) if c.is_empty() => None,
+            Value::String(c) if c.len() <= 8192 && self.seen.insert(c.clone()) => Some(c.clone()),
+            _ => return Err("Invalid or repeated MCP cursor.".into()),
+        };
+        let items = page["tools"].as_array_mut().ok_or("No tool list.")?;
+        for tool in items.drain(..) {
+            if let Some(name) = tool["name"].as_str().filter(|v| valid(v))
+                && tool["inputSchema"].is_object()
+            {
+                if !self.names.insert(name.to_owned()) {
+                    return Err("Ambiguous MCP tool name.".into());
+                }
+                tools.push(tool);
+            }
+        }
+        Ok(next)
+    }
+}
+#[test]
+fn mcp_discovery_reads_large_catalogues_and_rejects_cycles() {
+    let mut pages = ToolPages::default();
+    let mut tools = vec![];
+    for i in 0..8 {
+        let batch = (0..20)
+            .map(|n| json!({"name":format!("op_{}",i*20+n),"inputSchema":{}}))
+            .collect::<Vec<_>>();
+        let cursor = pages
+            .append(
+                json!({"tools":batch,"nextCursor":i.to_string()}),
+                &mut tools,
+            )
+            .unwrap();
+        assert_eq!(cursor, Some(i.to_string()));
+    }
+    assert_eq!(tools.len(), 160);
+    assert!(
+        pages
+            .append(json!({"tools":[],"nextCursor":"2"}), &mut tools)
+            .is_err()
+    );
+    assert!(
+        pages
+            .append(
+                json!({"tools":[{"name":"op_0","inputSchema":{}}]}),
+                &mut tools
+            )
+            .is_err()
+    );
+    pages.bytes = 8 * MAX;
+    assert!(pages.append(json!({"tools":[]}), &mut tools).is_err());
+}
 impl Server {
     async fn rpc(&mut self, method: &str, params: Value) -> Result<Value> {
         let mut body = json!({"jsonrpc":"2.0","method":method,"params":params});
@@ -461,19 +527,28 @@ impl Server {
             .ok_or("Unsupported MCP version.")?
             .into();
         s.rpc("notifications/initialized", json!({})).await?;
+        #[cfg(target_arch = "wasm32")]
+        #[wasm_bindgen::prelude::wasm_bindgen]
+        extern "C" {
+            #[wasm_bindgen(js_namespace=performance,js_name=now)]
+            fn clock() -> f64;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let started = clock();
+        #[cfg(not(target_arch = "wasm32"))]
+        let started = std::time::Instant::now();
+        let mut pages = ToolPages::default();
         let mut params = json!({});
-        for _ in 0..5 {
-            let list = s.rpc("tools/list", params).await?;
-            let tools = list["tools"].as_array().ok_or("No tool list.")?;
-            for tool in tools {
-                if tool["name"].as_str().is_some_and(valid)
-                    && tool["inputSchema"].is_object()
-                    && s.tools.len() < 100
-                {
-                    s.tools.push(tool.clone());
-                }
+        loop {
+            #[cfg(target_arch = "wasm32")]
+            let expired = clock() - started > 60000.;
+            #[cfg(not(target_arch = "wasm32"))]
+            let expired = started.elapsed().as_secs() >= 60;
+            if expired {
+                return Err("MCP tool discovery timed out.".into());
             }
-            let Some(cursor) = list["nextCursor"].as_str().filter(|s| !s.is_empty()) else {
+            let list = s.rpc("tools/list", params).await?;
+            let Some(cursor) = pages.append(list, &mut s.tools)? else {
                 break;
             };
             params = json!({"cursor":cursor});

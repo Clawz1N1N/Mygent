@@ -7,6 +7,10 @@ const LIMIT: usize = 32;
 pub(crate) struct Registry {
     items: Vec<Saved>,
     inbox: Vec<Endpoint>,
+    #[serde(skip)]
+    checks: std::collections::HashMap<Endpoint, Check>,
+    #[serde(skip)]
+    serial: u64,
 }
 #[derive(Serialize, Deserialize)]
 struct Saved {
@@ -88,6 +92,17 @@ impl Registry {
     pub(crate) fn enabled_count(&self) -> usize {
         self.items.iter().filter(|e| e.enabled).count()
     }
+    pub(super) fn registered(&self, address: &str) -> bool {
+        Endpoint::new("server", address).is_ok_and(|e| self.contains(&e))
+    }
+    pub(super) fn allowed(&self, address: &str) -> bool {
+        Endpoint::new("server", address).is_ok_and(|e| {
+            !self
+                .items
+                .iter()
+                .any(|s| !s.enabled && s.endpoint.url == e.url)
+        })
+    }
     fn contains(&self, e: &Endpoint) -> bool {
         self.items.iter().any(|s| s.endpoint.url == e.url)
     }
@@ -158,7 +173,96 @@ pub(super) struct Editor {
     remove: Option<usize>,
 }
 
+enum Check {
+    Pending(u64),
+    Done(String),
+}
+impl Registry {
+    fn begin(&mut self, e: &Endpoint) -> Option<u64> {
+        if !self.items.iter().any(|s| s.enabled && s.endpoint == *e)
+            || matches!(self.checks.get(e), Some(Check::Pending(_)))
+        {
+            return None;
+        }
+        self.serial += 1;
+        self.checks.insert(e.clone(), Check::Pending(self.serial));
+        Some(self.serial)
+    }
+    fn status(&self, e: &Endpoint) -> &str {
+        match self.checks.get(e) {
+            Some(Check::Pending(_)) => "Checking…",
+            Some(Check::Done(note)) => note,
+            None => "Not checked this session",
+        }
+    }
+}
 impl State {
+    fn finish_check(&mut self, e: Endpoint, id: u64, result: net::Result<Server>) {
+        if !matches!(self.mcp.checks.get(&e),Some(Check::Pending(n)) if *n==id) {
+            return;
+        }
+        let mut removed = 0;
+        for chat in &mut self.chats {
+            let grants = &mut chat.mcp_offers.entries;
+            let before = grants.len();
+            grants.retain(|g| {
+                g.endpoint.url != e.url || result.as_ref().is_ok_and(|s| g.resolve(s).is_ok())
+            });
+            removed += before - grants.len();
+        }
+        let mut note = match result {
+            Ok(s) => format!("Last check passed · {} tools", s.tools.len()),
+            Err(err) => format!(
+                "Last check failed · {}",
+                err.chars().take(180).collect::<String>()
+            ),
+        };
+        if removed > 0 {
+            note.push_str(&format!(" · {removed} offers revoked"))
+        }
+        self.mcp.checks.insert(e, Check::Done(note));
+    }
+    fn check_server(&mut self, e: Endpoint) {
+        let Some(id) = self.mcp.begin(&e) else { return };
+        let handle = self.handle.clone();
+        let job = async move {
+            let result = Server::custom(&e.name, &e.url).await;
+            handle.update(move |s, _| s.finish_check(e, id, result));
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || {
+            net::blocking(async move {
+                job.await;
+                Ok(())
+            })
+        });
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(job);
+    }
+    fn check_servers(&mut self) {
+        let endpoints = self
+            .mcp
+            .items
+            .iter()
+            .filter(|i| i.enabled)
+            .map(|i| i.endpoint.clone())
+            .collect::<Vec<_>>();
+        for e in endpoints {
+            self.check_server(e)
+        }
+    }
+    pub(super) fn save_builtin(&mut self, index: usize) {
+        let Some((name, url)) = SERVERS.get(index) else {
+            return;
+        };
+        match Endpoint::new(name, url).and_then(|e| self.mcp.add(e, true)) {
+            Ok(()) => {
+                self.library.error.clear();
+                self.save()
+            }
+            Err(e) => self.library.error = e,
+        }
+    }
     fn add_server(&mut self) {
         let e = &self.library.custom;
         match Endpoint::new(&e.name.text, &e.address.text).and_then(|v| self.mcp.add(v, true)) {
@@ -209,6 +313,10 @@ pub(super) fn panel(s: &State) -> El {
         .child(input(&editor.name,"mcp-name","Server name").on_edit(|s:&mut State|&mut s.library.custom.name))
         .child(input(&editor.address,"mcp-url","https://…/mcp").on_edit(|s:&mut State|&mut s.library.custom.address))
         .child(button("mcp-save","Save server",true,s.dark,State::add_server));
+    if s.mcp.enabled_count() > 0 {
+        p=p.child(label("Checks request tool lists only. Unreachable or changed tools lose their chat permissions."))
+            .child(button("check-mcp","Check enabled servers",false,s.dark,State::check_servers));
+    }
     for grant in &s.chats[s.active].mcp_offers.entries {
         let id = grant.id;
         p = p
@@ -236,13 +344,21 @@ pub(super) fn panel(s: &State) -> El {
                 "{} · {}",
                 cfg.name,
                 if item.enabled {
-                    "Disconnected"
+                    s.mcp.status(cfg)
                 } else {
                     "Disabled"
                 }
             )))
             .child(label(&cfg.url));
         if item.enabled {
+            let target = cfg.clone();
+            card = card.child(button(
+                &format!("check-mcp-{i}"),
+                "Check tools",
+                false,
+                s.dark,
+                move |s| s.check_server(target.clone()),
+            ));
             let cfg = cfg.clone();
             card = card.child(button(
                 &format!("connect-mcp-{i}"),
@@ -285,6 +401,7 @@ pub(super) fn panel(s: &State) -> El {
                 saved.enabled ^= true;
                 saved.share = false;
                 let url = saved.endpoint.url.clone();
+                s.mcp.checks.remove(&saved.endpoint);
                 for c in &mut s.chats {
                     c.mcp_offers.revoke(&url);
                 }
@@ -300,6 +417,7 @@ pub(super) fn panel(s: &State) -> El {
                     s.dark,
                     move |s| {
                         let item = s.mcp.items.remove(i);
+                        s.mcp.checks.remove(&item.endpoint);
                         for c in &mut s.chats {
                             c.mcp_offers.revoke(&item.endpoint.url);
                         }
@@ -399,8 +517,15 @@ impl Offers {
             self.entries.remove(i);
             return Ok(());
         }
-        if self.entries.len() >= 8 || schema.to_string().len() > 8192 {
-            return Err("Offer up to eight tools with schemas of at most 8 KiB each.".into());
+        let used: usize = self
+            .entries
+            .iter()
+            .map(|g| g.schema.to_string().len())
+            .sum();
+        if used + schema.to_string().len() > 65536 {
+            return Err(
+                "The combined MCP schemas exceed 64 KiB. Stop offering unused tools first.".into(),
+            );
         }
         self.serial += 1;
         self.entries.push(Grant {
@@ -486,6 +611,9 @@ pub(super) fn offer_button(s: &State, server: &Server, i: usize) -> El {
 pub(crate) fn proposed(s: &State) -> Option<El> {
     let c = &s.chats[s.active];
     let (grant, _) = c.mcp_offers.parse(c)?;
+    if !s.mcp.allowed(&grant.endpoint.url) {
+        return None;
+    }
     let label = format!(
         "Review MCP · {} · {}",
         grant.endpoint.name,
@@ -496,6 +624,9 @@ pub(crate) fn proposed(s: &State) -> Option<El> {
         let Some((grant, args)) = c.mcp_offers.parse(c) else {
             return;
         };
+        if !s.mcp.allowed(&grant.endpoint.url) {
+            return;
+        }
         s.library.show(true);
         s.load_library(async move {
             let server = Server::custom(&grant.endpoint.name, &grant.endpoint.url).await?;
@@ -509,6 +640,56 @@ pub(crate) fn proposed(s: &State) -> Option<El> {
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
+    #[test]
+    fn refresh_revokes_stale_tools_ignores_old_callbacks_and_never_persists_health() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        let e = Endpoint::new("Docs", "https://docs.example/mcp").unwrap();
+        s.mcp.add(e.clone(), true).unwrap();
+        let mut srv = Server::default();
+        srv.url = e.url.clone();
+        for i in 0..15 {
+            let tool =
+                serde_json::json!({"name":format!("find_{i}"),"inputSchema":{"type":"object"}});
+            s.chats[0]
+                .mcp_offers
+                .toggle(e.clone(), contract(&tool), 0)
+                .unwrap();
+            srv.tools.push(tool);
+        }
+        let stale = s.mcp.begin(&e).unwrap();
+        assert!(s.mcp.begin(&e).is_none());
+        s.mcp.checks.remove(&e);
+        let id = s.mcp.begin(&e).unwrap();
+        s.finish_check(e.clone(), stale, Err("late".into()));
+        assert_eq!(s.chats[0].mcp_offers.entries.len(), 15);
+        srv.tools.pop();
+        srv.tools[0]["inputSchema"]["type"] = "array".into();
+        s.finish_check(e.clone(), id, Ok(srv));
+        assert_eq!(s.chats[0].mcp_offers.entries.len(), 13);
+        assert!(s.mcp.status(&e).contains("2 offers revoked"));
+        let id = s.mcp.begin(&e).unwrap();
+        s.finish_check(e.clone(), id, Err("offline".into()));
+        assert!(s.chats[0].mcp_offers.entries.is_empty());
+        assert!(!serde_json::to_string(&s.mcp).unwrap().contains("offline"));
+        s.mcp.items[0].enabled = false;
+        assert!(s.mcp.begin(&e).is_none());
+    }
+    #[test]
+    fn disabling_a_saved_documentation_server_also_blocks_catalogue_shortcuts() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        let url = SERVERS[0].1;
+        assert!(s.mcp.allowed(url) && !s.mcp.registered(url));
+        s.save_builtin(0);
+        assert!(s.mcp.registered(url) && s.mcp.allowed(url));
+        s.mcp.items[0].enabled = false;
+        assert!(!s.mcp.allowed(url));
+        s.library.show(true);
+        rt.frame(0.);
+        assert!(rt.find("mcp-0").is_none());
+        assert!(rt.find("toggle-mcp-0").is_some());
+    }
     #[test]
     fn grants_are_chat_local_revocable_and_bound_to_the_reviewed_schema() {
         let mut s = Server::default();

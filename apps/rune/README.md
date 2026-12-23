@@ -85,9 +85,9 @@ Open **Plugins & MCP** from the chat list. Search GitHub repositories tagged Myg
 
 Native clients run QuickJS and MicroPython inside bounded Wasm interpreters. The web target uses a worker. Supported forms include CommonJS text functions, Python transforms, a subset of OpenCode tools with nested arguments, Pi registerTool examples and synchronous Python MCP and LangChain decorators. Limited TypeScript annotations are accepted. Use a GitHub file URL to resolve a script to a commit, review the source and install it locally. Native Wasm supports the Mygent transform interface and a restricted WASI text stream. Host filesystem access, network access, arbitrary package installation and shell commands are unavailable in these interpreters.
 
-The **MCP** tab stores up to 32 custom Streamable HTTP servers alongside built-in documentation services. Connect manually to inspect a server. JSON and event-stream responses are supported. Review the input schema and enter JSON arguments. **Send arguments** contacts that server. **Add result to draft** inserts a quoted result for review. No tool calls run automatically. Changing chats or leaving the panel discards the connection state and ignores late replies. Servers can restrict browser access via CORS.
+The **MCP** tab stores up to 32 custom Streamable HTTP servers alongside built-in documentation services. Choose **Check enabled servers** or **Check tools** to discover tools without sending chat content or executing them. Results show the last check in this session. A failed check revokes that server’s offers. Successful checks revoke missing or changed tool contracts. Connect manually to search by name or description and inspect a server. Discovery follows cursors with a 60-second pagination deadline and 8 MiB aggregate response budget. Repeated cursors and duplicate tool names produce an error. JSON and event-stream responses are supported. Review the input schema and enter JSON arguments. **Send arguments** contacts that server. **Add result to draft** inserts a quoted result for review. No tool calls run automatically. Changing chats or leaving the panel discards the connection state and ignores late replies. Servers can restrict browser access via CORS.
 
-**Offer in this chat** exposes an individual tool’s reviewed name, description and input schema for the current app session. The lead can suggest arguments. **Review MCP** reconnects and compares the schema before opening an editable proposal. Sending arguments and sharing the result remain separate actions. Remove the grant in the MCP tab. Grants do not survive restarts or travel over sync. Closing the library discards the active server connection.
+**Offer in this chat** exposes an individual tool’s reviewed name, description and input schema for the current app session. A chat can offer any number of tools within a combined 64 KiB schema budget. The lead can suggest arguments. **Review MCP** reconnects and compares the schema before opening an editable proposal. Sending arguments and sharing the result remain separate actions. Remove the grant in the MCP tab. Grants do not survive restarts or travel over sync. Closing the library discards the active server connection.
 
 ### Next request
 
@@ -133,12 +133,16 @@ Messages, bookmark URLs, shared notes and script content may contain private tex
 
 ## Android device tests
 
+Both manually written and suggested sequences can return a summary to the originating chat draft. The return ticket is single-use. Failure categories and slowest-step timing help diagnose delays without sharing element IDs or screen text.
+
 Use `ready resourceId` before tapping a control that appears during a transition. It waits up to ten seconds for the enabled, visible, clickable control to keep its position in the same window for at least 96 ms.
 
 
 Ask for a plan with resource IDs from your debug application. Open **Device tests · Review plan** for a valid `mygent-android` block in the latest reply. The editor retrieves it from process memory with a single-use ticket valid for 30 seconds. Select the target and review each step locally. Every gesture requires an assertion. Interrupted tests report partial progress. Review whether a gesture may already have run before retrying. When a reviewed sequence from chat finishes, **Add test summary to chat draft** returns only step counts, outcome and duration to the original draft.
 
 ## iOS device tests
+
+The IPA library records pending handoffs locally across restarts. After confirming installation and saving the guest target, you can keep the shortcut and explicitly remove the local IPA and its Mygent profile data.
 
 From the IPA library, choose **Test guest in LiveContainer** and **Launch and verify guest**. The loopback WDA session verifies a unique visible guest marker before interaction. Successful host and marker choices are held in memory per guest and data folder. If ending the runner session fails, recover that session before retrying any gestures.
 
@@ -147,7 +151,7 @@ Use **Link guest without IPA** to save a shortcut to an existing LiveContainer g
 
 ## Desktop computer use
 
-A single `mygent-window` block in the latest reply can be reviewed against a fresh window preview. Alternatively, choose ChatGPT through the private Codex host or an OpenAI-compatible vision API and explicitly send a preview with a task. This shares that image with the displayed provider. No automatic backup receives it. Inspect the proposed input before approving. **Add summary to draft** returns the input count and preview change status without screenshots, typed text or a claim of task success.
+A single `mygent-window` block in the latest reply can be reviewed against a fresh window preview. Alternatively, choose ChatGPT through the private Codex host or an OpenAI-compatible vision API and explicitly send a preview with a task. This shares that image with the displayed provider. No automatic backup receives it. Inspect the proposed input before approving. **Apply once and refresh** keeps the resulting preview local. **Apply & share next frame** authorizes one additional vision request if the selected window changes and the model, account, chat, task and frame dimensions still match. The next proposed actions still require review. No automatic requests follow a failed input or unchanged frame. **Add summary to draft** returns the input count and preview change status without screenshots, typed text or a claim of task success.
 
 **Computer use → Choose window** starts the embedded Python controller through a private pipe. Use a Python 3.11+ environment with Tk and [the platform dependencies](../../tools/control-requirements.txt). Set MYGENT_PYTHON to its absolute interpreter path if needed. Python runs in isolated mode, so install dependencies in that environment. The optional local host provides another connection on port 17350. See [desktop platform requirements](../../docs/control-desktop.md).
 

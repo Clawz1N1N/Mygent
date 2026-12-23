@@ -1,5 +1,13 @@
 [
   {
+    "lang":"js",
+    "file":"pi-session.ts",
+    "source":"import { StringEnum } from '@earendil-works/pi-ai'\nimport { Type } from 'typebox'\nimport type { ExtensionAPI } from '@earendil-works/pi-coding-agent'\nexport default function(pi: ExtensionAPI) {\n pi.on('session_start', async (ev)=>{\n  if(ev.type!=='session_start')throw Error()\n  pi.registerTool({name:'math',parameters:Type.Object({\n   action:StringEnum(['add','sub'] as const),\n   items:Type.Array(Type.Integer({minimum:0,maximum:100}),{minItems:2,maxItems:2})\n  }),async execute(id,{action,items:[a,b]},signal){if(signal.aborted)throw Error();return {content:[{type:'text',text:String(action==='add'?a+b:a-b)}]}}})\n })\n}",
+    "params":{"action":"add","items":[22,20]},
+    "bad":{"action":"foo","items":[22,20]},
+    "out":"42"
+  },
+  {
     "lang": "js",
     "file": "opencode-plugin.ts",
     "source": "import { type Plugin, tool } from '@opencode-ai/plugin'\nexport const Numbers: Plugin = async () => ({tool:{ twice: tool({args:{x:tool.schema.number().int()},execute({x}){return String(x*2)}}), upper:tool({args:{s:tool.schema.string()},execute({s}){return s.toUpperCase()}}) }})",

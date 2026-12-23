@@ -95,6 +95,7 @@ fn report(total: i32, passed: i32, elapsed: i64, interruption: i32, edited: i32)
     let plan = match edited {
         0 => "original chat plan",
         1 => "edited plan",
+        2 => "manual plan",
         _ => return None,
     };
     let outcome = if interruption != 0 {
@@ -122,6 +123,40 @@ fn report(total: i32, passed: i32, elapsed: i64, interruption: i32, edited: i32)
     };
     Some(format!("Android · {plan}\n{outcome} · {elapsed} ms"))
 }
+
+fn diagnostics(
+    failure: i32,
+    measured: i32,
+    slowest: i32,
+    peak: i64,
+    elapsed: i64,
+) -> Option<String> {
+    if slowest < 0
+        || slowest > measured
+        || peak < 0
+        || peak > elapsed
+        || (slowest == 0 && (measured != 0 || peak != 0))
+    {
+        return None;
+    }
+    let reason = match failure {
+        0 => "",
+        1 => "\nExpected state timed out.",
+        2 => "\nAction not confirmed. Inspect before retrying.",
+        3 => "\nControl not found.",
+        4 => "\nControl hidden or stale.",
+        5 => "\nControl disabled.",
+        6 => "\nField no longer empty or editable.",
+        7 => "\nTarget window unavailable.",
+        _ => return None,
+    };
+    if slowest == 0 {
+        return Some(String::new());
+    }
+    Some(format!(
+        "{reason}\nLongest measured step: {slowest} ({peak} ms)"
+    ))
+}
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_local_mygent_app_RuneTests_addResult(
@@ -133,10 +168,22 @@ pub extern "system" fn Java_local_mygent_app_RuneTests_addResult(
     elapsed: i64,
     interruption: i32,
     edited: i32,
+    failure: i32,
+    slowest: i32,
+    peak: i64,
 ) -> i32 {
-    let Some(text) = report(total, passed, elapsed, interruption, edited) else {
+    let Some(mut text) = report(total, passed, elapsed, interruption, edited) else {
         return 0;
     };
+    let failed = interruption == 0 && passed < total;
+    if failed != (failure != 0) {
+        return 0;
+    }
+    let measured = passed + i32::from(failed);
+    let Some(details) = diagnostics(failure, measured, slowest, peak, elapsed) else {
+        return 0;
+    };
+    text.push_str(&details);
     super::review_result::deliver(ticket as u64, text)
 }
 pub(super) fn tools(s: &State) -> El {
@@ -149,18 +196,14 @@ pub(super) fn tools(s: &State) -> El {
         |s: &mut State, tx: &mut rune::Tx| {
             let Ok(mut slot) = SLOT.lock() else { return };
             let ticket = super::review_result::register(s) as i64;
-            *slot = proposal(&s.chats[s.active]).map(|text| Draft {
+            *slot = Some(Draft {
                 ticket,
                 time: Instant::now(),
-                text: text.to_owned(),
+                text: proposal(&s.chats[s.active]).unwrap_or_default().to_owned(),
             });
-            let review = slot.is_some();
             drop(slot);
-            let result = if review {
-                tx.open_url_redacted(&format!("https://mygent.invalid/tests#{ticket:016x}"))
-            } else {
-                tx.open_url_redacted("https://mygent.invalid/tests")
-            };
+            let result =
+                tx.open_url_redacted(&format!("https://mygent.invalid/tests#{ticket:016x}"));
             if result.is_err() {
                 take(&SLOT, ticket);
                 s.chats[s.active].error = "Device tests unavailable.".into()
@@ -187,7 +230,17 @@ fn reviewed_android_steps() {
     }
     assert!(report(3, 3, 8, 2, 0).is_none());
     assert!(report(3, 1, 8, 4, 0).is_none());
-    assert!(report(3, 1, 8, 1, 2).is_none());
+    assert!(report(3, 1, 8, 1, 2).unwrap().contains("manual plan"));
+    assert!(report(3, 1, 8, 1, 3).is_none());
+    assert!(
+        diagnostics(3, 2, 2, 2500, 2700)
+            .unwrap()
+            .contains("Control not found")
+    );
+    assert!(diagnostics(0, 0, 0, 0, 5).unwrap().is_empty());
+    assert!(diagnostics(8, 1, 1, 5, 5).is_none());
+    assert!(diagnostics(0, 2, 3, 5, 5).is_none());
+    assert!(diagnostics(0, 1, 1, 6, 5).is_none());
     assert!(GUIDE.contains("mygent-android"));
     let mut c = Chat::default();
     for bad in [

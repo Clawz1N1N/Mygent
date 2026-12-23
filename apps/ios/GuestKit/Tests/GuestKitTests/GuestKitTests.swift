@@ -136,6 +136,54 @@ final class GuestKitTests: XCTestCase {
         XCTAssertNil(cleared)
     }
 
+    func testHandoffSurvivesRestartWithoutAssumingInstallation() async throws {
+        let dir = try scratch()
+        let root = dir.appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let ipa = try fixture(dir)
+        let first = try await library.importPackage(ipa)
+        let second = try await library.importPackage(ipa)
+        try await library.setHandoffPending(true, for: first.id)
+        let reopened = GuestLibrary(root: root)
+        let profiles = try await reopened.profiles()
+        let pending = await reopened.pendingHandoffs(in: profiles)
+        XCTAssertEqual(pending, Set([first.id]))
+        let link = try await reopened.launchTarget(first.id)
+        XCTAssertNil(link)
+        try await reopened.setHandoffPending(true, for: second.id)
+        try await reopened.setLaunchTarget(try XCTUnwrap(GuestLaunch(name: "Test.app")), for: first.id)
+        let remaining = await reopened.pendingHandoffs(in: profiles)
+        XCTAssertEqual(remaining, Set([second.id]))
+        try await reopened.setHandoffPending(false, for: second.id)
+        let done = await reopened.pendingHandoffs(in: profiles)
+        XCTAssertTrue(done.isEmpty)
+        try await reopened.remove(first.id)
+        do {
+            try await reopened.setHandoffPending(true, for: first.id)
+            XCTFail("A deleted package cannot be handed off")
+        } catch GuestError.missing {}
+    }
+
+    func testKeepShortcutOnlyRemovesLinkedProfileAndReusesShortcut() async throws {
+        let dir = try scratch()
+        let library = GuestLibrary(root: dir.appendingPathComponent("library"))
+        let ipa = try fixture(dir)
+        let first = try await library.importPackage(ipa)
+        let second = try await library.importPackage(ipa)
+        do {
+            try await library.keepShortcutAndRemove(first.id)
+            XCTFail("Unlinked package should be preserved")
+        } catch GuestError.missing {}
+        let guest = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Test"))
+        let shortcut = try await library.linkInstalled(guest)
+        try await library.setLaunchTarget(guest, for: first.id)
+        try await library.keepShortcutAndRemove(first.id)
+        let entries = try await library.shortcuts()
+        XCTAssertEqual(entries.map(\.id), [shortcut])
+        let profiles = try await library.profiles()
+        XCTAssertEqual(profiles.map(\.id), [second.id])
+    }
+
     func testDataStaysWithItsOwnProfile() async throws {
         let dir = try scratch()
         let root = dir.appendingPathComponent("library")

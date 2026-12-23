@@ -32,6 +32,15 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
+        if(c.file==='pi-session.ts'){
+          for(const items of [[1],[1,2,3],[-1,2],[1,101],[1.1,2]]){
+            await assert.rejects(run('js',source,JSON.stringify({action:'sub',items})))
+          }
+          for(const policy of ['defaultActive:false','exposure:"codemode"']){
+            await assert.rejects(run('js',source.replace("name:'math'", "name:'math',"+policy),args))
+          }
+          await assert.rejects(run('js',source.replaceAll('session_start','tool_call'),args))
+        }
         if(c.file){
           const installed=await page.evaluate(async ([source,name,args])=>{
             const {inspect,install,isolated,setEnabled}=await import('./plugins.js')

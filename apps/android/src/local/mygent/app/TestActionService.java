@@ -322,7 +322,7 @@ public final class TestActionService extends AccessibilityService {
         banner = bar;
     }
 
-    private int observedWindow;
+    private int observedWindow, failureCode;
     private String observedBounds;
 
     private void scheduleRead(Runnable read, int delay) {
@@ -344,9 +344,10 @@ public final class TestActionService extends AccessibilityService {
             resource = target + ":id/" + step.id();
             operation = step.operation();
             observedBounds = null;
+            failureCode = 0;
             boolean ok = perform();
             if (expired()) { stopSequence("Test expired.", FreefallPlan.EXPIRED); return; }
-            int delay = plan.observe(ok, SystemClock.elapsedRealtime(), observedWindow, observedBounds);
+            int delay = plan.observe(ok, SystemClock.elapsedRealtime(), observedWindow, observedBounds, failureCode);
             if (delay <= 0) {
                 String summary = (delay == 0 ? "PASS" : "FAIL") + " · " + progress + " · " + plan.times() + " ms";
                 finishAction(summary);
@@ -397,6 +398,11 @@ public final class TestActionService extends AccessibilityService {
         return normalText(node) && (node.isShowingHintText() || android.text.TextUtils.isEmpty(node.getText()));
     }
 
+    private boolean unavailable(int reason) {
+        failureCode = reason;
+        return false;
+    }
+
     private boolean perform() throws PackageManager.NameNotFoundException {
         if (expired()) return false;
         ApplicationInfo app = getPackageManager().getApplicationInfo(target, 0);
@@ -406,7 +412,7 @@ public final class TestActionService extends AccessibilityService {
             return false;
         }
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null && plan != null && plan.step().observes()) return false;
+        if (root == null && plan != null && plan.step().observes()) return unavailable(FreefallPlan.WINDOW_CHANGED);
         if (root == null || !target.equals(root.getPackageName())) {
             if (plan != null) throw new IllegalStateException();
             return false;
@@ -420,9 +426,9 @@ public final class TestActionService extends AccessibilityService {
             observedWindow = active.getWindowId();
             return found.isEmpty() && active.isVisibleToUser() && active.getChildCount() > 0 && !expired();
         }
-        if (found.size() != 1) return false;
+        if (found.size() != 1) return unavailable(FreefallPlan.NOT_FOUND);
         AccessibilityNodeInfo node = found.get(0);
-        if (!node.refresh() || !node.isVisibleToUser()) return false;
+        if (!node.refresh() || !node.isVisibleToUser()) return unavailable(FreefallPlan.UNAVAILABLE);
         if (!target.equals(node.getPackageName()) || !resource.equals(node.getViewIdResourceName()) ||
                 node.getWindowId() != root.getWindowId() || node.isPassword() || node.isAccessibilityDataSensitive()) {
             if (plan != null) throw new IllegalStateException();
@@ -457,7 +463,7 @@ public final class TestActionService extends AccessibilityService {
             if (plan != null && !bound) throw new IllegalStateException();
             return matches && bound;
         }
-        if (!node.isEnabled()) return false;
+        if (!node.isEnabled()) return unavailable(FreefallPlan.DISABLED);
         int action;
         Bundle options = new Bundle();
         switch (operation) {
@@ -471,7 +477,7 @@ public final class TestActionService extends AccessibilityService {
             case "scrollRight" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId();
             case "text", "fillSample" -> {
                 boolean fixed = operation.equals("fillSample");
-                if (fixed ? plan == null || !emptyField(node) : !normalText(node)) return false;
+                if (fixed ? plan == null || !emptyField(node) : !normalText(node)) return unavailable(FreefallPlan.FIELD_CHANGED);
                 action = AccessibilityNodeInfo.ACTION_SET_TEXT;
                 options.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, fixed ? FreefallPlan.SAMPLE : sample);
             }
@@ -479,7 +485,7 @@ public final class TestActionService extends AccessibilityService {
         }
         AccessibilityNodeInfo active = getRootInActiveWindow();
         if (expired() || active == null || active.getWindowId() != root.getWindowId() ||
-                !target.equals(active.getPackageName())) return false;
+                !target.equals(active.getPackageName())) return unavailable(FreefallPlan.WINDOW_CHANGED);
         return node.performAction(action, options);
     }
 
