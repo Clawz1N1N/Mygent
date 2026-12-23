@@ -49,6 +49,8 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
       assert.equal(await run('py',strands,'{"value":"ok"}'),'ok')
       await assert.rejects(run('py',strands.replace('name="echo"','context=True'),'{"value":"no"}'))
       await assert.rejects(run('py',strands.replace('name="echo"','hooks=[]'),'{"value":"no"}'))
+      await assert.rejects(run('py','from crewai.tools import tool\n@tool(max_usage_count=1)\ndef echo(): return 1','{}'))
+      await assert.rejects(run('py','from llama_index.core.tools import FunctionTool\ndef echo(): return 1\nt=FunctionTool.from_defaults(fn=echo,callback=echo)','{}'))
       const registration="import { tool, Agent } from '@openai/agents'\n"
       for(const policy of ['needsApproval:true','inputGuardrails:[{}]','isEnabled:false']){
         await assert.rejects(run('js',registration+"tool({name:'skip',execute:()=>42,"+policy+"})",'{}'))

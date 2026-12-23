@@ -54,8 +54,9 @@ export function readHandoff(text,peers,lead){
 }
 
 export async function coordinate({peers,accounts,messages,signal,onToken,onExchange,onStatus,onWorker,onAssignment,
-  authorize,authorizeBatch,invoke=generate,...options}){
+  authorize,authorizeBatch,workerPrompt=()=>"",invoke=generate,...options}){
   const history=messages.map(m=>({...m}))
+  const reserves=accounts.filter(a=>a.fallback===true&&a.enabled!==false)
   const request=history.at(-1)
   history[0].content+='\n'+instructions(peers)
   const log=[]
@@ -104,6 +105,9 @@ export async function coordinate({peers,accounts,messages,signal,onToken,onExcha
     const main=await invoke({...options,accounts,messages:history,signal,onStatus,onToken:stream})
     signal.throwIfAborted()
     const lead=accounts.find(a=>a.id===main.accountId)||accounts[0]
+    // Keep the successful successor in charge of the original request. The
+    // roster stays stable for interpreting numeric IDs in earlier reports.
+    accounts=accounts.slice(accounts.indexOf(lead))
     const next=readHandoff(main.text,peers,lead)
     if(!next){
       if(!log.length)return main
@@ -112,12 +116,13 @@ export async function coordinate({peers,accounts,messages,signal,onToken,onExcha
     }
     const {part,resume}=next
     const tasks=next.tasks??[next]
+    for(const job of tasks)job.backups=options.workerFallback?reserves.filter(a=>a.id!==job.target.id):[]
     if(part)publish(lead,null,part)
     let approved=true
     if(tasks.length>1&&authorizeBatch)approved=await authorizeBatch(tasks,signal)
-    else for(const {target,task} of tasks){
+    else for(const {target,task,backups} of tasks){
       signal.throwIfAborted()
-      if(!await authorize(target,task,resume)){approved=false;break}
+      if(!await authorize(target,task,resume,backups)){approved=false;break}
     }
     signal.throwIfAborted()
     if(!approved){
@@ -134,16 +139,19 @@ export async function coordinate({peers,accounts,messages,signal,onToken,onExcha
     onWorker(0,tasks.length>1?tasks.length+' agents':tasks[0].target.model,resume?'Waiting':'Handed off')
     // The GGUF engine is exclusive. Local workers share a single turn queue.
     const send=turnInvoker(invoke)
-    const results=await runAgents(tasks,signal,async({target,task,index,agent})=>{
-      const work=[{role:'system',content:'You are a Mygent worker. Complete only the specific public assignment below. '+(resume?'Reply to the lead who will wake on your message.':'Deliver the final answer to the user.')+' Respect the requested language. No tools or further delegation. State limitations and distinguish verified results from proposals.'},
+    const results=await runAgents(tasks,signal,async({target,task,index,agent,backups},i)=>{
+      const work=[{role:'system',content:workerPrompt(target)+'You are a Mygent worker. Complete only the specific public assignment below. '+(resume?'Reply to the lead who will wake on your message.':'Deliver the final answer to the user.')+' Respect the requested language. No tools or further delegation. State limitations and distinguish verified results from proposals.'},
         {role:'user',content:task}]
       const worker={number:index+1,initial:target.id}
-      const result=await send({accounts:[{...target,onActive:()=>onWorker(index,'','Running')}],worker,messages:work,signal,
+      const candidates=[target,...backups].map(a=>({...a,onActive:()=>onWorker(index,'','Running')}))
+      const result=await send({accounts:candidates,worker,messages:work,signal,
         onLimits:options.onLimits,onUsage:options.onUsage,onRecovery:options.onRecovery,
         onStatus:s=>{onWorker(index,s,'Running');onStatus?.(s,index)}})
       signal.throwIfAborted()
       if(!result.text?.trim())throw Error('Empty worker reply.')
-      publish(target,resume?lead:null,result.text,agent)
+      const actual=candidates.find(a=>a.id===result.accountId)||target
+      tasks[i].target=actual
+      publish(actual,resume?lead:null,result.text,agent)
       onWorker(index,'','Completed')
       return result
     })

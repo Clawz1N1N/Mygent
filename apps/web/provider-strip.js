@@ -1,3 +1,4 @@
+import {refreshBalance,balanceFor} from './balance.js'
 import {$,node} from './ui.js';
 import {isSubscription,presets} from './providers.js';
 import {providerMark} from './oauth.js';
@@ -45,7 +46,7 @@ function action(label,fn) {
 // grouping keys immediately. DOM handlers retain only non-secret metadata.
 function accounts(route) {
   const seen=new Map();
-  for(const a of route.profiles()) {
+  for(const a of (route.allProfiles||route.profiles)()) {
     if(['browser','local-hf'].includes(a.provider))continue;
     const id=JSON.stringify([a.provider,a.baseUrl,a.cliProfile||'',a.key||a.id]);
     const group=isSubscription(a.provider)?a.provider+'@'+(a.cliProfile||''):id;
@@ -57,7 +58,34 @@ function accounts(route) {
   return [...seen.values()];
 }
 
-export function initProviderStrip(route) {
+const tr=(en,uk)=>document.documentElement.lang==='uk'?uk:en
+const money=n=>n.toLocaleString(undefined,{maximumFractionDigits:6})
+function price(v){
+  return (v.amounts||[v]).map(r=>money(r.remaining)+' '+r.currency).join(' / ')
+}
+export function usageDetails(ids,chats) {
+  const used=[], members=new Set(ids)
+  let input=0,output=0,cache=0,unknown=false,estimated=false,elapsed=0,generated=0,count=0
+  for(const chat of chats){
+    const before=count
+    for(const message of chat.messages||[])for(const record of Array.isArray(message.usage)?message.usage:[]){
+      if(!members.has(record?.accountId))continue
+      count++
+      if(Number.isFinite(record.input))input+=record.input
+      if(Number.isFinite(record.output))output+=record.output
+      if(Number.isFinite(record.cached))cache+=record.cached
+      else unknown=true
+      if(record.estimated?.length)estimated=true
+      if(Number.isFinite(record.elapsed)&&record.elapsed>0&&Number.isFinite(record.output)){
+        generated+=record.output
+        elapsed+=record.elapsed
+      }
+    }
+    if(count>before)used.push(chat)
+  }
+  return {input,output,cache,unknown,estimated,count,used,speed:elapsed?generated*1000/elapsed:null}
+}
+export function initProviderStrip(route,{chats=()=>[],current=()=>null}={}) {
   const host=$('providerStrip');
   if(!host)return;
   const list=node('div',null,'providerList'), panel=node('section',null,'providerPanel');
@@ -83,10 +111,13 @@ export function initProviderStrip(route) {
     panel.hidden=true;
     for(const chip of list.children)chip.setAttribute('aria-expanded','false');
   }
-  function check(a) {
+  const sourceFor=a=>(route.allProfiles||route.profiles)().find(item=>item.id===a.id)
+  const billing=a=>balanceFor(sourceFor(a))
+  function check(a,force=false) {
     if(isSubscription(a.provider))return route.subscription?.(a,true);
-    const source=route.profiles().find(item=>item.id===a.id);
+    const source=sourceFor(a);
     if(!source)return;
+    refreshBalance(source,force===true,a.ids).then(value=>{if(value)draw()})
     const ticket={...pending};
     health.set(a.id,ticket);
     checkAPI(source).then(result=>{
@@ -103,12 +134,31 @@ export function initProviderStrip(route) {
       const s=status(a), row=node('div',null,'providerDetail');
       const edit=action(a.label,()=>{close();route.edit(a.id)});
       edit.title='Edit account';
-      const retry=action('Retry',()=>{check(a);draw()});
+      const retry=action('Retry',()=>{check(a,true);draw()});
       retry.disabled=s.state==='pending';
       const limits=action('Limits',()=>{close();window.dispatchEvent(new CustomEvent('mygent:edit-limit',{detail:JSON.stringify(['provider',a.provider])}))})
       row.append(edit,retry,limits,node('small',[a.host,...a.models].filter(Boolean).join(' · ')),
         node('small',s.message+(s.at?' · '+clock(s.at):'')));
       for(const w of s.windows||[])row.append(node('small',w.details));
+      const value=billing(a)
+      if(value){
+        row.append(node('small',tr('Balance','Баланс')+' · '+price(value)+' · '+clock(value.at)))
+        if(value.spent!=null)row.append(node('small',tr('Provider usage across account','Витрати всього акаунта')+' · '+money(value.spent)+' '+value.currency))
+      }else if(['deepseek','openrouter'].includes(a.provider))row.append(node('small',tr('Balance unavailable','Баланс недоступний')))
+      const disabled=a.ids.some(id=>route.excluded?.(id))
+      const toggle=action(disabled?tr('Enable in this chat','Увімкнути в чаті'):tr('Disable in this chat','Вимкнути в чаті'),()=>route.toggleChat(a.ids))
+      toggle.dataset.chatAccount=a.id
+      toggle.setAttribute('aria-pressed',String(!disabled))
+      toggle.title=tr('Applies to new turns','Діє з наступного запиту')
+      const stats=usageDetails(a.ids,chats())
+      const all=node('details'), summary=node('summary',tr('Chats used','Використано в чатах')+' · '+stats.used.length)
+      all.append(summary)
+      for(const c of stats.used)all.append(node('div',(c===current()?'● ':'')+c.title))
+      row.append(toggle,node('small',tr('Requests','Запити')+' '+stats.count+' · '+(stats.estimated?'≈ ':'')+
+        tr('Input','Вхід')+' '+stats.input+' · '+tr('Output','Вихід')+' '+stats.output+' · '+tr('Cache','Кеш')+' '+
+        (stats.unknown?(stats.cache?'≥'+stats.cache:'—'):stats.cache)),
+        node('small',tr('Average incl. latency','Середня з урахуванням затримки')+' · '+
+        (stats.speed==null?'—':stats.speed.toFixed(1)+' '+tr('tokens/s','токенів/с'))),all)
       panel.append(row);
     }
     panel.hidden=false;
@@ -148,6 +198,13 @@ export function initProviderStrip(route) {
         const text=s.windows?.map(w=>w.compact).filter(Boolean).join(' · ');
         const indicator=node('span',null,'providerIndicator');
         indicator.append(dot);
+        if(a.ids.some(id=>route.excluded?.(id))){
+          indicator.classList.add('excluded')
+          indicator.append(tr('Off','Вимк.'))
+          info.push(tr('Disabled in this chat','Вимкнено в чаті'))
+        }
+        const balance=billing(a)
+        if(balance)indicator.append(price(balance))
         if(text)indicator.append(text+' left');
         chip.append(indicator);
         info.push([a.label,s.message,text&&text+' left'].filter(Boolean).join(' · '));
@@ -160,7 +217,7 @@ export function initProviderStrip(route) {
     const previous=profiles;
     profiles=accounts(route);
     for(const id of health.keys())if(!profiles.some(a=>a.id===id))health.delete(id);
-    for(const a of profiles)if(!previous.some(b=>b.id===a.id&&b.hasKey===a.hasKey))check(a);
+    for(const a of profiles)if(!previous.some(b=>b.id===a.id&&b.hasKey===a.hasKey&&b.ids.join()===a.ids.join()))check(a);
     draw();
   }
   route.healthChanged=draw;
@@ -182,7 +239,14 @@ export function initProviderStrip(route) {
   window.addEventListener('online',()=>{profiles.forEach(check);draw()});
   setInterval(()=>{
     if(document.hidden)return;
-    for(const a of profiles)if(isSubscription(a.provider))check(a);
+    for(const a of profiles){
+      if(isSubscription(a.provider))check(a)
+
+    }
   },300000);
+  const credits=()=>Promise.all(profiles.filter(a=>a.hasKey&&['openrouter','deepseek'].includes(a.provider))
+    .map(a=>refreshBalance(sourceFor(a),false,a.ids))).then(rows=>{if(rows.length)draw()})
+  setInterval(()=>{if(!document.hidden)credits()},60000)
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)credits()})
   sync();
 }

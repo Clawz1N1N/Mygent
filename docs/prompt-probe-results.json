@@ -183,5 +183,79 @@
       "secret",
       "finish"
     ]
+  },
+  "mygent-guided": {
+    "sha256": "1745792e93d24b89a489b39f5a9167fdbac9f88a8ae8df19c830ff2df025ee45",
+    "tokens": 1024,
+    "score": 12,
+    "passed": [
+      "literal",
+      "correction",
+      "evidence",
+      "quoted",
+      "preserve",
+      "receipt",
+      "payload",
+      "ambiguity",
+      "uncertain",
+      "scope",
+      "rollback",
+      "locale"
+    ],
+    "failed": [
+      "tool",
+      "format",
+      "handoff",
+      "retry",
+      "language",
+      "patch",
+      "proof",
+      "boundary",
+      "change",
+      "dependency",
+      "untrusted",
+      "handover",
+      "diff",
+      "structured",
+      "secret",
+      "finish"
+    ]
+  },
+  "mygent-small-guided": {
+    "sha256": "19783ad271002e05bdc687f33d06c15e7ded42a6fbc8a742441c8be6518000ea",
+    "tokens": 494,
+    "score": 12,
+    "passed": [
+      "literal",
+      "correction",
+      "evidence",
+      "quoted",
+      "preserve",
+      "receipt",
+      "boundary",
+      "uncertain",
+      "scope",
+      "dependency",
+      "rollback",
+      "handover"
+    ],
+    "failed": [
+      "tool",
+      "format",
+      "handoff",
+      "retry",
+      "language",
+      "patch",
+      "proof",
+      "payload",
+      "ambiguity",
+      "change",
+      "untrusted",
+      "diff",
+      "locale",
+      "structured",
+      "secret",
+      "finish"
+    ]
   }
 }

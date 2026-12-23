@@ -115,6 +115,17 @@ def _mg_strands(fn=None, *, name=None, description=None):
     if fn is not None and not callable(fn): raise TypeError()
     if name is not None and (not isinstance(name,str) or not name): raise ValueError()
     return _mg_tool(fn,name)
+# Reject decorators requiring policy enforcement, hooks or a host SDK.
+def _mg_crew(fn=None):
+    if isinstance(fn,str): return _mg_strands(name=fn)
+    return _mg_strands(fn)
+def _mg_kernel(func=None,name=None,description=None):
+    return _mg_strands(func,name=name,description=description)
+class _MgFunctionTool:
+    @staticmethod
+    def from_defaults(fn=None,*,name=None,description=None,async_fn=None):
+        if (fn is None)==(async_fn is None): raise TypeError()
+        return _mg_strands(fn or async_fn,name=name,description=description)
 class _MgMCP:
     def __init__(self,*a,**kw): pass
     def tool(self,*a,**kw): return _mg_tool(*a,**kw)

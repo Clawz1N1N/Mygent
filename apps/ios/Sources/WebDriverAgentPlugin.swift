@@ -164,7 +164,7 @@ private struct WDAStep {
         else { throw LabError("Enter the bundle ID of your own installed test app.") }
         var heading = "Launch or activate \(bundle).\n"
         if let linkedGuest {
-            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\nVerify visible guest marker \(element) before testing and before each tap.\n"
+            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\nVerify visible guest marker \(element) at launch, immediately before each tap and when confirming assertions.\n"
         }
         if action == "capture" {
             review = heading + "Capture the whole device screen, including overlays, for local preview?"
@@ -346,6 +346,13 @@ private struct WDAStep {
                         if item.expect == "tap" {
                             if try await read("displayed"), try await read("enabled") {
                                 try await foreground()
+                                // The host bundle can remain active after a guest exits.
+                                // Resolve its marker after all checks on the tap target.
+                                if let guestTest {
+                                    guard try await inspect((guestTest.marker, "visible"), checked: true) else {
+                                        throw LabError("Guest marker lost. Remaining actions cancelled.")
+                                    }
+                                }
                                 let response = try await call(path + "click", [:])
                                 guard response["sessionId"] as? String == id
                                 else { throw LabError("Session changed after tap. Inspect the app.") }
@@ -377,11 +384,6 @@ private struct WDAStep {
                 var times = [Int]()
                 for item in checks {
                     let start = ContinuousClock.now
-                    if item.expect == "tap", let guestTest {
-                        guard try await inspect((guestTest.marker, "visible")) else {
-                            throw LabError("Guest marker lost. Remaining actions cancelled.")
-                        }
-                    }
                     // Share the preceding foreground guard only for adjacent observations.
                     var ok = try await inspect(item, checked: !passed.isEmpty && item.expect != "tap")
                     var interval = 16
@@ -390,6 +392,13 @@ private struct WDAStep {
                         if start.duration(to: .now) >= .milliseconds(2500) { break }
                         interval = min(320, interval * 2)
                         ok = try await inspect(item)
+                    }
+                    // A missing element can otherwise pass an "absent" assertion
+                    // against the launcher after an unexpected guest termination.
+                    if ok, let guestTest, guestTest.needsConfirmation(element: item.element, expect: item.expect) {
+                        guard try await inspect((guestTest.marker, "visible"), checked: true) else {
+                            throw LabError("Cannot confirm the assertion. The guest marker is no longer visible.")
+                        }
                     }
                     passed.append(ok)
                     if batch {

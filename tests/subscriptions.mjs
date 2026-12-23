@@ -86,7 +86,7 @@ test('Two named profiles show separate subscription windows and route to an enab
   await p.fill('#prompt','Check subscription')
   await p.click('#send')
   await p.locator('.assistant .content').filter({hasText:'Backup works'}).waitFor()
-  assert.deepEqual(calls,['first','second'])
+  assert.deepEqual(calls,['second'],'confirmed exhausted profile must be skipped before generation')
 })
 
 test('Aborting a queued request never starts its provider', {timeout:15000},async t=>{
@@ -120,7 +120,7 @@ test('Aborting a queued request never starts its provider', {timeout:15000},asyn
 test('Copilot receives one system instruction and Antigravity receives a single complete transcript',async t=>{
   const messages=[{role:'system',content:'Mygent role marker'},{role:'user',content:'Question'}]
   const seen=[]
-  const invoke=async({prompt,system})=>{seen.push([system,JSON.parse(prompt.split('\n')[1])]);return {result:'OK'}}
+  const invoke=async({prompt,system})=>{if(!system)assert.match(prompt,/Antigravity is the text engine/);seen.push([system,JSON.parse(prompt.split('\n')[1])]);return {result:'OK'}}
   const app=await serve({port:0,agy:invoke,copilot:invoke})
   t.after(()=>app.close())
   const origin='http://127.0.0.1:'+app.address().port

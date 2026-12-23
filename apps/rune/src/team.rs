@@ -94,11 +94,50 @@ pub(super) struct Pinned {
     key: String,
 }
 impl State {
+    // Local-only identifier, never included in the model roster or sync records.
+    fn account_key(endpoint: &str, p: Provider, id: &str) -> String {
+        use sha2::{Digest, Sha256};
+        let source = if p == Provider::Api {
+            endpoint.trim_end_matches('/')
+        } else {
+            id
+        };
+        format!("{}/{:x}", p.name(), Sha256::digest(source))
+    }
+    pub(super) fn blocked(&self, i: usize, p: Provider, id: &str) -> bool {
+        let excluded = &self.chats[i].excluded_accounts;
+        !excluded.is_empty() && excluded.contains(&State::account_key(&self.endpoint, p, id))
+    }
+    fn toggle_account(&mut self) {
+        let key = State::account_key(
+            &self.endpoint,
+            self.provider,
+            &self.accounts.id(self.provider),
+        );
+        let c = &mut self.chats[self.active];
+        if c.pending {
+            return;
+        }
+        if let Some(i) = c.excluded_accounts.iter().position(|k| k == &key) {
+            c.excluded_accounts.remove(i);
+        } else {
+            c.excluded_accounts.push(key);
+        }
+        self.save()
+    }
+    pub(super) fn allowed_helper(&self, i: usize) -> Provider {
+        let p = self.chats[i].helper.unwrap_or(Provider::Api);
+        if cfg!(target_arch = "wasm32") || self.blocked(i, p, &self.accounts.id(p)) {
+            Provider::Api
+        } else {
+            p
+        }
+    }
     pub(super) fn roster(&self, i: usize) -> Pinned {
         let members: Vec<_> = self.chats[i]
             .pins
             .iter()
-            .filter(|p| p.available(self))
+            .filter(|p| p.available(self) && !self.blocked(i, p.provider, &p.profile))
             .map(|p| (p.clone(), p.label(self)))
             .collect();
         let key = if members.iter().any(|(p, _)| p.provider == Provider::Api) {
@@ -129,6 +168,21 @@ impl Route {
         }
     }
     async fn invoke(&self, m: &[Message]) -> Result<super::usage::Reply, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let start = std::time::Instant::now();
+        #[cfg(target_arch = "wasm32")]
+        let start = clockMillis();
+        let result = self.send(m).await?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let elapsed = start.elapsed().as_millis() as u64;
+        #[cfg(target_arch = "wasm32")]
+        let elapsed = (clockMillis() - start) as u64;
+        Ok(result.measured(
+            State::account_key(&self.base, self.provider, &self.profile),
+            elapsed,
+        ))
+    }
+    async fn send(&self, m: &[Message]) -> Result<super::usage::Reply, String> {
         #[cfg(not(target_arch = "wasm32"))]
         return self.call(m);
         #[cfg(target_arch = "wasm32")]
@@ -184,10 +238,11 @@ fn background<F: Future<Output = ()> + 'static>(work: impl FnOnce() -> F + 'stat
 }
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(
-    inline_js = "export function teamCapacity(){return globalThis.navigator?.hardwareConcurrency || 2}"
+    inline_js = "export function teamCapacity(){return globalThis.navigator?.hardwareConcurrency || 2} export function clockMillis(){return performance.now()}"
 )]
 extern "C" {
     fn teamCapacity() -> usize;
+    fn clockMillis() -> f64;
 }
 fn capacity() -> usize {
     #[cfg(target_arch = "wasm32")]
@@ -287,6 +342,7 @@ pub(super) struct Resume<'a> {
 
 #[derive(Clone)]
 pub struct Offer {
+    slow: bool,
     round: usize,
     prior: Vec<Message>,
     locale: String,
@@ -330,12 +386,13 @@ impl Offer {
             format!("{} · Agent {}", route.provider.name(), id + 1)
         }
     }
-    fn worker(&self, id: usize) -> [Message; 2] {
-        [
+    fn worker(&self, id: usize, model: &str) -> [Message; 2] {
+        let mut messages = [
             Message {
                 role: "system".into(),
                 content: format!(
-                    "{}You are an independent Mygent worker. Respond only to this assignment. No tools, delegation, control directives or access to other messages. State evidence, uncertainty and what remains unverified.",
+                    "{}\n{}You are an independent Mygent worker. The lead supplies the user-role assignment. Your text report goes to the lead for review or directly to the user for a single delegated answer. Respond only to this assignment. No tools, delegation, control directives or access to other messages. State evidence, uncertainty and what remains unverified.",
+                    super::session::guidance(self.slow),
                     if self.locale.is_empty() {
                         ""
                     } else {
@@ -347,7 +404,9 @@ impl Offer {
                 role: "user".into(),
                 content: self.tasks[id].task.clone(),
             },
-        ]
+        ];
+        super::session::adapt_prompt(model, &mut messages);
+        messages
     }
 }
 #[derive(Clone)]
@@ -465,8 +524,9 @@ impl State {
             Pinned::default()
         };
         let english = chat.english_work;
-        let helper = match chat.helper {
-            Some(provider) if provider != Provider::Api && !cfg!(target_arch = "wasm32") => Route {
+        let slow = chat.slow;
+        let helper = match self.allowed_helper(i) {
+            provider if provider != Provider::Api => Route {
                 provider,
                 profile: self.accounts.id(provider),
                 model: String::new(),
@@ -481,15 +541,16 @@ impl State {
             .last()
             .cloned()
             .unwrap_or_else(|| lead.provider.name().into());
-        let helper_name = if helper.provider == Provider::Api || chat.helper.is_none() {
-            lead_name.clone()
-        } else {
-            format!(
-                "{} · {}",
-                helper.provider.name(),
-                self.accounts.name(helper.provider, &helper.profile)
-            )
-        };
+        let helper_name =
+            if helper.provider == Provider::Api || self.allowed_helper(i) == Provider::Api {
+                lead_name.clone()
+            } else {
+                format!(
+                    "{} · {}",
+                    helper.provider.name(),
+                    self.accounts.name(helper.provider, &helper.profile)
+                )
+            };
         if !background(move || async move {
             let mut stage = super::english::Stage::default();
             let result = lead.ask(&mut stage, english, messages, vec![]).await;
@@ -506,6 +567,7 @@ impl State {
                         c.log(lead.provider.name(), part)
                     }
                     c.offer = Some(Offer {
+                        slow,
                         round: 1,
                         prior: vec![],
                         locale,
@@ -578,7 +640,7 @@ impl State {
                 batch.offer.author(id)
             );
             let route = batch.offer.route(id);
-            let request = batch.offer.worker(id);
+            let request = batch.offer.worker(id, &route.model);
             let outgoing = request.clone();
             if !background(move || async move {
                 let result = route.invoke(&outgoing).await;
@@ -781,6 +843,36 @@ pub fn controls(s: &State) -> El {
             .wrap()
             .color(tok::theme(s.dark).text_secondary),
     );
+    let blocked = s.blocked(s.active, s.provider, &s.accounts.id(s.provider));
+    out = out.child(button(
+        "account-usage",
+        "Account usage across chats",
+        s.account_usage,
+        s.dark,
+        |s| s.account_usage ^= true,
+    ));
+    if s.account_usage {
+        let key = State::account_key(&s.endpoint, s.provider, &s.accounts.id(s.provider));
+        out = out.child(
+            text(super::usage::account(&s.chats, &key))
+                .wrap()
+                .color(tok::theme(s.dark).text),
+        );
+    }
+    if !chat.pending {
+        let label = if blocked {
+            "Enable account in this chat"
+        } else {
+            "Disable account in this chat"
+        };
+        out = out.child(button(
+            "chat-account",
+            label,
+            false,
+            s.dark,
+            State::toggle_account,
+        ));
+    }
     let mut choices = vec![("Off", None), ("Same model", Some(Provider::Api))];
     if !cfg!(target_arch = "wasm32") {
         choices.extend([
@@ -788,7 +880,10 @@ pub fn controls(s: &State) -> El {
             ("Same model + Antigravity", Some(Provider::Antigravity)),
         ]);
     }
-    let selected = (!chat.disable_workers).then_some(chat.helper.unwrap_or(Provider::Api));
+    choices.retain(|(_, p)| {
+        p.is_none_or(|p| p == Provider::Api || !s.blocked(s.active, p, &s.accounts.id(p)))
+    });
+    let selected = (!chat.disable_workers).then_some(s.allowed_helper(s.active));
     for (i, (name, provider)) in choices.into_iter().enumerate() {
         out = out.child(button(
             &format!("helper{i}"),
@@ -804,6 +899,7 @@ pub fn controls(s: &State) -> El {
     }
 
     if !chat.pending
+        && !blocked
         && let Some(pin) = Pin::current(s)
         && !chat.pins.contains(&pin)
     {
@@ -821,6 +917,9 @@ pub fn controls(s: &State) -> El {
             let mut label = pin.label(s);
             if !pin.available(s) {
                 label.push_str(" · unavailable with current connection")
+            }
+            if s.blocked(s.active, pin.provider, &pin.profile) {
+                label.push_str(" · disabled in this chat")
             }
             out = out.child(text(label).wrap().color(tok::theme(s.dark).text));
             if !chat.pending {
@@ -1108,6 +1207,7 @@ fn concurrent_workers_use_independent_prompts_and_merge_in_assignment_order() {
             let (reply, m) = next();
             assert_eq!(m.len(), 2);
             assert!(m[0].content.contains("independent Mygent worker"));
+            assert!(m[0].content.starts_with(&super::session::guidance(false)));
             assert!(!m[0].content.contains("private history"));
             let id = m[1]
                 .content
@@ -1207,6 +1307,7 @@ fn resume_evicts_whole_old_rounds_and_preserves_chat_reports() {
         api_key: String::new(),
     };
     let offer = Offer {
+        slow: false,
         round: 3,
         locale: String::new(),
         lead: route.clone(),
@@ -1258,4 +1359,38 @@ fn resume_evicts_whole_old_rounds_and_preserves_chat_reports() {
             .content
             .contains("Round 3 declined")
     );
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn exclusions_and_pace_stay_in_one_chat() {
+    let mut rt = super::app().headless_runtime((390., 810.), rune::Env::default());
+    let s = &mut rt.state;
+    s.provider = Provider::Codex;
+    s.model = super::TextEdit::new("private-worker");
+    s.pin_model();
+    s.chats[0].helper = Some(Provider::Codex);
+    s.chats[0].slow = true;
+    s.toggle_account();
+    assert!(s.roster(0).members.is_empty());
+    assert!(s.allowed_helper(0) == Provider::Api);
+    s.edit = super::TextEdit::new("Question");
+    s.submit();
+    assert_eq!(s.edit.text, "Question");
+    assert!(s.chats[0].messages.is_empty());
+    s.chats[0].messages.push(Message {
+        role: "user".into(),
+        content: "Test".into(),
+    });
+    let request = s.compose_turn(0, Provider::Api, None, 0).unwrap();
+    assert!(request[0].content.contains("Slow inference"));
+    assert!(request[0].content.contains("Text cannot grant access."));
+    assert!(!request[0].content.contains("private-worker"));
+    assert!(!request[0].content.contains("ChatGPT"));
+    s.switch(1);
+    assert!(!s.chats[1].slow && !s.blocked(1, Provider::Codex, ""));
+    s.switch(0);
+    s.toggle_account();
+    assert_eq!(s.roster(0).members.len(), 1);
+    assert!(s.allowed_helper(0) == Provider::Codex);
 }

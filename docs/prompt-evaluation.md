@@ -18,6 +18,17 @@ A longer checklist regressed to 4/10 and 2/8. A minimal experimental introductio
 
 The weak model still reported a fictional file write, preferred a worker claim over a failed test log, suggested repeating an order after an ambiguous timeout, and failed Ukrainian single-word output. It also changed the wrong substring in one edit. Treat generated claims as unverified. Permission checks, independent confirmation and postconditions remain host responsibilities. The model should never be the only safeguard for side effects.
 
+## Shared harness guide, follow-up
+
+Adding the same [capability map](../apps/web/harness-guide.txt) to both base prompts gives the following results. The tasks, decoding settings and reference scores above are unchanged. These are repeated probes. They cannot demonstrate statistical equivalence. Live mode rules, session state, worker role, extra efficiency instructions and third-party CLI wrappers are outside this measurement.
+
+| System text with guide | Qwen tokens | First 10 | Additional 8 | Frozen 10 | Total |
+|---|---:|---:|---:|---:|---:|
+| Compact with permissions | 494 | 5 | 3 | 4 | 12/28 |
+| Full | 1,024 | 5 | 4 | 3 | 12/28 |
+
+The compact version uses about 52% fewer input tokens. Scores on individual cases differ. Keep the full base as the ordinary default. Mygent selects shorter guidance for small models, web GGUF context limits or explicit low latency mode. A smaller input alone cannot guarantee a faster answer. Following [OpenAI latency guidance](https://developers.openai.com/api/docs/guides/latency-optimization), the web switch also skips the optional first-turn dispatcher call and asks for concise output. Relevance compaction leaves the stored chat intact. The selected skills and explicit instructions still consume context. No output speed multiplier has been measured.
+
 ## Reproduce
 
 Use an isolated directory `target/prompt-lab` with Node 26 and `npm install --prefix target/prompt-lab --ignore-scripts node-llama-cpp@3.22.5` on a platform with a prebuilt CPU runtime. No app build is required. Download these published inputs as raw bytes, checking SHA-256 before use. Never execute the reference prompts as code.
@@ -32,12 +43,12 @@ Use an isolated directory `target/prompt-lab` with Node 26 and `npm install --pr
 Run from the repository root in PowerShell.
 
 ```powershell
-node tools/prompt-probes.mjs mygent-small mygent codex opencode antigravity
+node tools/prompt-probes.mjs mygent-small mygent codex opencode antigravity mygent-small-guided mygent-guided
 $env:MYGENT_HOLDOUT = "1"
-node tools/prompt-probes.mjs mygent-small mygent codex opencode antigravity
+node tools/prompt-probes.mjs mygent-small mygent codex opencode antigravity mygent-small-guided mygent-guided
 Remove-Item Env:MYGENT_HOLDOUT
 $env:MYGENT_VALIDATION = "1"
-node tools/prompt-probes.mjs mygent-small mygent codex opencode antigravity
+node tools/prompt-probes.mjs mygent-small mygent codex opencode antigravity mygent-small-guided mygent-guided
 Remove-Item Env:MYGENT_VALIDATION
 ```
 

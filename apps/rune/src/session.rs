@@ -218,6 +218,9 @@ pub(super) fn adapt_prompt(model: &str, messages: &mut [Message]) {
     let Some(runtime) = first.content.strip_prefix(base()) else {
         return;
     };
+    first.content = format!("{}{runtime}", compact());
+}
+fn compact() -> &'static str {
     static COMPACT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let prefix = COMPACT.get_or_init(|| {
         let modules: Vec<serde_json::Value> =
@@ -235,7 +238,20 @@ pub(super) fn adapt_prompt(model: &str, messages: &mut [Message]) {
                 .replace("\r\n", "\n")
         )
     });
-    first.content = format!("{prefix}{runtime}");
+    prefix
+}
+
+pub(super) fn guidance(slow: bool) -> String {
+    let guide = include_str!("../../web/harness-guide.txt")
+        .trim()
+        .replace("\r\n", "\n");
+    if !slow {
+        return format!("{}\n{guide}", base());
+    }
+    format!(
+        "{}\n{guide}\nSlow inference. Prefer short, complete outputs. Skip restating the request, repeated progress and optional follow-ups. Reuse verified results, request only missing facts and avoid redundant calls. Keep exact data, required detail, protocol fields, essential caveats and verification.",
+        compact()
+    )
 }
 
 #[cfg(test)]
@@ -271,7 +287,7 @@ pub fn with_tools(
     tools: &str,
     limit: usize,
 ) -> Result<Vec<Message>, String> {
-    let mut system = base().to_owned();
+    let mut system = guidance(chat.slow);
     system.push_str("\nThis conversation has text input and output. No file, browser or device actions are exposed here.");
     let Some(current) = chat.messages.last() else {
         return Err("Empty request".into());
@@ -334,7 +350,7 @@ pub fn with_tools(
         .chain(chat.messages[first..].iter())
         .enumerate()
     {
-        if chat.savings && msg.role == "assistant" && msg.content.len() >= 256 {
+        if (chat.savings || chat.slow) && msg.role == "assistant" && msg.content.len() >= 256 {
             if let Some(n) = seen.get(&msg.content) {
                 out.push(Message {
                     role: "assistant".into(),

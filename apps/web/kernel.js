@@ -1,4 +1,4 @@
-let runtime, standard, compactStandard
+let runtime, standard, compactStandard, guide=''
 export async function boot() {
   const [binary,manifest] = await Promise.all(['kernel.wasm','standard.json'].map(async path=>{
     const r=await fetch(new URL(path,import.meta.url))
@@ -10,6 +10,13 @@ export async function boot() {
   // Optional on an upgrade from an older offline cache. Retain the full
   // prompt if this particular asset is not yet available.
   compactStandard=standard
+  try{
+    const r=await fetch(new URL('harness-guide.txt',import.meta.url))
+    if(r.ok){
+      const text=(await r.text()).trim()
+      if(text.startsWith('Mygent capability map.'))guide=text
+    }
+  }catch{}
   try{
     const response=await fetch(new URL('small-model.txt',import.meta.url))
     if(!response.ok)return
@@ -56,8 +63,9 @@ export function recall(goal){
 export function smallModel(model=''){
   return model.split(/[-_/: ]/).some(part=>/^\d+(?:\.\d+)?b$/i.test(part)&&Number(part.slice(0,-1))>0&&Number(part.slice(0,-1))<=1)
 }
-export function compose({instructions='',memory='',skill='',extensions='',model=''}) {
-  const active=smallModel(model)?compactStandard:standard
+export function compose({instructions='',memory='',skill='',extensions='',model='',harness=false,efficient=false}) {
+  const active=efficient||smallModel(model)?compactStandard:standard
+  if(harness)extensions=[guide,efficient?'Latency mode. Answer directly. Avoid recaps, optional calls and duplicate checks. Batch independent reads. Keep all required output, evidence and verification.':'',extensions].filter(Boolean).join('\n')
   const modules=extensions?[...active,{id:'mygent.extensions',api:1,kind:'prompt',requires:['mygent.permissions'],text:extensions}]:active
   return call({op:'compose',modules,instructions,memory,skill})
 }

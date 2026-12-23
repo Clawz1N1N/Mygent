@@ -248,6 +248,13 @@ impl Vm {
                         "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
                         "from agents import function_tool" => "function_tool=_mg_tool",
                         "from strands import tool" => "tool=_mg_strands",
+                        "from crewai.tools import tool" => "tool=_mg_crew",
+                        "from semantic_kernel.functions import kernel_function" => {
+                            "kernel_function=_mg_kernel"
+                        }
+                        "from llama_index.core.tools import FunctionTool" => {
+                            "FunctionTool=_MgFunctionTool"
+                        }
                         "from langchain_core.tools import tool"
                         | "from langchain.tools import tool"
                         | "from smolagents import tool" => "tool=_mg_tool",

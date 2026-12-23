@@ -62,3 +62,10 @@
 .subscriptionModel label{display:flex;align-items:center;margin:0;gap:5px;font-size:12px}
 .subscriptionModel input{width:15px;height:15px}
 @media(max-width:640px){#oauthOptions .oauthCard{padding:12px;gap:8px}.subscriptionModel{grid-template-columns:1fr 1fr}.subscriptionModel button{grid-column:1/-1}}
+
+.providerDetail details,.providerDetail button[data-chat-account]{grid-column:1/-1}
+.providerDetail details{padding-block:6px;font-size:12px}
+.providerDetail details div{padding:4px}
+.providerDetail summary{cursor:pointer;color:var(--muted)}
+.providerIndicator.excluded{opacity:.6;filter:grayscale(1)}
+#providerStrip .providerDetail button[data-chat-account]{background:var(--hover);border-radius:9px;justify-content:center;margin-block:7px}

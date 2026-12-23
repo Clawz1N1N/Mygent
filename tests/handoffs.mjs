@@ -16,13 +16,14 @@ test('Turn-scoped assignments separate accounts, variant overrides, sleeping lea
   assert.equal(readHandoff(handoff.replace('"to":1','"to":0'),peers),undefined)
   const events=[],calls=[],progress=[]
   const result=await coordinate({peers,accounts:[lead],messages,signal:new AbortController().signal,
-    authorize:()=>true,onExchange:e=>events.push(e),onAssignment:()=>{},onToken:()=>{},
+    workerPrompt:()=>"Harness policy\n",authorize:()=>true,onExchange:e=>events.push(e),onAssignment:()=>{},onToken:()=>{},
     onWorker:(i,detail,phase)=>progress.push(phase),
     invoke:async args=>{
       calls.push(structuredClone(args.messages))
       return {accountId:args.accounts[0].id,text:[handoff,'Worker report','Verified'][calls.length-1]}
     }})
   assert.equal(calls.length,3)
+  assert.match(calls[1][0].content,/^Harness policy\nYou are a Mygent worker/)
   assert.deepEqual(events.map(e=>e.content),['Initial work','Check the result','Worker report','Verified'])
   assert.match(result.text,/Verified$/)
   assert.ok(progress.includes('Waiting'))

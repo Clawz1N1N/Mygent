@@ -1,5 +1,26 @@
 [
   {
+    "lang": "py",
+    "source": "from crewai.tools import tool\n@tool('Add')\ndef add(a: int,b: int) -> int:\n    \"\"\"Sum the operands.\"\"\"\n    return a+b\n@tool\ndef twice(x: int) -> int:\n    \"\"\"Double x.\"\"\"\n    return 2*x",
+    "params": {"name":"Add","arguments":{"a":7,"b":3}},
+    "bad": {"name":"add","arguments":{"a":7,"b":3}},
+    "out": "10"
+  },
+  {
+    "lang": "py",
+    "source": "from semantic_kernel.functions import kernel_function\n@kernel_function(name='caps', description='Uppercase text')\nasync def convert(text: str) -> str:\n    return text.upper()",
+    "params": {"text":"alpha"},
+    "bad": {"text":1},
+    "out": "ALPHA"
+  },
+  {
+    "lang": "py",
+    "source": "from llama_index.core.tools import FunctionTool\ndef minus(x: int, y: int) -> int:\n    return x-y\nsubtract = FunctionTool.from_defaults(fn=minus, name='sub', description='Subtract y from x')",
+    "params": {"x":10,"y":3},
+    "bad": {"x":10},
+    "out": "7"
+  },
+  {
     "lang": "js",
     "source": "import {tool} from \"@opencode-ai/plugin\"\nexport const count = tool({args:{items:tool.schema.array(tool.schema.object({v:tool.schema.number().int().min(1)}))},execute({items}){return String(items.length)}})\nexport const join = tool({args:{s:tool.schema.string().default(\"hello\")},execute({s}){return s}})",
     "params": {

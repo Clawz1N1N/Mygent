@@ -1,3 +1,4 @@
+import {forgetBalance} from './balance.js'
 import {$, node, button} from "./ui.js";
 import {uid} from "./store.js";
 import {presets, reasoningOptions, isSubscription} from "./providers.js";
@@ -46,7 +47,7 @@ export function initAccounts(saved, persist) {
     accept:(target,key)=>{
       const a=currentProfile(target);
       if(!a||a.enabled!==false||secrets.has(a.id)!==target.hasKey||$("edit").open)return false;
-      secrets.set(a.id,key);
+      forgetBalance(a.id);secrets.set(a.id,key);
       typedKeys.delete(a.id);
       receivedKeys.add(a.id);
       draw();
@@ -78,11 +79,51 @@ export function initAccounts(saved, persist) {
       next.focus();
     };
   }
-  const chosen = ()=>accounts.find(a=>a.enabled && a.id===selected);
+  let currentChat=()=>null, draft={}
+  const target=()=>currentChat()||draft
+  const exclusion=a=>isSubscription(a.provider)?'profile:'+a.provider+':'+(a.cliProfile||''):'model:'+a.id
+  const blocked=()=>{
+    const ids=target().excludedAccounts
+    return new Set(Array.isArray(ids)?ids:[])
+  }
+  // Persist only local references. Include siblings added with the same in-memory key.
+  function excluded(){
+    const ids=blocked(),keys=new Set()
+    for(const a of accounts)if(ids.has(exclusion(a))&&secrets.get(a.id))keys.add(JSON.stringify([a.provider,a.baseUrl,secrets.get(a.id)]))
+    if(keys.size)for(const a of accounts)if(secrets.get(a.id)&&keys.has(JSON.stringify([a.provider,a.baseUrl,secrets.get(a.id)])))ids.add(exclusion(a))
+    return ids
+  }
+  const available=()=>{
+    const skip=excluded()
+    return accounts.filter(a=>a.enabled&&!skip.has(exclusion(a)))
+  }
+  const chosen=()=>available().find(a=>a.id===selected)
+  route.chatScope=get=>{currentChat=get}
+  route.refreshChat=()=>{
+    draw()
+    window.dispatchEvent(new Event("mygent:accounts-changed"))
+  }
+  route.adoptChat=chat=>{
+    if(draft.excludedAccounts?.length)chat.excludedAccounts=draft.excludedAccounts
+    draft={}
+  }
+  route.excluded=id=>{
+    const a=accounts.find(a=>a.id===id)
+    return !!a&&excluded().has(exclusion(a))
+  }
+  route.toggleChat=ids=>{
+    const group=accounts.filter(a=>ids.includes(a.id))
+    const skip=excluded(),remove=group.some(a=>skip.has(exclusion(a)))
+    for(const a of group)if(remove)skip.delete(exclusion(a));else skip.add(exclusion(a))
+    const chat=target()
+    chat.excludedAccounts=[...skip]
+    if(chat.id)persist(chat)
+    route.refreshChat()
+  }
   function route() {
     const first = chosen();
     if (!first) return [];
-    return [first,...accounts.filter(a=>a!==first && a.enabled && a.fallback)]
+    return [first,...available().filter(a=>a!==first && a.fallback)]
       .map(a=>({...a,key:secrets.get(a.id)||""}));
   }
 
@@ -228,15 +269,15 @@ export function initAccounts(saved, persist) {
     group.append(heading,feedback,details);box.append(group);
   }
   function draw() {
-    if (!chosen()) selected=accounts.find(a=>a.enabled)?.id;
+    if (!accounts.some(a=>a.id===selected&&a.enabled)) selected=accounts.find(a=>a.enabled)?.id;
     selectionChanged(chosen());
     const picker=$("model");
     picker.replaceChildren();
-    for(const a of accounts.filter(a=>a.enabled)) {
+    for(const a of available()) {
       const label=a.provider==="browser"?a.label:isSubscription(a.provider)?titleFor(a)+" · "+a.label:a.label+" · "+titleFor(a);
       picker.add(new Option(label,a.id,false,a.id===selected));
     }
-    if (!chosen()) picker.add(new Option(t("noModels"),""));
+    if (!chosen()) picker.add(new Option(t("noModels"),"",false,true));
     picker.add(new Option("＋ "+t("add"),"settings"));
     $("choice").textContent=chosen()&&isSubscription(chosen().provider)?titleFor(chosen()):picker.selectedOptions[0].text;
     const targets=route().map(a=>a.provider==="codex"?"ChatGPT (Codex CLI)":a.provider==="antigravity"?"Google Antigravity CLI":a.provider==="copilot"?"GitHub Copilot":a.baseUrl?new URL(a.baseUrl).host:"on device");
@@ -461,7 +502,7 @@ export function initAccounts(saved, persist) {
   $("base").oninput=()=>{$("secret").value="";enteredInApi=false};
   $("remove").onclick=()=>{
     if(!confirm("Remove this account?")) return;
-    secrets.delete(editing.id);
+    forgetBalance(editing.id);secrets.delete(editing.id);
     typedKeys.delete(editing.id);
     receivedKeys.delete(editing.id);
     accounts.splice(accounts.indexOf(editing),1);
@@ -492,7 +533,7 @@ export function initAccounts(saved, persist) {
     const key=keepKey?secrets.get(editing.id):oauthKey(provider)||($("keyLabel").hidden||forget.checked?"":$("secret").value.trim());
     if(editing.provider!==provider||editing.baseUrl!==baseUrl||(editing.cliProfile||"")!==cliProfile||
       (secrets.has(editing.id)&&secrets.get(editing.id)!==key)) {
-      secrets.delete(editing.id);
+      forgetBalance(editing.id);secrets.delete(editing.id);
       typedKeys.delete(editing.id);
       receivedKeys.delete(editing.id);
       const nextId=uid();
@@ -531,7 +572,7 @@ export function initAccounts(saved, persist) {
       if(isSubscription(provider))return loadCatalog(provider,cliProfile,true,login);
       const matches=accounts.filter(a=>a.provider===provider&&(isSubscription(provider)?(a.cliProfile||"")===cliProfile:a.oauth));
       if(matches.length) {
-        if(key)for(const a of matches)secrets.set(a.id,key);
+        if(key)for(const a of matches){forgetBalance(a.id);secrets.set(a.id,key)}
         if(matches[0].enabled)selected=matches[0].id;
         update();
       } else {
@@ -562,6 +603,7 @@ export function initAccounts(saved, persist) {
     }else if(a)editor(a);
   };
   route.accounts=()=>accounts.map(({id,label,model,modelLabel,provider,enabled,cliProfile})=>({id,label,model:modelLabel||model,provider,enabled,cliProfile}));
-  route.profiles=()=>accounts.filter(a=>a.enabled).map(a=>({...a,key:secrets.get(a.id)||""}));
+  route.profiles=()=>available().map(a=>({...a,key:secrets.get(a.id)||""}));
+  route.allProfiles=()=>accounts.filter(a=>a.enabled).map(a=>({...a,key:secrets.get(a.id)||""}));
   return route;
 }

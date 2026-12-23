@@ -86,7 +86,7 @@ final class RuneTestsController: UIViewController {
             element.placeholder = "Guest-only visible accessibility ID"
             element.accessibilityLabel = element.placeholder
             result.text = "Use a signed WDA runner with your own guest. Enter the host bundle ID from your signing profile, not the guest ID."
-            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible at launch and before every tap.\n" + (help.text ?? "")
+            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible throughout the test, including after navigation.\n" + (help.text ?? "")
         }
         script.accessibilityLabel = "Freefall sequence"
         script.font = .preferredFont(forTextStyle: .body)

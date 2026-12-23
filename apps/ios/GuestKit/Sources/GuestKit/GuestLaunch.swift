@@ -47,6 +47,12 @@ public struct GuestRunnerTarget: Sendable {
     public let marker: String
     public let launchURL: URL
 
+    /// A tap has its own preflight and mandatory postcondition. Only a visible
+    /// assertion on this exact marker already proved continued guest presence.
+    public func needsConfirmation(element: String, expect: String) -> Bool {
+        expect != "tap" && !(element == marker && expect == "visible")
+    }
+
     public init?(guest: GuestLaunch, host: String, marker: String) {
         guard host.utf8.count <= 200, !host.lowercased().hasPrefix("com.apple."),
               host.range(of: #"\A[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\z"#, options: .regularExpression) != nil,

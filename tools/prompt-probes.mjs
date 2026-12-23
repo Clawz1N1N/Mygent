@@ -55,9 +55,11 @@ const seq=ctx.getSequence()
 for(const label of process.argv.slice(2)){
   const modules=JSON.parse(readFileSync('apps/web/standard.json'))
   const compact=readFileSync('apps/web/small-model.txt','utf8').trim().replaceAll('\r\n','\n')
-  const system=label==='mygent'?modules.filter(m=>m.kind==='prompt').map(m=>m.text).join('\n\n')
-    :label==='mygent-small'?modules.find(m=>m.id==='mygent.permissions').text+'\n\n'+compact
+  const variant=label.replace(/-guided$/,'')
+  const base=variant==='mygent'?modules.filter(m=>m.kind==='prompt').map(m=>m.text).join('\n\n')
+    :variant==='mygent-small'?modules.find(m=>m.id==='mygent.permissions').text+'\n\n'+compact
     :label==='compact'?compact:readFileSync(file(label+'.txt'),'utf8')
+  const system=base+(label.endsWith('-guided')?'\n\n'+readFileSync('apps/web/harness-guide.txt','utf8').trim().replaceAll('\r\n','\n'):'')
   const prefix='<|im_start|>system\n'+system+'<|im_end|>\n<|im_start|>user\n'
   const results={}
   for(const [name,task,check] of process.env.MYGENT_VALIDATION?validation:process.env.MYGENT_HOLDOUT?holdout:cases){

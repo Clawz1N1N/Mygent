@@ -124,7 +124,7 @@ export function priorResults(goal,reports,label){
 
 // Keep the active request and its entire action trail. When an observation
 // overflows, shorten the longest payload while preserving its protocol envelope.
-export function compact(messages,accounts,request=messages.at(-1)){
+export function compact(messages,accounts,request=messages.at(-1),efficient=false){
   // Respect the smallest eligible input window, including explicitly configured long contexts.
   const budget=accounts.length?Math.min(...accounts.map(a=>{
     const configured=Number.isSafeInteger(a.maxInput)&&a.maxInput>0?a.maxInput:32000
@@ -147,6 +147,11 @@ export function compact(messages,accounts,request=messages.at(-1)){
     longest.content=shorter
   }
   const earlier=messages.slice(1,start)
+  // Preserve the whole newest pair and active request, shrink older context only.
+  if(efficient && earlier.length>2){
+    const recent=earlier.slice(-4).reduce((sum,m)=>sum+tokenCost(m.content),0)
+    remaining=Math.min(remaining,Math.max(2048,Math.ceil(recent/.72)+512))
+  }
   if(earlier.reduce((n,m)=>n+tokenCost(m.content),0)<=remaining)return 0
   let cursor=earlier.length,left=Math.floor(remaining*.72)
   while(cursor>=2){

@@ -200,6 +200,9 @@ test('Only explicit small parameter counts select the shared compact prompt, pre
   await boot()
   const compact=(await readFile('apps/web/small-model.txt','utf8')).trim().replaceAll('\r\n','\n')
   const permissions=JSON.parse(await readFile('apps/web/standard.json','utf8')).find(p=>p.id==='mygent.permissions').text
+  const quick=compose({efficient:true,harness:true,extensions:'Live schema'})
+  for(const text of [permissions,'Mygent capability map','Live schema','Latency mode','MCP','coordinator'])assert.ok(quick.includes(text),text)
+  assert.ok(quick.length<compose({harness:true}).length)
   for(const model of ['Qwen2.5-0.5B-Instruct','local:1b','lab/0.8B_model']){
     assert.ok(smallModel(model))
     assert.equal(compose({model}),permissions+'\n\n'+compact)
@@ -211,4 +214,14 @@ test('Only explicit small parameter counts select the shared compact prompt, pre
   for(const model of ['chat-1.0','qwen2.5-7B','repo/12b','v1b','']){
     assert.equal(compose({model}),compose({}))
   }
+})
+
+test('Latency mode shortens distant history only, leaving request and latest exchange intact',async()=>{
+  const {compact}=await import('../apps/web/prompt-context.js')
+  const history=[{role:'system',content:'system'},...Array.from({length:30},(_,i)=>({role:i%2?'assistant':'user',content:'long '.repeat(240)+i})),{role:'user',content:'current question'}]
+  const copy=structuredClone(history)
+  assert.equal(compact(history,[{}]),0)
+  assert.ok(compact(copy,[{}],copy.at(-1),true)>0)
+  assert.deepEqual(copy.slice(-3),history.slice(-3))
+  assert.equal(copy[0].content,'system')
 })

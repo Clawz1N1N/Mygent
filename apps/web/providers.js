@@ -1,4 +1,6 @@
 import {reserveBudget, settleBudget, resetTime} from './budgets-ledger.js';
+import {quotaPlan,observedRates,withPressure} from './quota-pressure.js';
+export {setQuotaReader} from './quota-pressure.js';
 import {canSubscribe,subscriptionFetch} from './subscription-link.js';
 import {attachMedia, supportsMedia, validateMedia} from './media-input.js';
 import {estimate, readUsage, readLimits, usageRecord} from './usage.js';
@@ -57,6 +59,7 @@ class ProviderError extends Error {
 }
 
 function httpError(status) {
+  if(status===402)return new ProviderError('Payment required or insufficient credits.',true,'payment');
   const temporary = [429, 500, 502, 503, 504, 529].includes(status);
   const detail = {
     401: 'Check your API key.',
@@ -64,6 +67,28 @@ function httpError(status) {
     429: 'Rate limit or quota reached.',
   }[status] || 'Check the model, endpoint and API access.';
   return new ProviderError('HTTP ' + status + '. ' + detail, temporary, status === 429 ? 'rate-limit' : 'provider');
+}
+
+const depleted=code=>['insufficient_quota','insufficient_balance','insufficient_credits','billing_hard_limit_reached','credit_balance_exhausted'].includes(code);
+async function billingRejection(response){
+  const size=Number(response.headers.get('content-length'));
+  if(![400,403,429].includes(response.status)||!response.headers.get('content-type')?.includes('application/json')||size>16384)return false;
+  const reader=response.body?.getReader();
+  if(!reader)return false;
+  const timer=setTimeout(()=>reader.cancel().catch(()=>{}),2000);
+  try{
+    const decoder=new TextDecoder();
+    let length=0,text='';
+    for(;;){
+      const {value,done}=await reader.read();
+      if(done)break;
+      if((length+=value.length)>16384)return false;
+      text+=decoder.decode(value,{stream:true});
+    }
+    const {error}=JSON.parse(text+decoder.decode());
+    return depleted(error?.code)||depleted(error?.type);
+  }catch{return false}
+  finally{clearTimeout(timer);reader.cancel().catch(()=>{});reader.releaseLock()}
 }
 
 export function endpoint(account, preset) {
@@ -127,6 +152,7 @@ function parseEvent(data, emit, inspect) {
   inspect(obj);
   if (obj.error) {
     const code = obj.error.code ?? obj.error.type;
+    if(depleted(code)||code===402||code==='402')throw httpError(402);
     if ([429, '429', 'rate_limit_error', 'insufficient_quota', 'rate_limit_exceeded'].includes(code)) {
       throw httpError(429);
     }
@@ -343,9 +369,11 @@ async function attempt({account, worker, history, image, media, extraInput, inpu
         redirect: 'error', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
       });
       const api = readLimits(response.headers);
+      observedRates(signal,account.id,api);
       onLimits?.(account.id, {api, httpStatus:response.status});
       if (!response.ok) {
         rejected = true;
+        if(await billingRejection(response))throw httpError(402);
         await response.body?.cancel().catch(() => {});
         const error = httpError(response.status);
         category = error.category;
@@ -367,7 +395,7 @@ async function attempt({account, worker, history, image, media, extraInput, inpu
         : 'Request failed. Check the connection, CORS and response format.');
     }
     if (text || Object.keys(stats).length) error.retryable = false;
-    if ((error.retryable && error.category === 'rate-limit') || provider === 'browser' || provider === 'local-hf') {
+    if ((error.retryable && ['rate-limit','payment'].includes(error.category)) || provider === 'browser' || provider === 'local-hf') {
       rejected = true;
     }
     throw Object.assign(error, {until, waitMs: ticket.waitMs});
@@ -474,12 +502,27 @@ export async function generate({accounts, worker, messages, image, media = [], m
   }
   for (let index = 0; index < route.length;) {
     signal?.throwIfAborted();
+    const pending=checking.get(profileKey(route[index].provider,route[index].cliProfile));
+    if(pending)await pending.catch(()=>{});
+    const hints=await quotaPlan(route.slice(index),signal);
+    signal?.throwIfAborted();
+    // Defer, don't drop, nearly spent routes. Preserve the approved order
+    // among eligible successors and retain a working last resort.
+    if(hints.get(route[index].id)?.used>=98){
+      const next=route.findIndex((a,i)=>i>index&&(hints.get(a.id)?.used??0)<98);
+      if(next>=0){
+        route.splice(index,0,...route.splice(next,1));
+        onStatus?.('Allowance nearly spent · continuing on an approved backup.');
+      }
+    }
     const account = route[index];
-    blocked.delete(index)
+    const hint=hints.get(account.id);
+    blocked.delete(account)
     const label = presets.find(p => p.id === account.provider)?.label;
     account.onActive?.()
     onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
+      if(hint?.kind==='credit'&&hint.used>=100)throw httpError(402);
       // Recompose only the original host prefix. Planner/worker requests have
       // their own isolated prompts. Keep role-specific action protocols intact.
       const hook = !translation && promptHooks.get(signal);
@@ -495,9 +538,10 @@ export async function generate({accounts, worker, messages, image, media = [], m
         return attempt({account,worker,history:messages,media:[],extraInput:0,
           input:messages.reduce((n,m)=>n+estimate(m.content),0),signal,onStatus,onUsage,onLimits});
       });
-      const input = history.reduce((n, m) => n + estimate(m.content), extraInput);
-      trackPrompt(signal,history);
-      return await attempt({account, worker, history, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
+      const prepared=translation?history:withPressure(history,hint);
+      const input = prepared.reduce((n, m) => n + estimate(m.content), extraInput);
+      trackPrompt(signal,prepared);
+      return await attempt({account, worker, history:prepared, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
     } catch (error) {
       signal?.throwIfAborted();
       if (!(error instanceof ProviderError) || !error.retryable) throw error;
@@ -506,8 +550,9 @@ export async function generate({accounts, worker, messages, image, media = [], m
       const canWait = !waited && !!error.until && error.waitMs > 0 && waitMs <= error.waitMs;
       const canSwitch = index + 1 < route.length;
       if(['budget','rate-limit'].includes(error.category)&&error.until>Date.now()&&error.until-Date.now()<=31*86400000)
-        blocked.set(index,error.until)
-      const choice = await onRecovery?.({category: error.category, waitMs, canWait, canSwitch, signal});
+        blocked.set(account,error.until)
+      const choice = error.category==='payment'&&canSwitch?'switch':
+        await onRecovery?.({category: error.category, waitMs, canWait, canSwitch, signal});
       signal?.throwIfAborted();
       if (choice === 'stop') throw error;
       if (canWait && !(choice === 'switch' && canSwitch)) {
@@ -517,8 +562,8 @@ export async function generate({accounts, worker, messages, image, media = [], m
         index++;
       } else if(signal && blocked.size && typeof window!=='undefined') {
         const [next,until]=[...blocked].sort((a,b)=>a[1]-b[1])[0]
-        index=next
-        await pause(route[next],until)
+        index=route.indexOf(next)
+        await pause(next,until)
       } else {
         throw error;
       }

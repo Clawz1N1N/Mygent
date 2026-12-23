@@ -10,6 +10,11 @@ final class GuestKitTests: XCTestCase {
         let target = try XCTUnwrap(GuestRunnerTarget(guest: guest, host: host, marker: "app.tests.ready"))
         XCTAssertEqual(GuestLaunch(link: target.launchURL.absoluteString), guest)
         XCTAssertEqual(target.marker, "app.tests.ready")
+        XCTAssertTrue(target.needsConfirmation(element: "save", expect: "absent"))
+        XCTAssertTrue(target.needsConfirmation(element: "save", expect: "visible"))
+        XCTAssertTrue(target.needsConfirmation(element: target.marker, expect: "unique"))
+        XCTAssertFalse(target.needsConfirmation(element: target.marker, expect: "visible"))
+        XCTAssertFalse(target.needsConfirmation(element: "save", expect: "tap"))
         for id in ["", " ", "one\ntwo", "abc\u{202e}def", String(repeating: "x", count: 129)] {
             XCTAssertNil(GuestRunnerTarget(guest: guest, host: host, marker: id))
         }
