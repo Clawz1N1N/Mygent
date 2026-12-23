@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
+import {pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -168,47 +168,20 @@ async function python(module,source,input,validate){
       throw Error(validate?'Invalid or unsupported MicroPython syntax.':'Python tool failed. Check entry point, arguments and supported imports.')
   }
   // Decorators collect callable functions. No MCP listener, resources or host tools.
-  const decorators={
-    'from fastmcp import FastMCP':'FastMCP=_MgMCP',
-    'from mcp.server import FastMCP':'FastMCP=_MgMCP',
-    'from strands import tool':'tool=_mg_strands',
-    'from google.adk import Agent':'Agent=_mg_adk_agent',
-    'from google.adk.agents import Agent':'Agent=_mg_adk_agent',
-    'from google.adk.agents.llm_agent import Agent':'Agent=_mg_adk_agent',
-    'from google.adk.agents import LlmAgent':'LlmAgent=_mg_adk_agent',
-    'from google.adk.agents.llm_agent import LlmAgent':'LlmAgent=_mg_adk_agent',
-    'from pydantic_ai import Agent':'Agent=_MgPydantic',
-    'from google.adk.tools import FunctionTool':'FunctionTool=_mg_adk',
-    'from google.adk.tools.function_tool import FunctionTool':'FunctionTool=_mg_adk',
-    'from agno.tools import tool':'tool=_mg_sdk',
-    'from agno.tools.decorator import tool':'tool=_mg_sdk',
-    'from agent_framework import tool':'tool=_mg_sdk',
-    'from anthropic import beta_tool':'beta_tool=_mg_sdk',
-    'from anthropic import async_beta_tool':'async_beta_tool=_mg_sdk',
-    'from crewai.tools import tool':'tool=_mg_crew',
-    'from semantic_kernel.functions import kernel_function':'kernel_function=_mg_kernel',
-    'from llama_index.core.tools import FunctionTool':'FunctionTool=_MgFunctionTool',
-    'from mcp.server.fastmcp import FastMCP':'FastMCP=_MgMCP',
-    'from mcp.server.mcpserver import MCPServer':'MCPServer=_MgMCP',
-    'from langchain_core.tools import tool':'tool=_mg_tool',
-    'from langchain.tools import tool':'tool=_mg_tool',
-    'from smolagents import Tool':'class Tool:\n    def setup(self): pass',
-    'from smolagents.tools import Tool':'class Tool:\n    def setup(self): pass',
-    'from smolagents import tool':'tool=_mg_tool',
-    'from agents import function_tool':'function_tool=_mg_tool'
+  const imports=new Set(Array.from(source.matchAll(/^(?:from|import)[ \t]+([\w.]+)/gm),m=>m[1]))
+  const claude=imports.has('claude_agent_sdk')
+  let setup='',agent=false,smol=false
+  for(const line of pythonBindings.trim().split('\n')){
+    const [path,name,fn]=line.trim().split(' ')
+    if(!imports.has(path))continue
+    agent||=fn==='_mg_adk_agent'||fn==='_MgPydantic'
+    smol||=fn==='_MgTool'
+    setup+='_mg_install("'+path+'","'+name+'",'+fn+')\n'
   }
-  const agent=/^from (?:google\.adk(?:\.agents(?:\.llm_agent)?)?|pydantic_ai) import (?:Llm)?Agent\s*$/m.test(source)
-  const claude=/^from claude_agent_sdk import /m.test(source)
-  let decorated=claude,smol=false
-  source=source.split('\n').map(line=>{
-    const key=line.trimEnd()
-    if(!Object.hasOwn(decorators,key))return line
-    decorated=true
-    if(key.endsWith(" import Tool"))smol=true
-    return decorators[key]
-  }).join('\n')
+  const decorated=claude||!!setup
   if(smol)source+="\n"+smolClassAdapter
-  if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+'\n__name__="mygent_tool"\n'+source
+  if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+
+    (setup?pythonModules+setup:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')
     return 'MicroPython'

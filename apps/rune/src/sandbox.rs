@@ -234,80 +234,56 @@ impl Vm {
         self.call("__wasm_call_ctors", &[])?;
         self.call("mp_js_init", &[2048, 2 * 1024 * 1024])?;
         self.call("proxy_c_init", &[])?;
-        let claude = src
+        let imports: std::collections::HashSet<_> = src
             .lines()
-            .any(|line| line.starts_with("from claude_agent_sdk import "));
-        let mut decorated = claude;
-        let mut smol = false;
-        let body = src
-            .lines()
-            .map(|line| {
-                let alias = match line.trim_end() {
-                    "from fastmcp import FastMCP"
-                    | "from mcp.server import FastMCP"
-                    | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
-                    "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
-                    "from agents import function_tool" => "function_tool=_mg_tool",
-                    "from smolagents import Tool" | "from smolagents.tools import Tool" => {
-                        smol = true;
-                        "class Tool:\n    def setup(self): pass"
-                    }
-                    "from strands import tool" => "tool=_mg_strands",
-                    "from google.adk import Agent" => "Agent=_mg_adk_agent",
-                    "from google.adk.agents import Agent" => "Agent=_mg_adk_agent",
-                    "from google.adk.agents.llm_agent import Agent" => "Agent=_mg_adk_agent",
-                    "from google.adk.agents import LlmAgent" => "LlmAgent=_mg_adk_agent",
-                    "from google.adk.agents.llm_agent import LlmAgent" => "LlmAgent=_mg_adk_agent",
-                    "from pydantic_ai import Agent" => "Agent=_MgPydantic",
-                    "from google.adk.tools import FunctionTool"
-                    | "from google.adk.tools.function_tool import FunctionTool" => {
-                        "FunctionTool=_mg_adk"
-                    }
-                    "from agno.tools import tool"
-                    | "from agno.tools.decorator import tool"
-                    | "from agent_framework import tool" => "tool=_mg_sdk",
-                    "from anthropic import beta_tool" => "beta_tool=_mg_sdk",
-                    "from anthropic import async_beta_tool" => "async_beta_tool=_mg_sdk",
-                    "from crewai.tools import tool" => "tool=_mg_crew",
-                    "from semantic_kernel.functions import kernel_function" => {
-                        "kernel_function=_mg_kernel"
-                    }
-                    "from llama_index.core.tools import FunctionTool" => {
-                        "FunctionTool=_MgFunctionTool"
-                    }
-                    "from langchain_core.tools import tool"
-                    | "from langchain.tools import tool"
-                    | "from smolagents import tool" => "tool=_mg_tool",
-                    _ => return line,
-                };
-                decorated = true;
-                alias
+            .filter_map(|line| {
+                if !line.starts_with("from ")
+                    && !line.starts_with("import ")
+                    && !line.starts_with("from\t")
+                    && !line.starts_with("import\t")
+                {
+                    return None;
+                }
+                line.split_ascii_whitespace().nth(1)
             })
-            .collect::<Vec<_>>()
-            .join("\n");
-        let body = if smol {
-            format!("{body}\n{}", adapter("smolClassAdapter"))
-        } else {
-            body
-        };
+            .collect();
+        let claude = imports.contains("claude_agent_sdk");
+        let mut setup = String::new();
+        let mut smol = false;
+        let mut agent = false;
+        for line in adapter("pythonBindings").trim().lines() {
+            let mut fields = line.split_ascii_whitespace();
+            let path = fields.next().unwrap();
+            if !imports.contains(path) {
+                continue;
+            }
+            let name = fields.next().unwrap();
+            let function = fields.next().unwrap();
+            agent |= matches!(function, "_mg_adk_agent" | "_MgPydantic");
+            smol |= function == "_MgTool";
+            setup.push_str(&format!("_mg_install(\"{path}\",\"{name}\",{function})\n"));
+        }
+        let decorated = claude || !setup.is_empty();
         let code = if decorated {
-            let agent = if body.lines().any(|line| {
-                matches!(
-                    line,
-                    "Agent=_mg_adk_agent" | "LlmAgent=_mg_adk_agent" | "Agent=_MgPydantic"
-                )
-            }) {
-                adapter("pythonAgentAdapter")
-            } else {
-                ""
-            };
-            let setup = if claude { adapter("claudeAdapter") } else { "" };
-            format!(
-                "{}\n{agent}\n{setup}\n__name__='mygent_tool'\n{body}",
-                adapter("pythonAdapter")
-            )
+            let mut code = adapter("pythonAdapter").to_owned();
+            if agent {
+                code.push_str(adapter("pythonAgentAdapter"))
+            }
+            if claude {
+                code.push_str(adapter("claudeAdapter"))
+            }
+            if !setup.is_empty() {
+                code.push_str(adapter("pythonModules"));
+                code.push_str(&setup)
+            }
+            code.push_str("\n__name__='mygent_tool'\n");
+            code.push_str(src);
+            if smol {
+                code.push_str(adapter("smolClassAdapter"))
+            }
+            code
         } else {
-            body
+            src.to_owned()
         };
         let src = &code;
         if validate {
@@ -699,15 +675,10 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
-        "py" if src.contains("from smolagents import Tool")
-            || src.contains("from smolagents.tools import Tool") =>
-        {
-            45_000_000
-        }
-        "py" if src.contains("from google.adk") || src.contains("from pydantic_ai import ") => {
-            36_000_000
-        }
-        "py" if src.contains("from claude_agent_sdk import ") => {
+        "py" if src.contains("mcp.server") || src.contains("fastmcp") => 32_000_000,
+        "py" if src.contains("smolagents") => 45_000_000,
+        "py" if src.contains("google.adk") || src.contains("pydantic_ai") => 36_000_000,
+        "py" if src.contains("claude_agent_sdk") => {
             40_000_000 + 8_000 * src.len().min(5_000) as u64
         }
         _ => 25_000_000,
@@ -868,6 +839,19 @@ mod tests {
 export default tool({ args:{n:tool.schema.number()}, async execute({n}){return String(n+1)} })"#;
         assert_eq!(execute("js", tool, r#"{"n":7}"#, false).unwrap(), "8");
         assert!(execute("js", tool, r#"{"n":"x"}"#, false).is_err());
+    }
+    #[test]
+    fn foreign_tool_policy_is_never_silently_removed() {
+        for option in [
+            "is_enabled=False",
+            "needs_approval=True",
+            "tool_input_guardrails=[]",
+        ] {
+            let source = format!(
+                "from agents.tool import function_tool as expose\n@expose({option})\ndef run(): return 1"
+            );
+            assert!(execute("py", source.as_bytes(), "{}", false).is_err());
+        }
     }
     #[test]
     fn isolation() {

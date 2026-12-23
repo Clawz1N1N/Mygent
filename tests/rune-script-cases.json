@@ -1,5 +1,53 @@
 [
   {
+    "lang": "py",
+    "file": "agent_alias.py",
+    "source": "from agents.tool import (\n function_tool as expose,\n)\n@expose\ndef twice(n): return n*2",
+    "params": {
+      "n": 4
+    },
+    "bad": {
+      "wrong": 1
+    },
+    "out": "8"
+  },
+  {
+    "lang": "py",
+    "file": "mcp_alias.py",
+    "source": "import fastmcp as sdk\nm=sdk.FastMCP(\"demo\")\n@m.tool()\ndef twice(n): return n*2",
+    "params": {
+      "n": 4
+    },
+    "bad": {
+      "wrong": 1
+    },
+    "out": "8"
+  },
+  {
+    "lang": "py",
+    "file": "langchain_alias.py",
+    "source": "from langchain_core.tools import tool as expose  # local binding\n@expose\ndef twice(n): return n*2",
+    "params": {
+      "n": 4
+    },
+    "bad": {
+      "wrong": 1
+    },
+    "out": "8"
+  },
+  {
+    "lang": "py",
+    "file": "adk_alias.py",
+    "source": "import google.adk.tools as tools\ndef twice(n): return n*2\nregistered=tools.FunctionTool(twice)",
+    "params": {
+      "n": 4
+    },
+    "bad": {
+      "wrong": 1
+    },
+    "out": "8"
+  },
+  {
     "lang":"js",
     "file":"claude-math.ts",
     "source":"import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk'\nimport { z } from 'zod/v4'\nconst math=(name,op)=>tool(name,'Pure math',{a:z.number(),b:z.number().default(2)},async ({a,b})=>({content:[{type:'text',text:String(op(a,b))}]}),{annotations:{readOnlyHint:true}})\nconst hidden=math('unlisted',()=>-1)\nexport const server=createSdkMcpServer({name:'arithmetic',version:'1.0.0',tools:[math('add',(a,b)=>a+b),math('multiply',(a,b)=>a*b)]})",

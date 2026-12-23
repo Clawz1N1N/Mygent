@@ -58,6 +58,13 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
 export const Hooks: Plugin = async () => ({event:async()=>{},tool:{echo:tool({args:{},execute(){return 'ignored'}})}})`, '{}'))
       await assert.rejects(run('py','from pydantic_ai import Agent\na=Agent()\n@a.tool_plain(requires_approval=True)\ndef restricted(): return 1','{}'))
       await assert.rejects(run('py','from google.adk import Agent\ndef restricted(): return 1\na=Agent(name="a",tools=[restricted],before_tool_callback=restricted)','{}'))
+      for(const module of ['agents','agents.tool']){
+        for(const policy of ['needs_approval=True','tool_input_guardrails=[]','is_enabled=False']){
+          const src='from '+module+' import function_tool as define\n@define('+policy+')\ndef echo(): return 1'
+          await assert.rejects(run('py',src,'{}'))
+        }
+      }
+      await assert.rejects(run('py','import fastmcp as sdk\nm=sdk.FastMCP(auth=True)\n@m.tool()\ndef echo(): return 1','{}'))
       const strands='from strands import tool\n@tool(name="echo",description="Read back")\ndef echo(value): return value'
       assert.equal(await run('py',strands,'{"value":"ok"}'),'ok')
       await assert.rejects(run('py',strands.replace('name="echo"','context=True'),'{"value":"no"}'))

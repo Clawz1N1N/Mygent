@@ -60,8 +60,8 @@ async fn read_selection(mut files: Vec<FileHandle>) -> Outcome {
     if files.len() == 1 {
         return read(files.pop().unwrap()).await;
     }
-    if files.is_empty() || files.len() > 16 {
-        return Err("Choose 1 to 16 text files.".into());
+    if files.is_empty() {
+        return Err("Choose at least one text file.".into());
     }
     let mut bundle = String::from("[\n");
     for file in files {
@@ -371,7 +371,9 @@ pub fn panel(s: &State) -> El {
                     s.import_text(true)
                 }));
             }
-            page = page.child(from).child(hint("Choose up to 16 UTF-8 files. Multiple files open together as JSON (128 KiB total)."));
+            page = page.child(from).child(hint(
+                "Choose UTF-8 files. Multiple files open together as JSON (128 KiB total).",
+            ));
         }
         page=page.child(hint(&format!("{} · {} bytes{}",leaf(&d.name),d.text.text.len(),if d.dirty(){" · Unsaved"}else{""})))
             .child(text_input(&d.text,type_::BODY).key("doc-text").label("Document text").return_inserts_newline(true)
@@ -420,7 +422,10 @@ mod tests {
         assert_eq!(data[0]["text"], "one");
         assert_eq!(data[1]["name"], "b.txt");
         assert!(!text.contains("private"));
-        assert!(open(vec![first.clone(); 17]).is_err());
+        assert!(open(vec![]).is_err());
+        let (_, many) = open(vec![first.clone(); 256]).unwrap();
+        let many: Vec<serde_json::Value> = serde_json::from_str(&many).unwrap();
+        assert_eq!(many.len(), 256);
         assert!(
             open(vec![
                 first.clone(),

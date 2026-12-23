@@ -139,10 +139,11 @@ async function __mgPi(register,arg){
 export const pythonAdapter=String.raw`
 import json as _mg_json
 _mg_tools={}
-def _mg_tool(fn=None, name=None, **kw):
+# Unsupported approval, guardrail and lifecycle parameters must fail closed.
+def _mg_tool(fn=None, name=None, *, name_override=None, description=None, description_override=None):
     if isinstance(fn,str):
         name,fn=fn,None
-    name=kw.get("name_override") or name
+    name=name_override or name
     def register(f):
         key=name or f.__name__
         if key in _mg_tools: raise ValueError()
@@ -171,7 +172,7 @@ class _MgFunctionTool:
         if (fn is None)==(async_fn is None): raise TypeError()
         return _mg_strands(fn or async_fn,name=name,description=description)
 class _MgMCP:
-    def __init__(self,*a,**kw): pass
+    def __init__(self,name=None,*,instructions=None): pass
     def tool(self,*a,**kw): return _mg_tool(*a,**kw)
     def resource(self,*a,**kw): return lambda f:f
     def prompt(self,*a,**kw): return lambda f:f
@@ -211,7 +212,7 @@ def _mg_bind(cls):
     _mg_tool(invoke,name=cls.name)
 def _mg_collect(items):
     for cls in items:
-        if isinstance(cls,type) and cls is not Tool and issubclass(cls,Tool): _mg_bind(cls)
+        if isinstance(cls,type) and cls is not _MgTool and issubclass(cls,_MgTool): _mg_bind(cls)
 _mg_collect(list(globals().values()))
 `
 export const pythonAgentAdapter=String.raw`
@@ -340,4 +341,52 @@ class __mgMcpServer {
     __mgRegister(name,{execute:async args=>__mgContent(await execute(__mgArgs(spec.inputSchema,args)))})
   }
 }
+`
+
+// Shared allowlist. Only these local bindings are made available to MicroPython.
+export const pythonBindings=String.raw`
+fastmcp FastMCP _MgMCP
+mcp.server FastMCP _MgMCP
+strands tool _mg_strands
+google.adk Agent _mg_adk_agent
+google.adk.agents Agent _mg_adk_agent
+google.adk.agents.llm_agent Agent _mg_adk_agent
+google.adk.agents LlmAgent _mg_adk_agent
+google.adk.agents.llm_agent LlmAgent _mg_adk_agent
+pydantic_ai Agent _MgPydantic
+google.adk.tools FunctionTool _mg_adk
+google.adk.tools.function_tool FunctionTool _mg_adk
+agno.tools tool _mg_sdk
+agno.tools.decorator tool _mg_sdk
+agent_framework tool _mg_sdk
+anthropic beta_tool _mg_sdk
+anthropic async_beta_tool _mg_sdk
+crewai.tools tool _mg_crew
+semantic_kernel.functions kernel_function _mg_kernel
+llama_index.core.tools FunctionTool _MgFunctionTool
+mcp.server.fastmcp FastMCP _MgMCP
+mcp.server.mcpserver MCPServer _MgMCP
+langchain_core.tools tool _mg_tool
+langchain.tools tool _mg_tool
+smolagents tool _mg_tool
+agents function_tool _mg_tool
+agents.tool function_tool _mg_tool
+smolagents Tool _MgTool
+smolagents.tools Tool _MgTool
+`
+export const pythonModules=String.raw`
+class _MgTool:
+    def setup(self): pass
+def _mg_install(path,name,value):
+    import sys
+    class Module: pass
+    key=""
+    parent=None
+    for part in path.split("."):
+        key=(key+"." if key else "")+part
+        if key not in sys.modules: sys.modules[key]=Module()
+        module=sys.modules[key]
+        if parent is not None: setattr(parent,part,module)
+        parent=module
+    setattr(parent,name,value)
 `
