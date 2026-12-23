@@ -152,6 +152,23 @@ def _mg_invoke(text):
         else: raise TypeError()
     return value if isinstance(value,str) else _mg_json.dumps(value)
 `
+export const pythonAgentAdapter=String.raw`
+# A declared agent can only expose pure local tools, never its model or instructions.
+def _mg_functions(tools):
+    for fn in tools:
+        if not any(fn is other for other in _mg_tools.values()): _mg_adk(fn)
+    if len(tools)!=len(_mg_tools): raise ValueError()
+def _mg_adk_agent(*,name,model="",instruction="",description="",tools):
+    if not isinstance(instruction,str) or not isinstance(model,str): raise TypeError()
+    _mg_functions(tools)
+class _MgPydantic:
+    def __init__(self,model=None,*,name=None,instructions="",system_prompt="",tools=()):
+        if model is not None and not isinstance(model,str): raise TypeError()
+        if not isinstance(instructions,str) or not isinstance(system_prompt,str): raise TypeError()
+        _mg_functions(tools)
+    def tool_plain(self,func=None,*,name=None,description=None):
+        return _mg_sdk(func,name=name,description=description)
+`
 export const sdkAdapter=String.raw`
 // SDK declarations only. A guest cannot run another model, grant approval,
 // supply a privileged request context, or silently ignore a guardrail.

@@ -50,6 +50,9 @@ wry = {version="=0.53.1",default-features=false,features=["os-webview","x11"]}
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21.1"
+
 [dev-dependencies]
 rune = {git="https://github.com/anomalyco/rune",rev="9f010203077eaff33fc4ca4978aa95c0bf7f22d2",default-features=false,features=["headless"]}
 

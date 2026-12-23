@@ -12,6 +12,10 @@ record RuneRoute(Target target, String page) {
         if (request == null || !request.startsWith(BASE)) return new RuneRoute(Target.EXTERNAL, null);
         if (request.equals(BASE + "workspace")) return new RuneRoute(Target.WORKSPACE, null);
         if (request.equals(BASE + "tests")) return new RuneRoute(Target.TESTS, null);
+        if (request.startsWith(BASE + "tests#")) {
+            String ticket = request.substring(BASE.length() + 6);
+            if (ticket.matches("[0-9a-f]{16}")) return new RuneRoute(Target.TESTS, ticket);
+        }
         if (request.startsWith(BASE + "view#")) {
             String page = request.substring(BASE.length() + 5);
             if (safe(page)) return new RuneRoute(Target.PAGE, page);

@@ -1,5 +1,7 @@
 # Import from other agents
 
+Google ADK `Agent` and `LlmAgent` support lists of local functions. Pydantic AI supports `Agent(tools=[...])` and `@agent.tool_plain`. Mygent uses its own model and instructions. These adapters do not start another SDK agent, provide a context object or service network clients. Diagnostic prints are excluded from Python function results. The [upstream ADK example](https://github.com/google/adk-python/blob/636c3bc77bfd780ed293912286ab8435b07842eb/contributing/samples/live/parallel_tools_agent/agent.py) tests named function selection without controlling real appliances.
+
 ## Discover and manage plugins
 
 Open **Plugins → Plugin Market**. When the market is visible, Mygent searches public GitHub repositories tagged `mygent`, including forks, and caches their public metadata for 30 minutes. Refresh on demand or filter the results locally. GitHub limits one search to 1,000 repositories. Incomplete responses are marked. Network errors preserve the previous catalog. GitHub receives the topic search, without chat content, account credentials or the local filter. No package files are fetched by discovery.

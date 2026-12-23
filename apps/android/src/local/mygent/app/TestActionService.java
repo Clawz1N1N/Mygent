@@ -163,13 +163,14 @@ public final class TestActionService extends AccessibilityService {
         service.pick(owner, id, op, text, after, null);
     }
 
-    static void choosePlan(Activity owner, String script) {
+    static FreefallPlan choosePlan(Activity owner, String script) {
         TestActionService service = current;
-        if (service == null || service.onCheck != null) return;
+        if (service == null || service.onCheck != null) return null;
         cancel();
         try {
             FreefallPlan plan = new FreefallPlan(script);
             service.pick(owner, plan.step().id(), plan.step().operation(), "", "", plan);
+            return plan;
         } catch (IllegalArgumentException error) {
             result = "Invalid test steps. Follow every action with a check.";
         }

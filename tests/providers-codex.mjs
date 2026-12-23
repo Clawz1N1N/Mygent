@@ -185,3 +185,13 @@ test('Temporary directory denial is distinct from provider login and never leaks
   assert.equal(report.exhausted,false)
   assert.doesNotMatch(JSON.stringify(report),/private path/)
 })
+
+test('Codex receives image data as a distinct vision input without workspace tools',async()=>{
+  const mock=fixture()
+  const frame='data:image/jpeg;base64,/9j/AP/Z'
+  await codex({launch:mock.launch,prompt:'window task',system:'Mygent: propose a plan',frame})
+  const thread=mock.calls.find(c=>c.method==='thread/start').params
+  assert.equal(thread.baseInstructions,'Mygent: propose a plan')
+  assert.equal(thread.sandbox,'read-only')
+  assert.deepEqual(mock.calls.at(-1).params.input,[{type:'text',text:'window task',text_elements:[]},{type:'image',url:frame}])
+})

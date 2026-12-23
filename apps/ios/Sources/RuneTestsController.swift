@@ -19,6 +19,10 @@ final class RuneTestsController: UIViewController {
     private let help = UILabel()
     private let script = UITextView()
     private let preview = UIImageView()
+    private let addReport = UIButton(configuration: .bordered())
+    private let reviewToken: UInt64
+    private let originalPlan: String
+    private var shareResult: (() -> Bool)?
     private let run = UIButton(configuration: .filled())
     private let stop = UIButton(configuration: .bordered())
     private let recovery = UIButton(configuration: .bordered())
@@ -27,7 +31,9 @@ final class RuneTestsController: UIViewController {
     private var mode = "find"
     private var pending = false
 
-    init(runner: WebDriverAgentPlugin, testBundle: String? = nil, linkedGuest: GuestLaunch? = nil, suggestedPlan: String = "") {
+    init(runner: WebDriverAgentPlugin, testBundle: String? = nil, linkedGuest: GuestLaunch? = nil, suggestedPlan: String = "", reviewToken: UInt64 = 0) {
+        self.reviewToken = reviewToken
+        originalPlan = suggestedPlan
         self.linkedGuest = linkedGuest
         self.runner = runner
         super.init(nibName: nil, bundle: nil)
@@ -120,10 +126,20 @@ final class RuneTestsController: UIViewController {
         tool.changesSelectionAsPrimaryAction = true
         command(ping, "Check local runner") { $0.submit("status") }
         command(recovery, "Review interrupted session") { $0.submit("recover") }
+        command(addReport, "Add summary to chat draft") { screen in
+            guard let send = screen.shareResult else { return }
+            screen.shareResult = nil
+            screen.addReport.isHidden = true
+            let feedback = send() ? "Summary queued for the original draft. Review before sending."
+                                  : "The original review is no longer available."
+            screen.result.text = (screen.result.text ?? "") + "\n" + feedback
+            UIAccessibility.post(notification: .announcement, argument: feedback)
+        }
+        addReport.isHidden = true
         command(run, "Review test") { $0.submit($0.mode) }
         command(stop, "Stop active test") { $0.runner.cancelLocal() }
         command(clear, "Clear preview") { $0.clearPreview() }
-        for view in [result, ping, recovery, bundle, tool, element, expected, direction,
+        for view in [result, addReport, ping, recovery, bundle, tool, element, expected, direction,
                      sample, help, script, run, stop, clear, preview] as [UIView] {
             stack.addArrangedSubview(view)
         }
@@ -182,6 +198,10 @@ final class RuneTestsController: UIViewController {
         }
         clearPreview()
         recovery.isHidden = true
+        shareResult = nil
+        addReport.isHidden = true
+        let planned = (fields["checks"] as? [[String: String]])?.count ?? 0
+        let changed = originalPlan.isEmpty || script.text != originalPlan
         setPending(true)
         result.text = "Waiting for local review and runner response…"
         runner.handle(fields, from: self, linkedGuest: action == "batch" ? linkedGuest : nil) { [weak self] value, error in
@@ -194,6 +214,20 @@ final class RuneTestsController: UIViewController {
                 result.text = zip(passed, times).enumerated().map { index, pair in
                     "\(index + 1) · \(pair.0 ? "PASS" : "FAIL") · \(pair.1) ms"
                 }.joined(separator: "\n")
+            }
+            if action == "batch", reviewToken != 0, error == nil, data?["error"] == nil,
+               let passed = data?["passed"] as? [Bool], let times = data?["times"] as? [Int],
+               let last = passed.last, passed.count == times.count, passed.count <= planned,
+               passed.dropLast().allSatisfy({ $0 }), !last || passed.count == planned,
+               times.allSatisfy({ (0...Int(UInt32.max)).contains($0) }) {
+                let duration = UInt64(times.reduce(0, +))
+                let guest = linkedGuest != nil
+                shareResult = { [reviewToken] in
+                    mygent_wda_result(reviewToken, UInt32(planned), UInt32(passed.count), last ? 0 : 1,
+                                      duration, guest ? 1 : 0, changed ? 1 : 0) == 1
+                }
+                result.text = (result.text ?? "") + "\n\(passed.count) of \(planned) steps · \(duration) ms. Share only counts, failure position, time, app type and plan edit status."
+                addReport.isHidden = false
             }
             if let jpeg = data?["jpeg"] as? String, let bytes = Data(base64Encoded: jpeg),
                let image = UIImage(data: bytes) {

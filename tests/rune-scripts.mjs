@@ -45,6 +45,8 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
           assert.deepEqual(installed,{runtime:c.lang==='js'?'QuickJS':'MicroPython',out:c.out,disabled:true})
         }
       }
+      await assert.rejects(run('py','from pydantic_ai import Agent\na=Agent()\n@a.tool_plain(requires_approval=True)\ndef restricted(): return 1','{}'))
+      await assert.rejects(run('py','from google.adk import Agent\ndef restricted(): return 1\na=Agent(name="a",tools=[restricted],before_tool_callback=restricted)','{}'))
       const strands='from strands import tool\n@tool(name="echo",description="Read back")\ndef echo(value): return value'
       assert.equal(await run('py',strands,'{"value":"ok"}'),'ok')
       await assert.rejects(run('py',strands.replace('name="echo"','context=True'),'{"value":"no"}'))

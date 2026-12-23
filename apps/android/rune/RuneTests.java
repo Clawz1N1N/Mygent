@@ -12,6 +12,11 @@ import android.widget.*;
 
 /** Local-only device tests from Rune. Intent data never supplies the plan or target. */
 public final class RuneTests extends Activity {
+    private static native String takePlan(long ticket);
+    private static native int addResult(long ticket, int total, int passed, long millis);
+    private FreefallPlan reviewed;
+    private Button report;
+    private long ticket;
     private static final String[] LABELS = {
         "Find view", "Tap", "Long press", "Scroll forward", "Scroll backward", "Enter text", "Freefall sequence"
     };
@@ -94,6 +99,27 @@ public final class RuneTests extends Activity {
             @Override public void onNothingSelected(AdapterView<?> list) { run.setEnabled(false); }
         });
         run = button("Choose test app", this::review);
+        if (getIntent().hasExtra("reviewTicket")) {
+            try {
+                long requested = getIntent().getLongExtra("reviewTicket", 0);
+                String draft = takePlan(requested);
+                new FreefallPlan(draft);
+                ticket = requested;
+                plan.setText(draft);
+                action.setSelection(ACTIONS.length - 1);
+                label("Draft from chat. Review every gesture and expected result before choosing your test app.");
+            } catch (IllegalArgumentException | UnsatisfiedLinkError unavailable) {
+                label("Draft unavailable or expired. Return to Rune to request a fresh review.");
+            }
+        }
+        report = button("Add test summary to chat draft", () -> {
+            if (ticket == 0 || reviewed == null || !reviewed.complete()) return;
+            if (addResult(ticket, reviewed.total(), reviewed.passed(), reviewed.elapsed()) == 1) {
+                reviewed = null;
+                finish();
+            } else status.setText("The original review is no longer active.");
+        });
+        report.setVisibility(View.GONE);
         button("Refresh status", this::refresh);
         button("Stop active test", () -> { TestActionService.cancel(); refresh(); });
         button("Return to Rune", this::finish);
@@ -107,8 +133,9 @@ public final class RuneTests extends Activity {
             String script = plan.getText().toString();
             try { new FreefallPlan(script); }
             catch (IllegalArgumentException e) { plan.setError("Check view IDs and add an assertion after each action."); return; }
-            TestActionService.choosePlan(this, script);
+            reviewed = TestActionService.choosePlan(this, script);
         } else {
+            reviewed = null;
             String name = id.getText().toString().trim();
             String after = op.equals("assert") ? "" : expected.getText().toString().trim();
             String text = op.equals("text") ? sample.getText().toString() : "";
@@ -121,6 +148,7 @@ public final class RuneTests extends Activity {
         boolean available = TestActionService.enabled();
         run.setEnabled(available);
         settings.setVisibility(available ? View.GONE : View.VISIBLE);
+        report.setVisibility(ticket != 0 && reviewed != null && reviewed.complete() ? View.VISIBLE : View.GONE);
         status.setText(TestActionService.status());
     }
 

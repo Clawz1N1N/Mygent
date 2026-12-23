@@ -30,6 +30,11 @@ final class FreefallPlan {
     private long start, missingSince = -1;
     private int missingWindow = -1;
     private boolean stopped;
+    private long began, duration;
+    boolean complete() { return stopped; }
+    int total() { return steps.size(); }
+    int passed() { return index; }
+    long elapsed() { return duration; }
 
     FreefallPlan(String script) {
         if (script == null || script.length() > SCRIPT_LIMIT) throw new IllegalArgumentException();
@@ -68,7 +73,7 @@ final class FreefallPlan {
 
     void begin(long now) {
         if (interval != 0 || stopped) throw new IllegalStateException();
-        start = now;
+        began = start = now;
         interval = 16;
     }
 
@@ -94,7 +99,7 @@ final class FreefallPlan {
         times.append(elapsed);
         if (success) index++;
         stopped = !success || index == steps.size();
-        if (stopped) return success ? 0 : -1;
+        if (stopped) { duration = now - began; return success ? 0 : -1; }
         start = now;
         missingSince = -1;
         interval = 16;

@@ -150,3 +150,31 @@ test('Startup metadata can overlap chat on the same profile without blocking the
   release.resolve()
   assert.equal((await status).status,200)
 })
+
+test('Only the authenticated private Codex bridge accepts a single inline JPEG frame', async t=>{
+  const calls=[]
+  const invoke=async data=>{ calls.push(data);return '[]' }
+  const token='test-private'
+  const host=await serve({port:0,rune:{token},invoke})
+  const publicHost=await serve({port:0,invoke})
+  t.after(()=>{host.close();publicHost.close()})
+  const frame=Buffer.from([255,216,255,0,255,217]).toString('base64')
+  const messages=[{role:'system',content:'plan'},{role:'user',content:'review'}]
+  const post=async (app,path='codex',image=frame,session=token)=>{
+    const origin='http://127.0.0.1:'+app.address().port
+    const r=await fetch(origin+'/bridge/'+path,{method:'POST',headers:{
+      Origin:origin,'X-Mygent-Client':'desktop-v1','Content-Type':'application/json',
+      'X-Mygent-Session':session,'X-Mygent-Frame':'jpeg'},body:JSON.stringify({frame:image,messages})})
+    await r.text()
+    return r.status
+  }
+  assert.equal(await post(publicHost),403)
+  assert.equal(await post(host,'codex',frame,'wrong'),403)
+  assert.equal(await post(host,'agy-chat'),403)
+  assert.equal(await post(host,'codex','https://invalid.test/x'),400)
+  assert.equal(await post(host),200)
+  assert.equal(calls.length,1)
+  assert.equal(calls[0].frame,'data:image/jpeg;base64,'+frame)
+  assert.equal(calls[0].system,'plan')
+  assert.ok(!calls[0].prompt.includes(frame))
+})

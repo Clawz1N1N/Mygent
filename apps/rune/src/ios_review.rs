@@ -1,7 +1,7 @@
 //! Open native review only. Chat output cannot choose the target or start a test.
 use super::*;
 
-pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, absent; tap, swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. No test result is implicit.";
+pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, absent; tap, swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. Only user-approved run summaries return as editable drafts. Match step numbers to the proposal only for an unchanged plan. A failed step stops the batch. No test result is implicit.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let msg = chat.messages.last()?;
@@ -42,17 +42,78 @@ fn proposal(chat: &Chat) -> Option<&str> {
     (count >= 2 && !need_check).then_some(plan)
 }
 
+#[cfg(test)]
+use super::review_result::append;
+use super::review_result::{deliver, register};
+fn summary(
+    total: u32,
+    done: u32,
+    failed: u32,
+    elapsed: u64,
+    guest: u32,
+    changed: u32,
+) -> Option<String> {
+    if total < 2
+        || done == 0
+        || done > total
+        || failed > 1
+        || guest > 1
+        || changed > 1
+        || failed == 0 && done != total
+    {
+        return None;
+    }
+    let target = if guest == 1 {
+        "LiveContainer guest"
+    } else {
+        "installed app"
+    };
+    let plan = if changed == 1 {
+        "manual or edited plan"
+    } else {
+        "unchanged chat plan"
+    };
+    let result = if failed == 0 {
+        format!("PASS · all {total} steps")
+    } else {
+        format!(
+            "FAIL at step {done}/{total} · {} passed · {} not run",
+            done - 1,
+            total - done
+        )
+    };
+    Some(format!(
+        "iOS WDA · {target} · {plan}\n{result} · {elapsed} ms summed step time"
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn mygent_wda_result(
+    id: u64,
+    total: u32,
+    done: u32,
+    failed: u32,
+    elapsed: u64,
+    guest: u32,
+    changed: u32,
+) -> i32 {
+    let Some(report) = summary(total, done, failed, elapsed, guest, changed) else {
+        return 0;
+    };
+    deliver(id, report)
+}
+
 #[cfg(target_os = "ios")]
 pub(super) fn tools(s: &State) -> El {
     unsafe extern "C" {
-        fn mygent_review_device(library: i32, bytes: *const u8, len: usize);
+        fn mygent_review_device(id: u64, library: i32, bytes: *const u8, len: usize);
     }
-    buttons(s, |library, plan| {
+    buttons(s, |id, library, plan| {
         // The host copies these bytes synchronously, before dispatch to UIKit.
-        unsafe { mygent_review_device(i32::from(library), plan.as_ptr(), plan.len()) }
+        unsafe { mygent_review_device(id, i32::from(library), plan.as_ptr(), plan.len()) }
     })
 }
-fn buttons(s: &State, open: fn(bool, &str)) -> El {
+fn buttons(s: &State, open: fn(u64, bool, &str)) -> El {
     let suggested = proposal(&s.chats[s.active]).is_some();
     let mut out = col().gap(4.);
     for (key, label, library) in [
@@ -65,18 +126,45 @@ fn buttons(s: &State, open: fn(bool, &str)) -> El {
             label.to_owned()
         };
         out = out.child(button(key, &name, false, s.dark, move |s| {
+            let id = register(s);
             let plan = proposal(&s.chats[s.active]).unwrap_or("");
-            open(library, plan);
+            open(id, library, plan);
         }));
     }
     out
 }
 
 #[test]
+fn reports_preserve_draft_and_never_submit() {
+    let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+    let s = &mut rt.state;
+    let token = register(s);
+    assert_eq!(mygent_wda_result(token + 1, 2, 2, 0, 90, 1, 0), 0);
+    assert_eq!(mygent_wda_result(token, 4, 3, 0, 90, 1, 0), 0);
+    assert!(summary(3, 5, 1, 15, 0, 1).is_none());
+    s.edit = TextEdit::new("prior draft");
+    append(s, token, summary(4, 3, 1, 90, 1, 0).unwrap());
+    assert!(
+        s.edit
+            .text
+            .starts_with("prior draft\n\niOS WDA · LiveContainer")
+    );
+    assert!(s.edit.text.contains("step 3/4 · 2 passed · 1 not run"));
+    s.chats.insert(0, Chat::default());
+    s.edit = TextEdit::new("another draft");
+    append(s, token, summary(3, 3, 0, 24, 0, 1).unwrap());
+    assert_eq!(s.edit.text, "another draft");
+    assert!(s.chats[1].draft.contains("manual or edited plan"));
+    assert!(s.chats.iter().all(|c| c.messages.is_empty() && !c.pending));
+    s.chats.remove(1);
+    append(s, token, "discard".into());
+    assert_eq!(s.edit.text, "another draft");
+}
+#[test]
 fn only_offer_a_single_reviewable_sequence_from_the_latest_answer() {
     assert!(GUIDE.contains("mygent-wda"));
     let rt = app().headless_runtime((390., 840.), rune::Env::default());
-    let _controls = buttons(&rt.state, |_, _| panic!("render must not launch a test"));
+    let _controls = buttons(&rt.state, |_, _, _| panic!("render must not launch a test"));
     let mut c = Chat::default();
     let plan = "swipeLeft Feed\nvisible Details\ntap Back\nunique Feed";
     for bad in [

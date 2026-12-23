@@ -1,6 +1,55 @@
 [
   {
     "lang": "py",
+    "file": "agent.py",
+    "url": "https://raw.githubusercontent.com/google/adk-python/636c3bc77bfd780ed293912286ab8435b07842eb/contributing/samples/live/parallel_tools_agent/agent.py",
+    "sha256": "4615345fe3aaf706b2a747fb5ac6a8534db39dcddfa300657efeacf791e752da",
+    "params": {
+      "name": "turn_on_tv",
+      "arguments": {}
+    },
+    "bad": {
+      "name": "unknown",
+      "arguments": {}
+    },
+    "out": "{\"status\": \"OK\"}"
+  },
+  {
+    "lang": "py",
+    "source": "from google.adk.agents import LlmAgent\ndef twice(x):\n    print('diagnostic')\n    return x*2\nroot_agent=LlmAgent(name='tools',tools=[twice])",
+    "params": {
+      "x": 5
+    },
+    "bad": {
+      "y": 5
+    },
+    "out": "10"
+  },
+  {
+    "lang": "py",
+    "source": "from pydantic_ai import Agent\nagent=Agent('test')\n@agent.tool_plain(name='count')\nasync def count_items(xs): return len(xs)\n@agent.tool_plain\ndef twice(x): return 2*x",
+    "params": {
+      "name": "count",
+      "arguments": {
+        "xs": [
+          1,
+          2
+        ]
+      }
+    },
+    "bad": {
+      "name": "count_items",
+      "arguments": {
+        "xs": [
+          1,
+          2
+        ]
+      }
+    },
+    "out": "2"
+  },
+  {
+    "lang": "py",
     "source": "from google.adk.tools import FunctionTool\ndef twice(x: int) -> int: return x*2\nt=FunctionTool(func=twice)",
     "params": {"x":5},
     "bad": {"y":5},

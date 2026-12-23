@@ -1,5 +1,7 @@
 //! Mygent native client. Each response is routed to the conversation that started it.
 mod accounts;
+#[cfg(any(test, target_os = "android"))]
+mod android_review;
 mod api;
 mod browser;
 mod catalog;
@@ -16,6 +18,8 @@ mod memory;
 mod mobile;
 mod profiles;
 mod quote;
+#[cfg(any(test, target_os = "android", target_os = "ios"))]
+mod review_result;
 #[cfg(not(target_arch = "wasm32"))]
 mod sandbox;
 mod scripts;
@@ -39,6 +43,9 @@ struct Chat {
     backup: cloud::Backup,
     #[serde(skip)]
     roles: profiles::Turn,
+    #[cfg(any(test, target_os = "ios", target_os = "android"))]
+    #[serde(skip)]
+    review_token: u64,
     notes: Vec<String>,
     recall: bool,
     skills: Vec<library::Skill>,
@@ -321,6 +328,17 @@ fn subscription(
     messages: &[Message],
     effort: &str,
 ) -> Result<usage::Reply, String> {
+    subscription_input(provider, profile, model, messages, effort, None)
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn subscription_input(
+    provider: Provider,
+    profile: &str,
+    model: &str,
+    messages: &[Message],
+    effort: &str,
+    frame: Option<&str>,
+) -> Result<usage::Reply, String> {
     let route = match provider {
         Provider::Codex => "codex",
         Provider::Antigravity => "agy-chat",
@@ -333,9 +351,19 @@ fn subscription(
             request = request.header("X-Mygent-Effort", effort)
         }
     }
-    let mut result = request
-        .send_json(messages)
-        .map_err(|_| "Open the local Mygent desktop host and check this account.")?;
+    let mut result = if let Some(frame) = frame {
+        if provider != Provider::Codex
+            || std::env::var("MYGENT_RUNE_HOST").as_deref() == Ok("external")
+        {
+            return Err("Window input requires the private Rune Codex host.".into());
+        }
+        request
+            .header("X-Mygent-Frame", "jpeg")
+            .send_json(serde_json::json!({"messages":messages,"frame":frame}))
+    } else {
+        request.send_json(messages)
+    }
+    .map_err(|_| "Open the local Mygent desktop host and check this account.")?;
     let data: serde_json::Value = result
         .body_mut()
         .with_config()
@@ -640,18 +668,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         }),
     );
     #[cfg(target_os = "android")]
-    let side = side.child(
-        button("native-tests", "Device tests", false, s.dark, |_| {}).on_press(
-            |s: &mut State, tx: &mut rune::Tx| {
-                if tx
-                    .open_url_redacted("https://mygent.invalid/tests")
-                    .is_err()
-                {
-                    s.chats[s.active].error = "Device tests unavailable.".into()
-                }
-            },
-        ),
-    );
+    let side = side.child(android_review::tools(s));
     let side = side.child(button(
         "devices",
         if !s.devices.has_incoming() {

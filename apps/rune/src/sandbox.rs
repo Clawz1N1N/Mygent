@@ -248,6 +248,12 @@ impl Vm {
                     "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
                     "from agents import function_tool" => "function_tool=_mg_tool",
                     "from strands import tool" => "tool=_mg_strands",
+                    "from google.adk import Agent" => "Agent=_mg_adk_agent",
+                    "from google.adk.agents import Agent" => "Agent=_mg_adk_agent",
+                    "from google.adk.agents.llm_agent import Agent" => "Agent=_mg_adk_agent",
+                    "from google.adk.agents import LlmAgent" => "LlmAgent=_mg_adk_agent",
+                    "from google.adk.agents.llm_agent import LlmAgent" => "LlmAgent=_mg_adk_agent",
+                    "from pydantic_ai import Agent" => "Agent=_MgPydantic",
                     "from google.adk.tools import FunctionTool"
                     | "from google.adk.tools.function_tool import FunctionTool" => {
                         "FunctionTool=_mg_adk"
@@ -275,9 +281,19 @@ impl Vm {
             .collect::<Vec<_>>()
             .join("\n");
         let code = if decorated {
+            let agent = if body.lines().any(|line| {
+                matches!(
+                    line,
+                    "Agent=_mg_adk_agent" | "LlmAgent=_mg_adk_agent" | "Agent=_MgPydantic"
+                )
+            }) {
+                adapter("pythonAgentAdapter")
+            } else {
+                ""
+            };
             let setup = if claude { adapter("claudeAdapter") } else { "" };
             format!(
-                "{}\n{setup}\n__name__='mygent_tool'\n{body}",
+                "{}\n{agent}\n{setup}\n__name__='mygent_tool'\n{body}",
                 adapter("pythonAdapter")
             )
         } else {
@@ -299,7 +315,14 @@ impl Vm {
         } else {
             "globals().get('transform') or globals().get('run') or globals().get('main')"
         };
-        self.py_exec(&format!("fn={entry}\nresult=fn({})\nif not isinstance(result,str): raise TypeError()\nprint(result,end='')",serde_json::json!(input)))?;
+        self.py_exec(&format!(
+            "fn={entry}\nresult=fn({})\nif not isinstance(result,str): raise TypeError()",
+            serde_json::json!(input)
+        ))?;
+        // Keep SDK tools' diagnostic prints separate from the return value.
+        self.call("fflush", &[0])?;
+        self.store.data_mut().output.clear();
+        self.py_exec("print(result,end='')")?;
         self.call("fflush", &[0])?;
         self.output()
     }
@@ -535,6 +558,9 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
+        "py" if src.contains("from google.adk") || src.contains("from pydantic_ai import ") => {
+            36_000_000
+        }
         "py" if src.contains("from claude_agent_sdk import ") => {
             40_000_000 + 8_000 * src.len().min(5_000) as u64
         }

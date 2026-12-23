@@ -20,6 +20,7 @@ class Host(TestCase):
     def test_rune_outbound_routes(self):
         sources = android.parent / "rune/src"
         code = (sources / "lib.rs").read_text(encoding="utf8")
+        code += (sources / "android_review.rs").read_text(encoding="utf8")
         urls = set(re.findall(r'open_url_redacted\("(https://mygent\.invalid/[^"]+)"\)', code))
         self.assertEqual(urls, {"https://mygent.invalid/workspace", "https://mygent.invalid/tests"})
         self.assertIn("https://mygent.invalid/view#{}", (sources / "browser.rs").read_text(encoding="utf8"))
@@ -29,6 +30,10 @@ class Host(TestCase):
             String base = "https://mygent.invalid/";
             if (RuneRoute.parse(base+"workspace").target()!=RuneRoute.Target.WORKSPACE) throw new AssertionError();
             if (RuneRoute.parse(base+"tests").target()!=RuneRoute.Target.TESTS) throw new AssertionError();
+            var plan = RuneRoute.parse(base+"tests#ffffffffffffffff");
+            if (plan.target()!=RuneRoute.Target.TESTS || Long.parseUnsignedLong(plan.page(),16)!=-1L) throw new AssertionError();
+            for (String bad : List.of("tests#","tests#123","tests#ffffffffffffffff1","tests#tap%20save","tests#FFFFFFFFFFFFFFFF"))
+                if (RuneRoute.parse(base+bad).target()!=RuneRoute.Target.DROP) throw new AssertionError();
             String page = "https://example.test/a%20b?q=1#heading";
             if (!page.equals(RuneRoute.parse(base+"view#"+page).page())) throw new AssertionError();
             if (RuneRoute.parse(page).target()!=RuneRoute.Target.EXTERNAL) throw new AssertionError();

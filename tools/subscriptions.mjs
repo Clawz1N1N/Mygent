@@ -117,10 +117,22 @@ export async function serve({port=17349,capacity=hostCapacity,native,rune,provid
       if(!match||(github||anthropic||listing?!!id:!store.has(id)))return send(404)
       if(!providerAllowed(anthropic?'claude':github?'copilot':google?'agy':'codex'))return send(403,{error:'Plugin disabled'})
       const size=Number(req.headers['content-length'])
-      if(!Number.isInteger(size)||size>524288||size<2)return send(413)
+      const vision=req.headers['x-mygent-frame']!==undefined
+      if(vision&&(!rune||match[1]!=='codex'||req.headers['x-mygent-frame']!=='jpeg'))return send(403)
+      if(!Number.isInteger(size)||size>(vision?6*1024*1024:524288)||size<2)return send(413)
       const chunks=[]
       for await(const chunk of req)chunks.push(chunk)
-      const data=JSON.parse(Buffer.concat(chunks).toString())
+      const body=JSON.parse(Buffer.concat(chunks).toString())
+      const data=vision?body?.messages:body
+      let frame
+      if(vision){
+        if(!Array.isArray(data)||data.length!==2||data[0]?.role!=='system'||data[1]?.role!=='user'||
+          Buffer.byteLength(JSON.stringify(data))>524288||typeof body.frame!=='string')return send(400)
+        const bytes=Buffer.from(body.frame,'base64')
+        if(bytes.length>4194304||bytes.length<5||bytes[0]!==255||bytes[1]!==216||bytes[2]!==255||
+          bytes.at(-2)!==255||bytes.at(-1)!==217||bytes.toString('base64')!==body.frame)return send(400)
+        frame='data:image/jpeg;base64,'+body.frame
+      }
       const chat=['codex','agy-chat','copilot-chat'].includes(match[1])
       if(match[1]==='copilot-finish'){
         if(typeof data?.ticket!=='string'||!/^[a-f0-9-]{36}$/.test(data.ticket))return send(400)
@@ -173,7 +185,7 @@ export async function serve({port=17349,capacity=hostCapacity,native,rune,provid
         const launch=(bin,args,opts)=>spawn(systemCodex&&(!id||!env.MYGENT_CODEX_BIN)?systemCodex:bin,args,{...opts,env,signal})
         if(match[1]==='login'||match[1]==='profile-login')return send(200,{result:await login({launch})})
         const details={}
-        const result=await invoke({prompt,system,...(match[1]==='codex-models'?{listModels:true}:{}),...(prompt?{}:{includeIdentity:true}),...(effort?{effort}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:28000,launch,
+        const result=await invoke({prompt,system,...(frame?{frame}:{}),...(match[1]==='codex-models'?{listModels:true}:{}),...(prompt?{}:{includeIdentity:true}),...(effort?{effort}:{}),...(model?{selection:model}:{}),timeout:prompt?180000:28000,launch,
           onDetails:d=>Object.assign(details,d)})
         send(200,{result,...details})
       }catch(e){

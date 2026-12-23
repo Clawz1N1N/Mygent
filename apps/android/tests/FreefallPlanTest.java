@@ -28,6 +28,7 @@ public final class FreefallPlanTest {
             scroll.begin(0);
             check(!scroll.step().observes());
             check(scroll.observe(false, 1, 5) == -1);
+            check(scroll.complete() && scroll.total() == 2 && scroll.passed() == 0 && scroll.elapsed() == 1);
             stopped(scroll);
         }
         String extended = "tap save\nenabled saved\n".repeat(50);
@@ -36,6 +37,7 @@ public final class FreefallPlanTest {
         large.begin(0);
         for (int i = 1; i <= 100; i++)
             check(large.observe(true, i * 16, 1) == (i == 100 ? 0 : 16));
+        check(large.complete() && large.total() == 100 && large.passed() == 100 && large.elapsed() == 1600);
         stopped(large);
         String script = "tap save\nenabled toggle\ntap toggle\nchecked toggle";
         FreefallPlan plan = new FreefallPlan(script.replace("\n", "\r\n"));

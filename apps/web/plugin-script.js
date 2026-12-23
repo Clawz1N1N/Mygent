@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {toolAdapter,pythonAdapter,sdkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
+import {toolAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -138,6 +138,12 @@ async function python(module,source,input,validate){
     'from fastmcp import FastMCP':'FastMCP=_MgMCP',
     'from mcp.server import FastMCP':'FastMCP=_MgMCP',
     'from strands import tool':'tool=_mg_strands',
+    'from google.adk import Agent':'Agent=_mg_adk_agent',
+    'from google.adk.agents import Agent':'Agent=_mg_adk_agent',
+    'from google.adk.agents.llm_agent import Agent':'Agent=_mg_adk_agent',
+    'from google.adk.agents import LlmAgent':'LlmAgent=_mg_adk_agent',
+    'from google.adk.agents.llm_agent import LlmAgent':'LlmAgent=_mg_adk_agent',
+    'from pydantic_ai import Agent':'Agent=_MgPydantic',
     'from google.adk.tools import FunctionTool':'FunctionTool=_mg_adk',
     'from google.adk.tools.function_tool import FunctionTool':'FunctionTool=_mg_adk',
     'from agno.tools import tool':'tool=_mg_sdk',
@@ -155,6 +161,7 @@ async function python(module,source,input,validate){
     'from smolagents import tool':'tool=_mg_tool',
     'from agents import function_tool':'function_tool=_mg_tool'
   }
+  const agent=/^from (?:google\.adk(?:\.agents(?:\.llm_agent)?)?|pydantic_ai) import (?:Llm)?Agent\s*$/m.test(source)
   const claude=/^from claude_agent_sdk import /m.test(source)
   let decorated=claude
   source=source.split('\n').map(line=>{
@@ -163,7 +170,7 @@ async function python(module,source,input,validate){
     decorated=true
     return decorators[key]
   }).join('\n')
-  if(decorated)source=pythonAdapter+(claude?claudeAdapter:'')+'\n__name__="mygent_tool"\n'+source
+  if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')
     return 'MicroPython'
@@ -172,7 +179,10 @@ async function python(module,source,input,validate){
   e.fflush(0)
   written=0
   exec((decorated?'fn=_mg_invoke\n':'fn=globals().get("transform") or globals().get("run") or globals().get("main")\n')+
-    'result=fn('+JSON.stringify(input)+')\nif not isinstance(result,str): raise TypeError()\nprint(result,end="")')
+    'result=fn('+JSON.stringify(input)+')\nif not isinstance(result,str): raise TypeError()')
+  e.fflush(0)
+  written=0
+  exec('print(result,end="")')
   e.fflush(0)
   return decoder.decode(output.subarray(0,written))
 }

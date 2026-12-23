@@ -3,7 +3,7 @@ import UIKit
 
 // Called by Rune. Copy the borrowed buffer before returning to Rust.
 @_cdecl("mygent_review_device")
-public func mygentReviewDevice(_ library: Int32, _ bytes: UnsafePointer<UInt8>?, _ length: UInt) {
+public func mygentReviewDevice(_ token: UInt64, _ library: Int32, _ bytes: UnsafePointer<UInt8>?, _ length: UInt) {
     guard library == 0 || library == 1, length <= 16384 else { return }
     var text = ""
     if length > 0 {
@@ -11,7 +11,7 @@ public func mygentReviewDevice(_ library: Int32, _ bytes: UnsafePointer<UInt8>?,
         text = value
     }
     DispatchQueue.main.async { [text] in
-        RuneRootController.visible?.review(library: library == 1, plan: text)
+        RuneRootController.visible?.review(library: library == 1, plan: text, token: token)
     }
 }
 
@@ -33,16 +33,17 @@ final class RuneRootController: UIViewController {
         super.viewWillDisappear(animated)
     }
 
-    fileprivate func review(library: Bool, plan: String) {
+    fileprivate func review(library: Bool, plan: String, token: UInt64 = 0) {
         guard viewIfLoaded?.window != nil, presentedViewController == nil,
               navigationController?.topViewController === self else { return }
         if library {
             let host = GuestLibraryController()
             host.testRunner = runner
             host.suggestedPlan = plan
+            host.reviewToken = token
             present(UINavigationController(rootViewController: host), animated: true)
         } else {
-            navigationController?.pushViewController(RuneTestsController(runner: runner, suggestedPlan: plan), animated: true)
+            navigationController?.pushViewController(RuneTestsController(runner: runner, suggestedPlan: plan, reviewToken: token), animated: true)
         }
     }
 

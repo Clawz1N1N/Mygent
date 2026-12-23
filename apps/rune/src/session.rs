@@ -295,6 +295,10 @@ pub fn with_tools(
     };
     #[cfg(target_os = "ios")]
     system.push_str(super::ios_review::GUIDE);
+    #[cfg(target_os = "android")]
+    system.push_str(super::android_review::GUIDE);
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    system.push_str(super::control::GUIDE);
     system.push_str(tools);
     super::library::instructions(&chat.skills, &mut system, &current.content);
     if !chat.instructions.trim().is_empty() {

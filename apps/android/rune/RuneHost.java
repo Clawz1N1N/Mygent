@@ -13,7 +13,11 @@ public final class RuneHost extends RuneActivity {
         RuneRoute route = RuneRoute.parse(intent.getDataString());
         switch (route.target()) {
             case WORKSPACE -> super.startActivity(new Intent(this, MainActivity.class));
-            case TESTS -> super.startActivity(new Intent(this, RuneTests.class));
+            case TESTS -> {
+                Intent tests = new Intent(this, RuneTests.class);
+                if (route.page() != null) tests.putExtra("reviewTicket", Long.parseUnsignedLong(route.page(), 16));
+                super.startActivity(tests);
+            }
             case PAGE -> super.startActivity(new Intent(this, RuneBrowser.class).putExtra("page", route.page()));
             case EXTERNAL -> super.startActivity(intent);
             case DROP -> { }

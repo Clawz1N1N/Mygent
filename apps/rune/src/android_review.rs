@@ -1,0 +1,189 @@
+//! Native draft handoff. Never put chat text, package names or actions in a URL.
+use super::*;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success.";
+
+fn proposal(chat: &Chat) -> Option<&str> {
+    let message = chat.messages.last()?;
+    if chat.pending || message.role != "assistant" {
+        return None;
+    }
+    let (prefix, rest) = message.content.split_once("```mygent-android")?;
+    if (!prefix.is_empty() && !prefix.ends_with('\n')) || rest.contains("```mygent-android") {
+        return None;
+    }
+    let rest = rest.strip_prefix('\r').unwrap_or(rest).strip_prefix('\n')?;
+    let (plan, tail) = rest.split_once("\n```")?;
+    let plan = plan.strip_suffix('\r').unwrap_or(plan);
+    if plan.len() > 16384 || !tail.lines().next().unwrap_or("").trim().is_empty() {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut need_check = false;
+    let mut count = 0;
+    for line in plan.lines() {
+        let mut fields = line.split([' ', '\t']).filter(|v| !v.is_empty());
+        let (op, id) = (fields.next()?, fields.next()?);
+        if fields.next().is_some()
+            || id.len() > 80
+            || id.as_bytes()[0].is_ascii_digit()
+            || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
+        {
+            return None;
+        }
+        need_check = match op {
+            "tap" | "longPress" | "forward" | "backward" | "scrollUp" | "scrollDown"
+            | "scrollLeft" | "scrollRight"
+                if !need_check =>
+            {
+                true
+            }
+            "visible" | "enabled" | "disabled" | "selected" | "checked" | "unchecked" => false,
+            "gone" if seen.contains(id) => false,
+            _ => return None,
+        };
+        seen.insert(id);
+        count += 1;
+    }
+    (count >= 2 && !need_check).then_some(plan)
+}
+
+struct Draft {
+    ticket: i64,
+    time: Instant,
+    text: String,
+}
+static SLOT: Mutex<Option<Draft>> = Mutex::new(None);
+
+fn take(slot: &Mutex<Option<Draft>>, ticket: i64) -> Option<String> {
+    let mut value = slot.lock().ok()?;
+    if value.as_ref()?.ticket != ticket {
+        return None;
+    }
+    let draft = value.take()?;
+    (draft.time.elapsed() < Duration::from_secs(30)).then_some(draft.text)
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_local_mygent_app_RuneTests_takePlan(
+    env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    ticket: jni::sys::jlong,
+) -> jni::sys::jstring {
+    take(&SLOT, ticket)
+        .and_then(|text| env.new_string(text).ok())
+        .map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+fn report(total: i32, passed: i32, elapsed: i64) -> Option<String> {
+    if total < 2 || passed < 0 || passed > total || elapsed < 0 {
+        return None;
+    }
+    let outcome = if total == passed {
+        format!("PASS · all {total} steps")
+    } else {
+        format!(
+            "FAIL at step {}/{total} · {passed} passed · {} not run",
+            passed + 1,
+            total - passed - 1
+        )
+    };
+    Some(format!(
+        "Android · reviewed device test\n{outcome} · {elapsed} ms"
+    ))
+}
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_local_mygent_app_RuneTests_addResult(
+    _env: jni::JNIEnv,
+    _class: jni::objects::JClass,
+    ticket: i64,
+    total: i32,
+    passed: i32,
+    elapsed: i64,
+) -> i32 {
+    let Some(text) = report(total, passed, elapsed) else {
+        return 0;
+    };
+    super::review_result::deliver(ticket as u64, text)
+}
+pub(super) fn tools(s: &State) -> El {
+    let name = if proposal(&s.chats[s.active]).is_some() {
+        "Device tests · Review plan"
+    } else {
+        "Device tests"
+    };
+    button("native-tests", name, false, s.dark, |_| {}).on_press(
+        |s: &mut State, tx: &mut rune::Tx| {
+            let Ok(mut slot) = SLOT.lock() else { return };
+            let ticket = super::review_result::register(s) as i64;
+            *slot = proposal(&s.chats[s.active]).map(|text| Draft {
+                ticket,
+                time: Instant::now(),
+                text: text.to_owned(),
+            });
+            let review = slot.is_some();
+            drop(slot);
+            let result = if review {
+                tx.open_url_redacted(&format!("https://mygent.invalid/tests#{ticket:016x}"))
+            } else {
+                tx.open_url_redacted("https://mygent.invalid/tests")
+            };
+            if result.is_err() {
+                take(&SLOT, ticket);
+                s.chats[s.active].error = "Device tests unavailable.".into()
+            }
+        },
+    )
+}
+
+#[test]
+fn reviewed_android_steps() {
+    assert!(report(2, 3, 15).is_none());
+    assert!(report(2, 1, -1).is_none());
+    assert!(report(3, 1, 25).unwrap().contains("FAIL at step 2/3"));
+    assert!(report(3, 3, 25).unwrap().contains("PASS"));
+    let rt = app().headless_runtime((390., 840.), rune::Env::default());
+    let _view = tools(&rt.state);
+    assert!(GUIDE.contains("mygent-android"));
+    let mut c = Chat::default();
+    for bad in [
+        "tap a",
+        "tap a\ntap b\nvisible b",
+        "gone x\nvisible a",
+        "text password\nchecked ok",
+        "tap ok\nvisible 2bad",
+        "tap a\nvisible a\n```\n```mygent-android\ntap a\nvisible a",
+    ] {
+        c.messages = vec![Message {
+            role: "assistant".into(),
+            content: format!("```mygent-android\n{bad}\n```"),
+        }];
+        assert!(proposal(&c).is_none());
+    }
+    let script = "scrollDown list\r\nvisible login\r\ntap login\r\ngone login";
+    c.messages[0].content = format!("Review\r\n```mygent-android\r\n{script}\r\n```");
+    assert_eq!(proposal(&c), Some(script));
+    c.pending = true;
+    assert!(proposal(&c).is_none());
+    c.pending = false;
+    c.messages[0].role = "user".into();
+    assert!(proposal(&c).is_none());
+    let slot = Mutex::new(Some(Draft {
+        ticket: 1,
+        time: Instant::now(),
+        text: script.to_owned(),
+    }));
+    assert!(take(&slot, 2).is_none());
+    assert_eq!(take(&slot, 1).as_deref(), Some(script));
+    assert!(take(&slot, 1).is_none());
+    *slot.lock().unwrap() = Some(Draft {
+        ticket: 3,
+        time: Instant::now() - Duration::from_secs(31),
+        text: script.to_owned(),
+    });
+    assert!(take(&slot, 3).is_none());
+}
