@@ -66,11 +66,18 @@ impl Pin {
         match self.provider {
             Provider::Api => {
                 !self.base.is_empty()
-                    && self.base == s.endpoint
+                    && (self.base == s.endpoint || s.api.retained(&self.base))
                     && super::api::validate(&self.base).is_ok()
             }
             _ => !cfg!(target_arch = "wasm32"),
         }
+    }
+    fn disabled(&self, s: &State, i: usize) -> bool {
+        s.chats[i].excluded_accounts.contains(&State::account_key(
+            &self.base,
+            self.provider,
+            &self.profile,
+        ))
     }
     fn label(&self, s: &State) -> String {
         let p = self.provider;
@@ -101,7 +108,13 @@ impl Pin {
 #[derive(Clone, Default)]
 pub(super) struct Pinned {
     members: Vec<(Pin, String)>,
-    key: String,
+    keys: std::collections::HashMap<String, String>,
+}
+impl Pinned {
+    pub(super) fn route(&self, index: usize) -> Route {
+        let pin = &self.members[index].0;
+        pin.route(self.keys.get(&pin.base).map_or("", String::as_str))
+    }
 }
 impl State {
     // Local-only identifier, never included in the model roster or sync records.
@@ -118,7 +131,7 @@ impl State {
         let excluded = &self.chats[i].excluded_accounts;
         !excluded.is_empty() && excluded.contains(&State::account_key(&self.endpoint, p, id))
     }
-    fn toggle_account(&mut self) {
+    pub(super) fn toggle_account(&mut self) {
         let key = State::account_key(
             &self.endpoint,
             self.provider,
@@ -147,17 +160,26 @@ impl State {
         let members: Vec<_> = self.chats[i]
             .pins
             .iter()
-            .filter(|p| p.available(self) && !self.blocked(i, p.provider, &p.profile))
+            .filter(|p| p.available(self) && !p.disabled(self, i))
             .map(|p| (p.clone(), p.label(self)))
             .collect();
-        let key = if members.iter().any(|(p, _)| p.provider == Provider::Api) {
-            self.api.key(&self.endpoint)
-        } else {
-            String::new()
-        };
-        Pinned { members, key }
+        let mut keys = std::collections::HashMap::new();
+        for (pin, _) in &members {
+            if pin.provider == Provider::Api {
+                keys.entry(pin.base.clone())
+                    .or_insert_with(|| self.api.key(&pin.base));
+            }
+        }
+        Pinned { members, keys }
     }
-    fn pin_model(&mut self) {
+    pub(super) fn promote_pin(&mut self, index: usize) {
+        let chat = &mut self.chats[self.active];
+        if !chat.pending && index > 0 && index < chat.pins.len() {
+            chat.pins.swap(index - 1, index);
+            self.save();
+        }
+    }
+    pub(super) fn pin_model(&mut self) {
         let Some(pin) = Pin::current(self) else {
             return;
         };
@@ -384,7 +406,7 @@ impl Offer {
         match self.tasks[id].to {
             0 => self.lead.clone(),
             1 => self.helper.clone(),
-            n => self.pins.members[n - 2].0.route(&self.pins.key),
+            n => self.pins.route(n - 2),
         }
     }
     fn author(&self, id: usize) -> String {
@@ -879,7 +901,7 @@ impl Chat {
                                 text(e.author.clone())
                                     .wrap()
                                     .font(type_::LABEL)
-                                    .color(super::author_color(&e.author,dark)),
+                                    .color(super::author_color(&e.author, dark)),
                             )
                             .child(
                                 text(e.content.clone())
@@ -973,11 +995,23 @@ pub fn controls(s: &State) -> El {
             if !pin.available(s) {
                 label.push_str(" · unavailable with current connection")
             }
-            if s.blocked(s.active, pin.provider, &pin.profile) {
+            if pin.provider == Provider::Api {
+                label.push_str(&format!(" · {}", pin.base))
+            }
+            if pin.disabled(s, s.active) {
                 label.push_str(" · disabled in this chat")
             }
             out = out.child(text(label).wrap().color(tok::theme(s.dark).text));
             if !chat.pending {
+                if idx > 0 {
+                    out = out.child(button(
+                        &format!("raise-pin-{idx}"),
+                        "Move up",
+                        false,
+                        s.dark,
+                        move |s| s.promote_pin(idx),
+                    ));
+                }
                 out = out.child(button(
                     &format!("backup-pin-{idx}"),
                     if pin.backup {
@@ -1049,12 +1083,23 @@ pub fn review(s: &State, offer: &Offer) -> El {
     let n = offer.tasks.len();
     let round = offer.round;
     let mut list = String::new();
-    for (_, name) in offer.pins.members.iter().filter(|(pin, _)| pin.backup) {
-        list.push_str(&format!("Approved quota backup · {name}\n"));
+    for (pin, name) in offer.pins.members.iter().filter(|(pin, _)| pin.backup) {
+        list.push_str(&format!("Approved quota backup · {name} {}\n", pin.base));
     }
     for (i, task) in offer.tasks.iter().enumerate() {
         use std::fmt::Write;
-        let _ = writeln!(list, "{}. {}\n{}\n", i + 1, offer.label(i), task.task);
+        let address = match task.to {
+            0 => &offer.lead.base,
+            1 => &offer.helper.base,
+            n => &offer.pins.members[n - 2].0.base,
+        };
+        let _ = writeln!(
+            list,
+            "{}. {} {address}\n{}\n",
+            i + 1,
+            offer.label(i),
+            task.task
+        );
     }
     col()
         .w_full()

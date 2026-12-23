@@ -146,7 +146,7 @@ private struct WDAStep {
         // A web request cannot supply a launch URL. The target is a typed
         // value from the native IPA library and never comes from JSON.
         if let linkedGuest {
-            guard action == "batch", bundle != guest,
+            guard (action == "batch" || action == "capture"), bundle != guest,
                   let target = GuestRunnerTarget(guest: linkedGuest, host: bundle, marker: element) else {
                 throw LabError("Check the LiveContainer host ID and enter an exact guest-only marker.")
             }
@@ -164,7 +164,9 @@ private struct WDAStep {
         else { throw LabError("Enter the bundle ID of your own installed test app.") }
         var heading = "Launch or activate \(bundle).\n"
         if let linkedGuest {
-            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\nVerify visible guest marker \(element) at launch, immediately before each gesture and when confirming assertions.\n"
+            heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\n"
+            heading += action == "capture" ? "Verify guest marker \(element) before and after capture.\n"
+                : "Verify visible guest marker \(element) at launch, immediately before each gesture and when confirming assertions.\n"
         }
         if action == "capture" {
             review = heading + "Capture the whole device screen, including overlays, for local preview?"
@@ -318,8 +320,30 @@ private struct WDAStep {
                   (result["value"] as? JSON)?["bundleId"] as? String == bundle
             else { throw LabError("The test app is no longer in the foreground.") }
         }
+        func capture(_ verify: () async throws -> Void) async throws -> JSON {
+            _ = try await call(base + "/appium/settings", ["settings": ["screenshotQuality": 0]])
+            try await verify()
+            let result = try await call(base + "/screenshot")
+            try await verify()
+            guard result["sessionId"] as? String == id, let png = result["value"] as? String, let data = Data(base64Encoded: png),
+                  let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let format = CGImageSourceGetType(source), (format as String) == UTType.png.identifier,
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 1600
+                  ] as CFDictionary) else { throw LabError("Expected a PNG screenshot.") }
+            let output = NSMutableData()
+            guard let sink = CGImageDestinationCreateWithData(output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+            else { throw LabError("Image encoder unavailable.") }
+            CGImageDestinationAddImage(sink, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+            guard CGImageDestinationFinalize(sink), output.length <= 3_700_000 else {
+                throw LabError("Screenshot too large.")
+            }
+            return ["message": "Local preview. Review before sharing.", "jpeg": (output as Data).base64EncodedString()]
+        }
         func perform() async throws -> JSON {
-            if action == "check" || action == "batch" {
+            if action == "check" || action == "batch" || guestTest != nil {
                 let batch = action == "batch"
                 func inspect(_ item: (element: String, expect: String), checked: Bool = false) async throws -> Bool {
                     try Task.checkCancellation()
@@ -327,7 +351,7 @@ private struct WDAStep {
                     let result = try await call(base + "/elements", ["using": "accessibility id", "value": item.element])
                     guard result["sessionId"] as? String == id, let list = result["value"] as? [JSON]
                     else { throw LabError("The runner session changed or the lookup failed.") }
-                    if batch && list.count > 1 { throw LabError("Ambiguous accessibility ID. Batch stopped.") }
+                    if (batch || guestTest != nil) && list.count > 1 { throw LabError("Ambiguous accessibility ID. Batch stopped.") }
                     let ok: Bool
                     if item.expect == "absent" { ok = list.isEmpty }
                     else if list.count != 1 { ok = false }
@@ -383,6 +407,13 @@ private struct WDAStep {
                         try await Task.sleep(for: .milliseconds(interval))
                         interval = min(320, interval * 2)
                     }
+                    if action == "capture" {
+                        return try await capture {
+                            guard try await inspect((guestTest.marker, "visible")) else {
+                                throw LabError("Guest changed or disappeared. Preview discarded.")
+                            }
+                        }
+                    }
                 }
                 var passed = [Bool]()
                 var times = [Int]()
@@ -415,28 +446,7 @@ private struct WDAStep {
                 if batch { return ["passed": passed, "times": times] }
                 return ["passed": passed]
             }
-            if action == "capture" {
-                _ = try await call(base + "/appium/settings", ["settings": ["screenshotQuality": 0]])
-                try await foreground()
-                let result = try await call(base + "/screenshot")
-                try await foreground()
-                guard result["sessionId"] as? String == id, let png = result["value"] as? String, let data = Data(base64Encoded: png),
-                      let source = CGImageSourceCreateWithData(data as CFData, nil),
-                      let format = CGImageSourceGetType(source), (format as String) == UTType.png.identifier,
-                      let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                        kCGImageSourceCreateThumbnailFromImageAlways: true,
-                        kCGImageSourceCreateThumbnailWithTransform: true,
-                        kCGImageSourceThumbnailMaxPixelSize: 1600
-                      ] as CFDictionary) else { throw LabError("Expected a PNG screenshot.") }
-                let output = NSMutableData()
-                guard let sink = CGImageDestinationCreateWithData(output as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
-                else { throw LabError("Image encoder unavailable.") }
-                CGImageDestinationAddImage(sink, image, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
-                guard CGImageDestinationFinalize(sink), output.length <= 3_700_000 else {
-                    throw LabError("Screenshot too large.")
-                }
-                return ["message": "Local preview. Review before sharing.", "jpeg": (output as Data).base64EncodedString()]
-            }
+            if action == "capture" { return try await capture(foreground) }
             try await foreground()
             let result = try await call(base + "/elements", ["using": "accessibility id", "value": element])
             guard result["sessionId"] as? String == id, let list = result["value"] as? [JSON], list.count == 1,

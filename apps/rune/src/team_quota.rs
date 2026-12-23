@@ -79,7 +79,7 @@ impl Chain {
             {
                 continue;
             }
-            routes.push((i + 2, pin.route(&pins.key), name.clone()));
+            routes.push((i + 2, pins.route(i), name.clone()));
         }
         Self {
             routes,
@@ -198,7 +198,7 @@ mod tests {
                     "replacement".into(),
                 ),
             ],
-            key: String::new(),
+            keys: Default::default(),
         };
         let chain = Chain::new(&lead.route(""), &pins);
         let messages = [Message {

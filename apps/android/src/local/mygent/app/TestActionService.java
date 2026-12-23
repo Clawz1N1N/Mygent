@@ -385,6 +385,16 @@ public final class TestActionService extends AccessibilityService {
         android.widget.Toast.makeText(this, summary, android.widget.Toast.LENGTH_SHORT).show();
     }
 
+    private static boolean normalText(AccessibilityNodeInfo node) {
+        int input = node.getInputType();
+        return node.isEditable() && (input & InputType.TYPE_MASK_CLASS) == InputType.TYPE_CLASS_TEXT
+                && (input & InputType.TYPE_MASK_VARIATION) == InputType.TYPE_TEXT_VARIATION_NORMAL;
+    }
+
+    private static boolean emptyField(AccessibilityNodeInfo node) {
+        return normalText(node) && (node.isShowingHintText() || android.text.TextUtils.isEmpty(node.getText()));
+    }
+
     private boolean perform() throws PackageManager.NameNotFoundException {
         if (expired()) return false;
         ApplicationInfo app = getPackageManager().getApplicationInfo(target, 0);
@@ -416,10 +426,15 @@ public final class TestActionService extends AccessibilityService {
             return false;
         }
         if (onCheck != null || "assert".equals(operation) || assertions.contains(operation) ||
-                (plan != null && "visible".equals(operation))) {
+                (plan != null && plan.step().observes())) {
             AccessibilityNodeInfo active = getRootInActiveWindow();
             boolean matches = switch (operation) {
                 case "visible" -> true;
+                case "focused" -> node.isFocused();
+                case "editable" -> normalText(node);
+                case "empty" -> emptyField(node);
+                case "matchesSample" -> normalText(node) && !node.isShowingHintText()
+                        && android.text.TextUtils.equals(node.getText(), FreefallPlan.SAMPLE);
                 case "assert", "enabled" -> node.isEnabled();
                 case "disabled" -> !node.isEnabled();
                 case "checked" -> node.isCheckable() && node.isChecked();
@@ -444,13 +459,11 @@ public final class TestActionService extends AccessibilityService {
             case "scrollDown" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.getId();
             case "scrollLeft" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.getId();
             case "scrollRight" -> action = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.getId();
-            case "text" -> {
-                int input = node.getInputType();
-                if (!node.isEditable() || (input & InputType.TYPE_MASK_CLASS) != InputType.TYPE_CLASS_TEXT
-                        || (input & InputType.TYPE_MASK_VARIATION) != InputType.TYPE_TEXT_VARIATION_NORMAL)
-                    return false;
+            case "text", "fillSample" -> {
+                boolean fixed = operation.equals("fillSample");
+                if (fixed ? plan == null || !emptyField(node) : !normalText(node)) return false;
                 action = AccessibilityNodeInfo.ACTION_SET_TEXT;
-                options.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, sample);
+                options.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, fixed ? FreefallPlan.SAMPLE : sample);
             }
             default -> { return false; }
         }

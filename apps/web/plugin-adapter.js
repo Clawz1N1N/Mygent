@@ -152,6 +152,29 @@ def _mg_invoke(text):
         else: raise TypeError()
     return value if isinstance(value,str) else _mg_json.dumps(value)
 `
+export const smolClassAdapter=String.raw`
+def _mg_matches(kind,v):
+    types={"string":str,"integer":int,"boolean":bool,"object":dict,"array":list}
+    if kind=="number": return type(v) in (int,float)
+    return kind=="any" or (kind in types and type(v) is types[kind])
+def _mg_bind(cls):
+    if not isinstance(cls.name,str) or not cls.name or not isinstance(cls.inputs,dict): raise TypeError()
+    def invoke(**args):
+        if any(k not in cls.inputs for k in args): raise TypeError()
+        for k,schema in cls.inputs.items():
+            if schema.get("nullable") is True and args.get(k) is None: continue
+            if k not in args or not _mg_matches(schema["type"],args[k]): raise TypeError()
+        tool=cls()
+        tool.setup()
+        result=tool.forward(**args)
+        if not _mg_matches(cls.output_type,result): raise TypeError()
+        return result
+    _mg_tool(invoke,name=cls.name)
+def _mg_collect(items):
+    for cls in items:
+        if isinstance(cls,type) and cls is not Tool and issubclass(cls,Tool): _mg_bind(cls)
+_mg_collect(list(globals().values()))
+`
 export const pythonAgentAdapter=String.raw`
 # A declared agent can only expose pure local tools, never its model or instructions.
 def _mg_functions(tools):

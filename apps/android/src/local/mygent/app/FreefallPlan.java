@@ -16,11 +16,12 @@ final class FreefallPlan {
         return due < scheduled ? (int) (due - now) : -1;
     }
 
-    private static final List<String> mutations = List.of("tap", "forward", "backward", "longPress",
+    static final String SAMPLE = "Mygent test";
+    private static final List<String> mutations = List.of("fillSample", "tap", "forward", "backward", "longPress",
             "scrollUp", "scrollDown", "scrollLeft", "scrollRight");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     record Step(String operation, String id) {
-        boolean observes() { return assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
+        boolean observes() { return List.of("focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
         String label() { return operation + " " + id; }
     }
 
@@ -64,6 +65,12 @@ final class FreefallPlan {
             if (!step.observes() && (!mutations.contains(step.operation()) ||
                     (!steps.isEmpty() && !steps.get(steps.size() - 1).observes())))
                 throw new IllegalArgumentException();
+            Step previous = steps.isEmpty() ? null : steps.get(steps.size()-1);
+            if (step.operation().equals("fillSample") && !new Step("empty",step.id()).equals(previous))
+                throw new IllegalArgumentException();
+            if (step.operation().equals("matchesSample") != (previous != null && previous.operation().equals("fillSample"))
+                    || (step.operation().equals("matchesSample") && !previous.id().equals(step.id())))
+                throw new IllegalArgumentException();
             observed.add(step.id());
             steps.add(step);
         }
@@ -72,7 +79,10 @@ final class FreefallPlan {
 
     String review() {
         StringBuilder out = new StringBuilder();
-        for (Step step : steps) out.append("\n").append(step.label());
+        for (Step step : steps) {
+            out.append("\n").append(step.label());
+            if (step.operation().equals("fillSample")) out.append(" = ").append(SAMPLE);
+        }
         return out.toString();
     }
 

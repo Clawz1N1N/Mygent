@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
+pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let message = chat.messages.last()?;
@@ -22,6 +22,7 @@ fn proposal(chat: &Chat) -> Option<&str> {
     }
     let mut seen = std::collections::HashSet::new();
     let mut need_check = false;
+    let mut previous = None;
     let mut count = 0;
     for line in plan.lines() {
         let mut fields = line.split([' ', '\t']).filter(|v| !v.is_empty());
@@ -33,7 +34,15 @@ fn proposal(chat: &Chat) -> Option<&str> {
         {
             return None;
         }
+        if previous
+            .is_some_and(|(p, field)| p == "fillSample" && (op != "matchesSample" || field != id))
+        {
+            return None;
+        }
         need_check = match op {
+            "editable" | "focused" | "empty" => false,
+            "fillSample" if previous == Some(("empty", id)) => true,
+            "matchesSample" if previous == Some(("fillSample", id)) => false,
             "tap" | "longPress" | "forward" | "backward" | "scrollUp" | "scrollDown"
             | "scrollLeft" | "scrollRight"
                 if !need_check =>
@@ -44,6 +53,7 @@ fn proposal(chat: &Chat) -> Option<&str> {
             "gone" if seen.contains(id) => false,
             _ => return None,
         };
+        previous = Some((op, id));
         seen.insert(id);
         count += 1;
     }
@@ -181,6 +191,9 @@ fn reviewed_android_steps() {
     assert!(GUIDE.contains("mygent-android"));
     let mut c = Chat::default();
     for bad in [
+        "empty field\nfillSample other\nmatchesSample other",
+        "empty field\nfillSample field\nvisible field",
+        "visible field\nmatchesSample field",
         "tap a",
         "tap a\ntap b\nvisible b",
         "gone x\nvisible a",
@@ -194,7 +207,7 @@ fn reviewed_android_steps() {
         }];
         assert!(proposal(&c).is_none());
     }
-    let script = "scrollDown list\r\nvisible login\r\ntap login\r\ngone login";
+    let script = "focused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nscrollDown list\r\nvisible login\r\ntap login\r\ngone login";
     c.messages[0].content = format!("Review\r\n```mygent-android\r\n{script}\r\n```");
     assert_eq!(proposal(&c), Some(script));
     c.pending = true;

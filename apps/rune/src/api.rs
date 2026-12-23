@@ -7,6 +7,8 @@ pub struct Editor {
     base: TextEdit,
     secret: SecretInput,
     bound: Option<(String, SecretInput)>,
+    // Explicitly enabled additional routes, never serialized or synced.
+    retained: std::collections::BTreeMap<String, (SecretInput, String)>,
     status: String,
 }
 impl Editor {
@@ -20,7 +22,13 @@ impl Editor {
     pub fn saved(&self) -> Option<&str> {
         self.bound.as_ref().map(|(base, _)| base.as_str())
     }
+    pub(super) fn retained(&self, base: &str) -> bool {
+        self.retained.contains_key(base)
+    }
     pub fn key(&self, base: &str) -> String {
+        if let Some((secret, _)) = self.retained.get(base) {
+            return secret.expose_secret(str::to_owned);
+        }
         if let Some((addr, secret)) = &self.bound {
             return if addr == base {
                 secret.expose_secret(str::to_owned)
@@ -60,6 +68,37 @@ pub fn validate(base: &str) -> Result<(), String> {
     Ok(())
 }
 impl State {
+    fn retain_api(&mut self) {
+        let base = self.endpoint.clone();
+        if !matches!(self.provider, Provider::Api)
+            || validate(&base).is_err()
+            || self.api.saved() != Some(base.as_str())
+        {
+            return;
+        }
+        let key = self.api.key(&base);
+        self.api.retained.insert(
+            base,
+            (SecretInput::new(key.as_str()), self.model.text.clone()),
+        );
+        self.api.base = TextEdit::default();
+        self.api.secret = SecretInput::default();
+        self.api.status = "Kept for this session. Enter another URL and its own key.".into();
+    }
+    fn select_api(&mut self, base: &str) {
+        let Some((secret, model)) = self.api.retained.get(base) else {
+            return;
+        };
+        let bound = secret.expose_secret(|key| SecretInput::new(key));
+        self.model = TextEdit::new(model.clone());
+        self.endpoint = base.to_owned();
+        self.api.bound = Some((self.endpoint.clone(), bound));
+        self.api.base = TextEdit::new(base);
+        self.api.secret = SecretInput::default();
+        self.catalog.reset();
+        self.api.status = "Selected session endpoint".into();
+        self.save()
+    }
     fn apply_api(&mut self) {
         let base = self.api.base.text.trim().trim_end_matches('/').to_owned();
         if let Err(e) = validate(&base) {
@@ -76,6 +115,9 @@ impl State {
         }
         let key = std::mem::take(&mut self.api.secret);
         let has_key = key.expose_secret(|s| !s.is_empty());
+        if let Some((stored, _)) = self.api.retained.get_mut(&base) {
+            *stored = key.expose_secret(|k| SecretInput::new(k));
+        }
         self.api.bound = Some((base.clone(), key));
         if base != self.endpoint {
             self.model = TextEdit::default()
@@ -103,12 +145,83 @@ pub fn panel(s: &State) -> El {
         s.dark,
         |s| {
             s.endpoint.clear();
-            s.api = Editor::default();
+            s.api = Editor {
+                retained: std::mem::take(&mut s.api.retained),
+                ..Default::default()
+            };
             s.catalog.reset();
             s.model = TextEdit::new("Browser");
             s.save();
         },
     ));
+    let mut body = body;
+    if let Some(base) = s.api.saved()
+        && !s.api.retained(base)
+    {
+        body = body.child(button(
+            "keep-session-api",
+            "Keep API for team & add another",
+            false,
+            s.dark,
+            State::retain_api,
+        ));
+    }
+    if !s.api.retained.is_empty() {
+        body=body.child(note("Session APIs · pinned models remain available after switching. Removing a secondary connection affects future turns only.".into()));
+        for (i, (base, (_, model))) in s.api.retained.iter().enumerate() {
+            let url = base.clone();
+            let forget = url.clone();
+            let active = base == &s.endpoint;
+            let disabled = s.chats[s.active]
+                .excluded_accounts
+                .contains(&State::account_key(base, Provider::Api, ""));
+            body = body
+                .child(note(format!(
+                    "{base} · {model}{}",
+                    if disabled {
+                        " · disabled in this chat"
+                    } else {
+                        ""
+                    }
+                )))
+                .child(
+                    row()
+                        .gap(6.)
+                        .child(button(
+                            &format!("api-select-{i}"),
+                            if active { "Update model" } else { "Use" },
+                            false,
+                            s.dark,
+                            move |s| {
+                                if active {
+                                    s.retain_api()
+                                } else {
+                                    s.select_api(&url)
+                                }
+                            },
+                        ))
+                        .child(button(
+                            &format!("api-drop-{i}"),
+                            if active {
+                                "Keep only while active"
+                            } else {
+                                "Forget"
+                            },
+                            false,
+                            s.dark,
+                            move |s| {
+                                s.api.retained.remove(&forget);
+                                s.api.status = if s.endpoint == forget {
+                                    "Key remains active until you switch."
+                                } else {
+                                    "Removed from session."
+                                }
+                                .into()
+                            },
+                        )),
+                );
+        }
+    }
     body.child(note(if s.endpoint.is_empty(){"Browser LanguageModel".into()}else{format!("Active · {}",s.endpoint)}))
         .child(text_input(&s.api.base,type_::BODY).key("api-base").w_full().h(38.).single_line().color(t.text)
             .placeholder("https://…/v1",t.text_secondary).on_edit(|s:&mut State|&mut s.api.base))
@@ -187,6 +300,50 @@ pub use web::*;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn team_api_credentials_are_scoped_to_endpoint_and_session() {
+        let mut rt = app().headless_runtime((430., 760.), rune::Env::default());
+        let s = &mut rt.state;
+        s.provider = Provider::Api;
+        let a = "https://one.test/v1";
+        let b = "https://two.test/v1";
+        for (url, key) in [(a, "first-test-secret"), (b, "second-test-secret")] {
+            s.api.base = TextEdit::new(url);
+            s.api.secret = SecretInput::new(key);
+            s.apply_api();
+            s.model = TextEdit::new("shared-model");
+            s.pin_model();
+            s.retain_api();
+        }
+        let roster = s.roster(0);
+        assert_eq!(roster.route(0).api_key, "first-test-secret");
+        assert_eq!(roster.route(1).api_key, "second-test-secret");
+        assert!(
+            !serde_json::to_string(&s.store.restore())
+                .unwrap()
+                .contains("-test-secret")
+        );
+        let mut prompt = String::new();
+        super::super::team::add_roster(&mut prompt, Provider::Api, &roster);
+        assert!(!prompt.contains("-test-secret") && !prompt.contains(".test/v1"));
+        s.promote_pin(1);
+        assert_eq!(s.roster(0).route(0).base, b);
+        s.chats[0].pending = true;
+        s.promote_pin(1);
+        assert_eq!(s.roster(0).route(0).base, b);
+        s.chats[0].pending = false;
+        s.toggle_account();
+        assert_eq!(s.roster(0).route(0).base, a);
+        s.select_api(a);
+        assert_eq!(s.api.key(a), "first-test-secret");
+        assert_eq!(s.model.text, "shared-model");
+        s.api.retained.remove(a);
+        s.select_api(b);
+        assert_eq!(s.api.key(a), "");
+        assert_eq!(s.api.key(b), "second-test-secret");
+        assert_eq!(roster.route(0).api_key, "first-test-secret");
+    }
+
     #[test]
     fn addresses_and_key_binding() {
         for url in [

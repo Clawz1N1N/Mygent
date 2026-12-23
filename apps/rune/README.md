@@ -1,5 +1,11 @@
 # Mygent on Rune
 
+### Multiple API connections
+
+Apply an API URL and key, select its model, then use **Add selected model to team** in the chat. Choose **Keep API for team & add another** before switching to a second endpoint. Repeat for additional connections. Keys stay in memory for this session and apply only to the exact configured base URL. Reapplying a URL replaces its key. **Forget** removes a secondary connection for future turns. A pending turn keeps its reviewed connection snapshot.
+
+Each chat has its own team and exclusions. **Move up** changes priority. Only pins marked **Allow quota backup** can receive automatic retries with the original context. Review the destination addresses before delegating. The model receives roster IDs and model information, without the connection URLs or keys.
+
 An independent Rust GUI with a pinned [Rune](https://github.com/anomalyco/rune) revision. Run from the repository root with Rust 1.99.1.
 
 ```sh

@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {toolAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
+import {toolAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -172,18 +172,22 @@ async function python(module,source,input,validate){
     'from mcp.server.mcpserver import MCPServer':'MCPServer=_MgMCP',
     'from langchain_core.tools import tool':'tool=_mg_tool',
     'from langchain.tools import tool':'tool=_mg_tool',
+    'from smolagents import Tool':'class Tool:\n    def setup(self): pass',
+    'from smolagents.tools import Tool':'class Tool:\n    def setup(self): pass',
     'from smolagents import tool':'tool=_mg_tool',
     'from agents import function_tool':'function_tool=_mg_tool'
   }
   const agent=/^from (?:google\.adk(?:\.agents(?:\.llm_agent)?)?|pydantic_ai) import (?:Llm)?Agent\s*$/m.test(source)
   const claude=/^from claude_agent_sdk import /m.test(source)
-  let decorated=claude
+  let decorated=claude,smol=false
   source=source.split('\n').map(line=>{
     const key=line.trimEnd()
     if(!Object.hasOwn(decorators,key))return line
     decorated=true
+    if(key.endsWith(" import Tool"))smol=true
     return decorators[key]
   }).join('\n')
+  if(smol)source+="\n"+smolClassAdapter
   if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')

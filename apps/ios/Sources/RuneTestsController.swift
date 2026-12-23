@@ -23,6 +23,7 @@ final class RuneTestsController: UIViewController {
     private let reviewToken: UInt64
     private let originalPlan: String
     private var shareResult: (() -> Bool)?
+    private let guestPreview = UIButton(configuration: .bordered())
     private let run = UIButton(configuration: .filled())
     private let stop = UIButton(configuration: .bordered())
     private let recovery = UIButton(configuration: .bordered())
@@ -136,11 +137,13 @@ final class RuneTestsController: UIViewController {
             UIAccessibility.post(notification: .announcement, argument: feedback)
         }
         addReport.isHidden = true
+        guestPreview.isHidden = linkedGuest == nil
+        command(guestPreview, "Review guest preview") { $0.submit("capture") }
         command(run, "Review test") { $0.submit($0.mode) }
         command(stop, "Stop active test") { $0.runner.cancelLocal() }
         command(clear, "Clear preview") { $0.clearPreview() }
         for view in [result, addReport, ping, recovery, bundle, tool, element, expected, direction,
-                     sample, help, script, run, stop, clear, preview] as [UIView] {
+                     sample, help, guestPreview, script, run, stop, clear, preview] as [UIView] {
             stack.addArrangedSubview(view)
         }
         recovery.isHidden = true
@@ -204,7 +207,7 @@ final class RuneTestsController: UIViewController {
         let changed = originalPlan.isEmpty || script.text != originalPlan
         setPending(true)
         result.text = "Waiting for local review and runner response…"
-        runner.handle(fields, from: self, linkedGuest: action == "batch" ? linkedGuest : nil) { [weak self] value, error in
+        runner.handle(fields, from: self, linkedGuest: (action == "batch" || action == "capture") ? linkedGuest : nil) { [weak self] value, error in
             guard let self else { return }
             setPending(false)
             let data = value as? [String: Any]
@@ -247,6 +250,7 @@ final class RuneTestsController: UIViewController {
         script.isEditable = !busy
         direction.isEnabled = !busy
         run.isEnabled = !busy
+        guestPreview.isEnabled = !busy
         ping.isEnabled = !busy
         tool.isEnabled = !busy
         stop.isHidden = !busy

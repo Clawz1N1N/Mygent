@@ -380,5 +380,6 @@
     "params": {"name":"get_weather","arguments":{"city":"New York"}},
     "bad": {"name":"get_weather","arguments":{"city":5}},
     "out": "{\"status\":\"success\",\"report\":\"The weather in New York is sunny with a temperature of 25 degrees Celsius (77 degrees Fahrenheit).\"}"
-  }
+  },
+  {"lang": "py", "source": "from smolagents import Tool\nclass Multiply(Tool):\n    name=\"multiply\"\n    description=\"Multiply by two\"\n    inputs={\"n\":{\"type\":\"integer\",\"description\":\"Input integer\"}}\n    output_type=\"integer\"\n    def setup(self): self.factor=2\n    def forward(self,n:int)->int: return self.factor*n", "params": {"n": 21}, "bad": {"n": true}, "out": "42"}
 ]

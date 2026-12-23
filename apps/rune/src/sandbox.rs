@@ -238,6 +238,7 @@ impl Vm {
             .lines()
             .any(|line| line.starts_with("from claude_agent_sdk import "));
         let mut decorated = claude;
+        let mut smol = false;
         let body = src
             .lines()
             .map(|line| {
@@ -247,6 +248,10 @@ impl Vm {
                     | "from mcp.server.fastmcp import FastMCP" => "FastMCP=_MgMCP",
                     "from mcp.server.mcpserver import MCPServer" => "MCPServer=_MgMCP",
                     "from agents import function_tool" => "function_tool=_mg_tool",
+                    "from smolagents import Tool" | "from smolagents.tools import Tool" => {
+                        smol = true;
+                        "class Tool:\n    def setup(self): pass"
+                    }
                     "from strands import tool" => "tool=_mg_strands",
                     "from google.adk import Agent" => "Agent=_mg_adk_agent",
                     "from google.adk.agents import Agent" => "Agent=_mg_adk_agent",
@@ -280,6 +285,11 @@ impl Vm {
             })
             .collect::<Vec<_>>()
             .join("\n");
+        let body = if smol {
+            format!("{body}\n{}", adapter("smolClassAdapter"))
+        } else {
+            body
+        };
         let code = if decorated {
             let agent = if body.lines().any(|line| {
                 matches!(
@@ -617,6 +627,11 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
+        "py" if src.contains("from smolagents import Tool")
+            || src.contains("from smolagents.tools import Tool") =>
+        {
+            45_000_000
+        }
         "py" if src.contains("from google.adk") || src.contains("from pydantic_ai import ") => {
             36_000_000
         }

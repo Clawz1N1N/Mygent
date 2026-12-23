@@ -44,6 +44,18 @@ public final class FreefallPlanTest {
             try { partial.observe(true, 350, 5); throw new AssertionError(); }
             catch (IllegalStateException expected) {}
         }
+        invalid("empty x\nfillSample y\nmatchesSample y");
+        invalid("empty x\nfillSample x\nvisible x");
+        invalid("visible x\nmatchesSample x");
+        invalid("empty x\nfillSample x\nmatchesSample y");
+        FreefallPlan form = new FreefallPlan("focused x\neditable x\nempty x\nfillSample x\nmatchesSample x");
+        check(form.review().contains("fillSample x = Mygent test"));
+        form.begin(0);
+        for (int i=1; i<=3; i++) check(form.observe(true,i,1)>0);
+        check(!form.step().observes());
+        check(form.observe(true,4,1)>0 && form.step().observes());
+        check(form.observe(false,5,1)>0 && form.step().operation().equals("matchesSample"));
+        check(form.observe(true,21,1)==0);
         String extended = "tap save\nenabled saved\n".repeat(50);
         invalid(extended + "tap final");
         FreefallPlan large = new FreefallPlan(extended);
