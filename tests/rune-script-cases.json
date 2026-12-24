@@ -461,5 +461,37 @@
     "bad": {"name":"get_weather","arguments":{"city":5}},
     "out": "{\"status\":\"success\",\"report\":\"The weather in New York is sunny with a temperature of 25 degrees Celsius (77 degrees Fahrenheit).\"}"
   },
-  {"lang": "py", "source": "from smolagents import Tool\nclass Multiply(Tool):\n    name=\"multiply\"\n    description=\"Multiply by two\"\n    inputs={\"n\":{\"type\":\"integer\",\"description\":\"Input integer\"}}\n    output_type=\"integer\"\n    def setup(self): self.factor=2\n    def forward(self,n:int)->int: return self.factor*n", "params": {"n": 21}, "bad": {"n": true}, "out": "42"}
+  {"lang": "py", "source": "from smolagents import Tool\nclass Multiply(Tool):\n    name=\"multiply\"\n    description=\"Multiply by two\"\n    inputs={\"n\":{\"type\":\"integer\",\"description\":\"Input integer\"}}\n    output_type=\"integer\"\n    def setup(self): self.factor=2\n    def forward(self,n:int)->int: return self.factor*n", "params": {"n": 21}, "bad": {"n": true}, "out": "42"},
+  {
+    "lang": "js",
+    "file": "dynamic-structured.ts",
+    "source": "import { DynamicStructuredTool } from '@langchain/core/tools'\nimport { z } from 'zod'\nexport const sum=new DynamicStructuredTool({\n  name:'sum',description:'Add integers',schema:z.object({left:z.number().int(),right:z.number().int()}),\n  func:async ({left,right})=>String(left+right)\n})",
+    "params": {
+      "left": 41,
+      "right": 1
+    },
+    "bad": {
+      "left": "41",
+      "right": 1
+    },
+    "out": "42"
+  },
+  {
+    "lang": "js",
+    "file": "dynamic-tools.js",
+    "source": "import { DynamicTool, DynamicStructuredTool } from \"@langchain/core/tools\";\nimport {z} from \"zod\"\nconst join=new DynamicStructuredTool({name:'join',description:'Join',schema:z.object({parts:z.array(z.string())}),func:({parts})=>parts.join(' ')})\nexport const shout=new DynamicTool({name:'shout',description:'Uppercase',func:async text=>text.toUpperCase()})",
+    "params": {
+      "name": "shout",
+      "arguments": {
+        "input": "hello"
+      }
+    },
+    "bad": {
+      "name": "shout",
+      "arguments": {
+        "input": 5
+      }
+    },
+    "out": "HELLO"
+  }
 ]

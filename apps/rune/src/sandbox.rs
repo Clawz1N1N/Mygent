@@ -328,6 +328,7 @@ impl Vm {
         }
         let mut exports = String::new();
         let mut opencode = false;
+        let mut langchain = false;
         let mut factories = Vec::new();
         let mut adk = false;
         let mut interface = false;
@@ -353,6 +354,16 @@ impl Vm {
                     | "import{tool,Plugin}from@opencode-ai/plugin"
                     | "import{tool,typePlugin}from@opencode-ai/plugin" => {
                         opencode = true;
+                        continue;
+                    }
+                    "import{DynamicTool}from@langchain/core/tools"
+                    | "import{DynamicStructuredTool}from@langchain/core/tools"
+                    | "import{DynamicTool,DynamicStructuredTool}from@langchain/core/tools"
+                    | "import{DynamicStructuredTool,DynamicTool}from@langchain/core/tools" => {
+                        if !langchain {
+                            code.push_str(adapter("langchainAdapter"));
+                            langchain = true;
+                        }
                         continue;
                     }
                     "import{tool}from@opencode-ai/plugin"

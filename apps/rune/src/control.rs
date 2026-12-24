@@ -66,7 +66,7 @@ enum Event {
     ),
     Plan(Vec<Value>),
     Vision(usage::Reply, u32, u32),
-    Applied(Box<Event>, usize),
+    Applied(Box<Event>, usize, Duration),
 }
 fn post(op: &str, data: Value) -> Outcome<ureq::http::Response<ureq::Body>> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -124,24 +124,34 @@ fn decode(bytes: Vec<u8>) -> Outcome<(Vec<u8>, rune_jpeg::DecodedJpeg)> {
     .map_err(|_| "Invalid frame.")?;
     Ok((bytes, image))
 }
+// A body-less response only renews the ticket of the exact retained preview.
+// Some hosts resend identical JPEGs. Compare before allocating a new RGBA buffer.
+fn new_pixels(
+    bytes: Option<Vec<u8>>,
+    previous: Option<&[u8]>,
+) -> Outcome<Option<(Vec<u8>, rune_jpeg::DecodedJpeg)>> {
+    match (bytes, previous) {
+        (None, None) => Err("Missing initial preview. Refresh the window.".into()),
+        (None, Some(_)) => Ok(None),
+        (Some(next), Some(old)) if next == old => Ok(None),
+        (Some(next), _) => decode(next).map(Some),
+    }
+}
 fn capture(
     direct: Option<Direct>,
     session: String,
     target: String,
-    previous: Option<String>,
+    previous: Option<(String, std::sync::Arc<Vec<u8>>)>,
 ) -> Outcome<Event> {
     let issued = Instant::now();
+    let old = previous.as_ref().map(|(_, image)| image.as_slice());
+    let ticket = previous.as_ref().map(|(id, _)| id.as_str());
     if let Some(worker) = direct {
-        let (id, payload) = worker.frame(&target, previous.as_deref())?;
-        return Ok(Event::Frame(
-            target,
-            id,
-            issued,
-            payload.map(decode).transpose()?,
-        ));
+        let (id, payload) = worker.frame(&target, ticket)?;
+        return Ok(Event::Frame(target, id, issued, new_pixels(payload, old)?));
     }
     let mut data = json!({"session":session,"target":target});
-    if let Some(id) = previous {
+    if let Some(id) = ticket {
         data["previous"] = json!(id)
     }
     let mut r = post("frame", data)?;
@@ -161,11 +171,11 @@ fn capture(
                 .limit(4 * 1024 * 1024)
                 .read_to_vec()
                 .map_err(|_| "Frame too large.")?;
-            Some(decode(bytes)?)
+            Some(bytes)
         }
         _ => return Err("Unexpected control response.".into()),
     };
-    Ok(Event::Frame(target, id, issued, payload))
+    Ok(Event::Frame(target, id, issued, new_pixels(payload, old)?))
 }
 fn actions(raw: &str, w: u32, h: u32) -> Outcome<Vec<Value>> {
     let bad = "Invalid plan. Request a fresh plan.";
@@ -304,11 +314,7 @@ impl Panel {
             }
             Event::Frame(target, id, issued, data) => {
                 self.vision_plan = None;
-                if self.target != target
-                    || data.as_ref().is_some_and(|(bytes, _)| {
-                        self.frame.as_ref().is_none_or(|f| f.jpeg.as_ref() != bytes)
-                    })
-                {
+                if self.target != target || data.is_some() {
                     self.last_sent = None;
                 }
                 self.target = target;
@@ -334,12 +340,13 @@ impl Panel {
                         "Unchanged window. Check the result before another action.".into();
                 }
             }
-            Event::Applied(frame, count) => {
+            Event::Applied(frame, count, elapsed) => {
                 let changed = matches!(&*frame, Event::Frame(_, _, _, Some(_)));
                 self.apply(*frame);
                 let state = if changed { "changed" } else { "unchanged" };
                 self.report = Some(format!(
-                    "Desktop Computer Use · {count} reviewed inputs sent · preview {state}. Task outcome not verified."
+                    "Desktop Computer Use · {count} reviewed inputs sent · preview {state} · feedback in {} ms. Task outcome not verified.",
+                    elapsed.as_millis()
                 ));
             }
             Event::Vision(_, _, _) => {
@@ -382,7 +389,8 @@ impl State {
                 }
                 p.busy = false;
                 let follow=p.next_frame.take();
-                let changed=matches!(&event,Ok(Event::Applied(frame,_)) if matches!(&**frame,Event::Frame(target,_,_,Some((bytes,_))) if target==&p.target && p.frame.as_ref().is_some_and(|f|f.jpeg.as_slice()!=bytes.as_slice())));
+                let changed = matches!(&event, Ok(Event::Applied(frame,_,_))
+                    if matches!(&**frame,Event::Frame(target,_,_,Some(_)) if target==&p.target && p.frame.is_some()));
                 let vision=matches!(&event,Ok(Event::Vision(..)));
                 let event = match event {
                     Ok(Event::Vision(reply, w, h)) => {
@@ -415,8 +423,8 @@ impl State {
         let previous = p
             .frame
             .as_mut()
-            .map(|f| std::mem::take(&mut f.id))
-            .filter(|id| !id.is_empty());
+            .filter(|f| p.target == target && !f.id.is_empty())
+            .map(|f| (std::mem::take(&mut f.id), f.jpeg.clone()));
         p.plan = None;
         self.control_job(move || capture(direct, session, target, previous))
     }
@@ -573,6 +581,7 @@ impl State {
         }
         p.report = None;
         p.last_sent = Some(plan.clone());
+        let previous = f.jpeg.clone();
         let (session, target, id) = (
             p.session.clone(),
             p.target.clone(),
@@ -581,7 +590,8 @@ impl State {
         let direct = p.direct.clone();
         self.control_job(move || {
             let count = plan.len();
-            let sent = |e| Event::Applied(Box::new(e), count);
+            let start = Instant::now();
+            let sent = |e| Event::Applied(Box::new(e), count, start.elapsed());
             if let Some(worker) = direct {
                 let issued = Instant::now();
                 let (new_id, payload) = worker.act_frame(&target, &id, plan).map_err(|error| {
@@ -595,12 +605,12 @@ impl State {
                     target,
                     new_id,
                     issued,
-                    payload.map(decode).transpose()?,
+                    new_pixels(payload, Some(previous.as_slice()))?,
                 )));
             }
             post("act", json!({"session":session,"frame":id,"actions":plan}))
                 .map_err(|_| "Input may have started. Check the window and refresh.")?;
-            capture(None, session, target, Some(id))
+            capture(None, session, target, Some((id, previous)))
                 .map(sent)
                 .map_err(|_| "Actions sent. Refresh to verify.".into())
         })
@@ -779,6 +789,17 @@ pub fn view(s: &State) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_reuse_requires_a_cached_frame_and_identical_bytes() {
+        assert!(new_pixels(None, None).is_err());
+        assert!(new_pixels(None, Some(b"old")).unwrap().is_none());
+        assert!(
+            new_pixels(Some(b"old".to_vec()), Some(b"old"))
+                .unwrap()
+                .is_none()
+        );
+        assert!(new_pixels(Some(b"bad".to_vec()), Some(b"old")).is_err());
+    }
     #[test]
     fn chat_proposals_require_one_assistant_plan_and_fitting_preview() {
         let mut c = Chat::default();

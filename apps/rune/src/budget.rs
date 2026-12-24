@@ -186,6 +186,9 @@ pub(super) struct Pause {
     waiting: Arc<std::sync::atomic::AtomicU64>,
 }
 impl Pause {
+    pub(super) fn same_turn(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.stop, &other.stop)
+    }
     pub(super) fn cancel(&self) {
         self.stop.store(true, Ordering::Release)
     }
@@ -337,7 +340,7 @@ pub(super) fn paused(s: &State) -> Option<El> {
         ),
         false,
         s.dark,
-        |s| s.chats[s.active].pause.cancel(),
+        State::cancel_turn,
     ))
 }
 pub(super) fn panel(s: &State) -> El {

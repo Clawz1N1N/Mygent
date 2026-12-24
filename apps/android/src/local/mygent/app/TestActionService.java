@@ -467,8 +467,18 @@ public final class TestActionService extends AccessibilityService {
         }
         if (!node.isEnabled()) return unavailable(FreefallPlan.DISABLED);
         int action;
+        boolean alreadySet = false;
         Bundle options = new Bundle();
         switch (operation) {
+            case "check", "uncheck" -> {
+                if (plan == null) return false;
+                FreefallPlan.Toggle next = plan.step().toggle(node.isCheckable(), node.isChecked(),
+                        node.isClickable() && node.getActionList().contains(
+                                AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK));
+                if (next == FreefallPlan.Toggle.UNSUPPORTED) return unavailable(FreefallPlan.UNSUPPORTED);
+                alreadySet = next == FreefallPlan.Toggle.SATISFIED;
+                action = AccessibilityNodeInfo.ACTION_CLICK;
+            }
             case "focus", "blur", "select", "deselect" -> {
                 AccessibilityNodeInfo.AccessibilityAction requested = switch (operation) {
                     case "focus" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_FOCUS;
@@ -499,7 +509,8 @@ public final class TestActionService extends AccessibilityService {
         AccessibilityNodeInfo active = getRootInActiveWindow();
         if (expired() || active == null || active.getWindowId() != root.getWindowId() ||
                 !target.equals(active.getPackageName())) return unavailable(FreefallPlan.WINDOW_CHANGED);
-        return node.performAction(action, options);
+        // Preserve the window check and the subsequent assertion even on a no-op.
+        return alreadySet || node.performAction(action, options);
     }
 
     private void stopSequence(String message, int reason) {

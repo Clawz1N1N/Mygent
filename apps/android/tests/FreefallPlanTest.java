@@ -83,6 +83,7 @@ public final class FreefallPlanTest {
         check(failed.failure() == FreefallPlan.DISABLED && failed.diagnostics().contains("Control disabled"));
         check(failed.slowest() == 1 && failed.peak() == 146);
         for (String[] pair : new String[][]{{"focus","focused"}, {"blur","unfocused"},
+                {"check","checked"}, {"uncheck","unchecked"},
                 {"select","selected"}, {"deselect","unselected"}}) {
             String command = pair[0] + " tab\n";
             invalid(command + pair[1] + " other");
@@ -97,6 +98,21 @@ public final class FreefallPlanTest {
             unsupported.begin(0);
             check(unsupported.observe(false, 10, 1, null, FreefallPlan.UNSUPPORTED) == -1);
             check(unsupported.failure() == FreefallPlan.UNSUPPORTED && unsupported.passed() == 0);
+        }
+        // A delayed state change never causes a second click. Both initial states
+        // converge to the requested value without touching a non-checkable node.
+        for (boolean desired : new boolean[]{true, false}) {
+            String scriptText = desired ? "check flag\nchecked flag" : "uncheck flag\nunchecked flag";
+            FreefallPlan toggle = new FreefallPlan(scriptText);
+            toggle.begin(0);
+            check(toggle.step().toggle(false, desired, true) == FreefallPlan.Toggle.UNSUPPORTED);
+            check(toggle.step().toggle(true, !desired, false) == FreefallPlan.Toggle.UNSUPPORTED);
+            check(toggle.step().toggle(true, desired, false) == FreefallPlan.Toggle.SATISFIED);
+            check(toggle.step().toggle(true, !desired, true) == FreefallPlan.Toggle.CLICK);
+            check(toggle.observe(true, 10, 1) > 0);
+            check(toggle.observe(false, 26, 1) > 0 && toggle.step().observes());
+            check(toggle.observe(false, 90, 1) > 0 && toggle.step().observes());
+            check(toggle.observe(true, 110, 1) == 0 && toggle.passed() == 2);
         }
         String extended = "tap save\nenabled saved\n".repeat(50);
         invalid(extended + "tap final");

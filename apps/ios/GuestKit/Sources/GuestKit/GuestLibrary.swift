@@ -2,7 +2,7 @@ import Foundation
 import ZIPFoundation
 
 public enum GuestError: LocalizedError {
-    case package, manifest, file, missing
+    case package, manifest, file, missing, staleShortcut, duplicateShortcut
 
     public var errorDescription: String? {
         switch self {
@@ -10,6 +10,8 @@ public enum GuestError: LocalizedError {
         case .manifest: return "The package has an invalid or oversized Info.plist."
         case .file: return "Choose a regular test file up to 128 MiB."
         case .missing: return "The selected profile no longer exists."
+        case .staleShortcut: return "This shortcut changed or was removed. Reopen the library and review the current guest."
+        case .duplicateShortcut: return "This guest and data folder already have a shortcut. The original link is unchanged."
         }
     }
 }
@@ -155,9 +157,21 @@ public actor GuestLibrary {
         return id
     }
 
-    public func forgetShortcut(_ id: UUID) throws {
+    /// Edit the reviewed link in place. Never recreate a deleted link or merge
+    /// two test environments if another scene changed the library meanwhile.
+    public func updateShortcut(_ original: Shortcut, to guest: GuestLaunch) throws {
+        let url = shortcutURL(original.id)
+        guard try readLink(url) == original.target else { throw GuestError.staleShortcut }
+        guard guest != original.target else { return }
+        guard !(try shortcuts()).contains(where: { $0.target == guest }) else { throw GuestError.duplicateShortcut }
+        guard let link = guest.url else { throw GuestError.file }
+        try link.absoluteString.write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    public func forgetShortcut(_ id: UUID, expected: GuestLaunch? = nil) throws {
         let url = shortcutURL(id)
-        guard try readLink(url) != nil else { return }
+        guard let target = try readLink(url) else { return }
+        if let expected, target != expected { throw GuestError.staleShortcut }
         try fm.removeItem(at: url)
     }
 

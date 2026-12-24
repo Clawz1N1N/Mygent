@@ -232,6 +232,31 @@ class _MgPydantic:
     def tool_plain(self,func=None,*,name=None,description=None):
         return _mg_sdk(func,name=name,description=description)
 `
+// LangChain JS DynamicTool and DynamicStructuredTool. Standalone functions
+// only. Never supply an invented run manager, callback chain or runtime context.
+export const langchainAdapter=String.raw`
+function __mgDynamic(spec,structured){
+  const fields=["name","description","func","tags","metadata","responseFormat","returnDirect"]
+  if(structured)fields.push("schema")
+  if(!__mgRecord(spec)||Object.keys(spec).some(k=>!fields.includes(k))||
+     typeof spec.func!=="function"||spec.func.length>1||spec.returnDirect||
+     (spec.responseFormat!==undefined&&spec.responseFormat!=="content")||
+     (structured&&typeof spec.schema?.parse!=="function"))throw Error("Unsupported LangChain context or schema")
+  const fn=spec.func
+  return __mgRegister(spec.name,{async execute(args){
+    if(!structured&&__mgRecord(args))args=args.input
+    if(!structured&&typeof args!=="string")throw Error("String input expected")
+    const value=await fn(structured?spec.schema.parse(args):args)
+    return typeof value==="string"?value:JSON.stringify(value)
+  }})
+}
+class DynamicTool {
+  constructor(spec){return __mgDynamic(spec,false)}
+}
+class DynamicStructuredTool {
+  constructor(spec){return __mgDynamic(spec,true)}
+}
+`
 export const sdkAdapter=String.raw`
 // SDK declarations only. A guest cannot run another model, grant approval,
 // supply a privileged request context, or silently ignore a guardrail.

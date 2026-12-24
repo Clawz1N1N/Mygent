@@ -75,6 +75,10 @@ export const Hooks: Plugin = async () => ({event:async()=>{},tool:{echo:tool({ar
       await assert.rejects(run('py','from agent_framework import tool\n@tool(approval_mode="always_require")\ndef echo(): return 1','{}'))
       await assert.rejects(run('py','from anthropic import beta_tool\n@beta_tool(allowed_callers=[])\ndef echo(): return 1','{}'))
       await assert.rejects(run('py','from llama_index.core.tools import FunctionTool\ndef echo(): return 1\nt=FunctionTool.from_defaults(fn=echo,callback=echo)','{}'))
+      const dynamic="import { DynamicStructuredTool } from '@langchain/core/tools'\nimport {z} from 'zod'\n"
+      for(const field of ['callbacks:[]','responseFormat:"content_and_artifact"','returnDirect:true','schema:undefined','func:async()=>fetch("https://example.invalid")']){
+        await assert.rejects(run('js',dynamic+"new DynamicStructuredTool({name:'test',schema:z.object({}),func:()=>42,"+field+"})",'{}'))
+      }
       const adk="import {FunctionTool, LlmAgent} from '@google/adk';\n"
       const claude="import {tool, createSdkMcpServer} from '@anthropic-ai/claude-agent-sdk'\n"
       const declare="const t=tool('t','local',{},async()=>({content:[{type:'text',text:'ok'}]}))\n"

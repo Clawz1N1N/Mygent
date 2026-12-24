@@ -188,6 +188,33 @@ try {
     await route.fulfill({contentType:'text/javascript',body:await readFile(new URL('../apps/web/'+file,import.meta.url))})
   })
   await page.goto(url+'rune.html')
+  // Exercise the real content script + Rune binding. Rust state transitions
+  // are tested separately in the headless Rune runtime, without building WASM.
+  const source=await readFile('apps/rune/src/toolbar.rs','utf8')
+  const binding=source.match(/inline_js\s*=\s*r#"([\s\S]*?)"#/)[1]
+  await page.evaluate(async code=>{
+    const {watchToolbar,toolbarCurrent,toolbarResult}=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+    window.calls=[]
+    let ticket,busy=false
+    watchToolbar((id,raw)=>{
+      if(!toolbarCurrent(id))throw Error('expired')
+      const req=JSON.parse(raw)
+      if(req.op==='state'){
+        ticket=id
+        toolbarResult(id,JSON.stringify({ticket,ready:true,busy,model:'Fixture',title:'Chat'}))
+      }else if(ticket===req.ticket){
+        calls.push([req.op,req.text])
+        busy=req.op==='send'
+        toolbarResult(id,'{"ok":true}')
+      }
+    })
+  },binding)
+  await invoke('draft','First')
+  await invoke('send','Second')
+  await invoke('stop')
+  await invoke('browser')
+  assert.deepEqual(await page.evaluate(()=>calls.map(([op,text])=>[op,text||''])),
+    [['draft','First'],['send','Second'],['stop',''],['browser','']])
   const rune=cmd=>page.evaluate(async ([cmd,origin])=>(await import('./browser.js')).runeTab(cmd,origin),[cmd,new URL(fixture).origin])
   const pending=context.waitForEvent('page')
   await rune({action:'open',url:fixture})

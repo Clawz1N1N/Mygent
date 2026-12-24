@@ -52,8 +52,27 @@ if (window === window.top && location.origin === 'https://clawz1n1n.github.io' &
     }
     if (sender.id !== api.runtime.id || sender.url !== api.runtime.getURL('popup.html') || !valid()) return
     if (location.pathname === '/Mygent/rune.html') {
-      if (request.op === 'state') return void reply({instance, rune:true, ready:false, title:'Mygent · Rune'})
-      return void reply({error:'Open Mygent Rune to manage the chat.'})
+      if (!['state','draft','send','stop','browser'].includes(request.op) ||
+          request.op !== 'state' && request.instance !== instance)
+        return void reply({error:'Review Mygent Rune and reopen the popup.'})
+      const id = crypto.randomUUID()
+      const finish = result => {
+        clearTimeout(timer)
+        window.removeEventListener('mygent-rune-answer', receive)
+        if (!valid()) return reply({error:'Mygent navigated. Reopen the popup.'})
+        reply(request.op === 'state' ? {title:'Mygent · Rune', ready:false, ...result, rune:true, instance} : result)
+      }
+      const receive = event => {
+        if (typeof event.detail !== 'string') return
+        let data
+        try { data = JSON.parse(event.detail) } catch { return }
+        if (data?.id === id) finish(data.result)
+      }
+      const timer = setTimeout(() => finish({error:'Check the chat in Rune before retrying.'}), 2400)
+      window.addEventListener('mygent-rune-answer', receive)
+      const detail = JSON.stringify({id,op:request.op,ticket:request.ticket,text:request.text})
+      window.dispatchEvent(new CustomEvent('mygent-rune-command',{detail}))
+      return true
     }
     const get = id => document.getElementById(id)
     const prompt = get('prompt'), composer = get('composer'), send = get('send')

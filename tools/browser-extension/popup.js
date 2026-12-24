@@ -7,7 +7,7 @@ const tabRequest = (id, data) => api.tabs.sendMessage(id, data, {frameId:0})
 const displayError = () => { status.textContent = 'Refresh Mygent and reopen this popup.' }
 function draw() {
   const {ready, busy, draft, model, rune} = current().state
-  el('state').textContent = rune ? 'Manage the chat and browser in Mygent Rune.' : !ready ? 'Loading Mygent…' :
+  el('state').textContent = !ready && !busy ? (rune ? 'Open a conversation in Mygent Rune.' : 'Loading Mygent…') :
     [model, busy ? 'Responding' : draft ? 'Draft in progress' : 'Ready'].filter(Boolean).join(' · ')
   for (const id of ['draft','send','message']) el(id).hidden = !ready || busy || draft
   el('stop').hidden = !busy
@@ -68,7 +68,11 @@ for (const op of ['draft','send','browser','stop']) bind(op, async () => {
   const text = el('message').value.trim()
   if (['draft','send'].includes(op) && !text) return void el('message').focus()
   const result = await tabRequest(tab.id, {op, ...state, text})
-  if (!result?.ok) return void (status.textContent = result?.error || 'Unable to access Mygent.')
+  if (!result?.ok) {
+    status.textContent = result?.error || 'Unable to access Mygent.'
+    if (state.rune) await focus(tab)
+    return
+  }
   await focus(tab)
   window.close()
 })

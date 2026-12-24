@@ -29,14 +29,14 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
+import {langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
   const pi=/\bpi\.registerTool\s*\(/.test(source)
   let adk=false,iface=false,typebox=false
   const names=[],factories=[]
-  let opencode=false
+  let opencode=false,langchain=false
   const body=source.split('\n').map(line=>{
     const key=line.replace(/[\s;'"]/g,'')
     if(/^import(?:type\{Plugin\}|\{(?:type)?Plugin(?:,tool)?\}|\{tool,(?:type)?Plugin\})from@opencode-ai\/plugin$/.test(key)){
@@ -50,6 +50,11 @@ async function javascript(module,source,input,validate){
         return 'const '+plugin[1]+' ='+plugin[2]
       }
       if(/^\s*export default async\b/.test(line))factories.push('module.exports')
+    }
+    if(/^import\{(?:DynamicTool(?:,DynamicStructuredTool)?|DynamicStructuredTool(?:,DynamicTool)?)\}from@langchain\/core\/tools$/.test(key)){
+      if(langchain)return ''
+      langchain=true
+      return langchainAdapter
     }
     if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain|ai)$/.test(key))return ''
     if(/^import\{(?:tool|tool,createSdkMcpServer|createSdkMcpServer,tool)\}from@anthropic-ai\/claude-agent-sdk$/.test(key))

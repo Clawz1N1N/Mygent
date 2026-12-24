@@ -155,6 +155,42 @@ final class GuestKitTests: XCTestCase {
         XCTAssertEqual(remaining.map(\.target), [bob])
     }
 
+    func testShortcutEditsPreserveIdentityAndRejectConflicts() async throws {
+        let root = try scratch().appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let original = try XCTUnwrap(GuestLaunch(name: "Test.app"))
+        let other = try XCTUnwrap(GuestLaunch(name: "Test.app", container: "Work"))
+        let updated = try XCTUnwrap(GuestLaunch(name: "Test.app", container: "Home"))
+        let id = try await library.linkInstalled(original)
+        let links = try await library.shortcuts()
+        let first = try XCTUnwrap(links.first)
+        let copy = try await library.linkInstalled(other)
+        do {
+            try await library.updateShortcut(first, to: other)
+            XCTFail("Replaced an existing folder shortcut")
+        } catch GuestError.duplicateShortcut {}
+        try await library.updateShortcut(first, to: updated)
+        do {
+            try await library.updateShortcut(first, to: original)
+            XCTFail("Stale edit replaced a newer change")
+        } catch GuestError.staleShortcut {}
+        do {
+            try await library.forgetShortcut(id, expected: original)
+            XCTFail("Stale deletion removed a newer change")
+        } catch GuestError.staleShortcut {}
+        let reopened = GuestLibrary(root: root)
+        let saved = try await reopened.shortcuts()
+        XCTAssertEqual(saved.count, 2)
+        XCTAssertEqual(saved.first { $0.id == copy }?.target, other)
+        let edited = try XCTUnwrap(saved.first { $0.id == id })
+        XCTAssertEqual(edited.target, updated)
+        try await reopened.forgetShortcut(id)
+        do {
+            try await library.updateShortcut(edited, to: original)
+            XCTFail("Edit resurrected a removed shortcut")
+        } catch GuestError.staleShortcut {}
+    }
+
     func testLiveContainerLinkStaysWithItsOwnProfile() async throws {
         let dir = try scratch()
         let root = dir.appendingPathComponent("library")

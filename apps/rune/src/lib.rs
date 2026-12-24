@@ -28,6 +28,8 @@ mod scripts;
 mod session;
 mod suggestions;
 mod team;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod toolbar;
 mod updates;
 mod usage;
 #[cfg(target_arch = "wasm32")]
@@ -86,6 +88,8 @@ struct Message {
     content: String,
 }
 struct State {
+    #[cfg(any(test, target_arch = "wasm32"))]
+    toolbar: Option<toolbar::Review>,
     budgets: budget::Book,
     budget_editor: budget::Editor,
     show_limits: bool,
@@ -1148,10 +1152,14 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         ))
                         .child(button(
                             "send",
-                            if chat.pending { "Waiting…" } else { "Send" },
+                            if chat.pending { "Stop" } else { "Send" },
                             true,
                             s.dark,
-                            |s| s.submit(),
+                            if chat.pending {
+                                State::cancel_turn as fn(&mut State)
+                            } else {
+                                State::submit
+                            },
                         )),
                 ),
         ),
@@ -1165,6 +1173,8 @@ fn app() -> App<State> {
         view,
     ));
     let handle = app.handle();
+    #[cfg(target_arch = "wasm32")]
+    toolbar::listen(handle.clone());
     app.init(move || {
         cloud::startup(&handle);
         let (store, state) = session::Store::open();
@@ -1186,6 +1196,8 @@ fn app() -> App<State> {
         State {
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             control: Default::default(),
+            #[cfg(any(test, target_arch = "wasm32"))]
+            toolbar: None,
             budgets: budget::Book::load(state.budgets),
             budget_editor: Default::default(),
             show_limits: false,

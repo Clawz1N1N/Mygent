@@ -235,9 +235,10 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
                 let prefix = "shortcut." + shortcut.id.uuidString
                 label("\(guest.name) · \(guest.container.isEmpty ? "Default container" : guest.container)")
                 if available { guestActions(guest, prefix: prefix) }
+                _ = button("Edit or copy shortcut", prefix + ".edit") { $0.editTarget(nil, shortcut: shortcut) }
                 _ = button("Forget shortcut", prefix + ".forget") { host in
                     host.reload { library in
-                        try await library.forgetShortcut(shortcut.id)
+                        try await library.forgetShortcut(shortcut.id, expected: guest)
                         return nil
                     }
                 }
@@ -348,12 +349,13 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
-    private func editTarget(_ item: GuestProfile?) {
+    private func editTarget(_ item: GuestProfile?, shortcut: GuestLibrary.Shortcut? = nil) {
         guard presentedViewController == nil, job == nil else { return }
         let id = item?.id
-        let current = id == nil ? nil : launchTarget
-        let form = UIAlertController(title: "Link LiveContainer guest",
-            message: "Paste a launch link or enter the installed .app filename and optional data folder. A pasted link supplies its own data folder.",
+        let current = id == nil ? shortcut?.target : launchTarget
+        let hint = shortcut == nil ? "" : "Change the folder and save as a new shortcut to keep both links. This does not copy or modify app data. "
+        let form = UIAlertController(title: shortcut == nil ? "Link LiveContainer guest" : "Edit guest shortcut",
+            message: hint + "Paste a launch link or enter the installed .app filename and optional data folder. A pasted link supplies its own data folder.",
             preferredStyle: .alert)
         form.addTextField { field in
             field.placeholder = "Guest.app or launch link"
@@ -367,7 +369,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
         }
-        func save(_ title: String, test: Bool) -> UIAlertAction {
+        func save(_ title: String, test: Bool, copy: Bool = false) -> UIAlertAction {
             UIAlertAction(title: title, style: .default) { [weak self, weak form] _ in
                 guard let self, let fields = form?.textFields, fields.count == 2 else { return }
                 let name = (fields[0].text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -389,12 +391,16 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
 #endif
                 reload(afterSave: next) { library in
                     if let id { try await library.setLaunchTarget(guest, for: id) }
+                    else if let shortcut, !copy { try await library.updateShortcut(shortcut, to: guest) }
                     else { try await library.linkInstalled(guest) }
                     return id
                 }
             }
         }
         form.addAction(save("Save", test: false))
+        if shortcut != nil {
+            form.addAction(save("Save as new shortcut", test: false, copy: true))
+        }
 #if MYGENT_RUNE
         if testRunner != nil, UIApplication.shared.canOpenURL(URL(string: "livecontainer://livecontainer-launch")!) {
             form.addAction(save("Save and review test", test: true))

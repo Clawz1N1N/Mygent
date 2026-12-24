@@ -558,7 +558,30 @@ impl Batch {
     }
 }
 impl State {
+    // Chat indices may be reused after a stop, deletion or restore. A late
+    // callback must never mutate a new turn or promote one of its accounts.
+    fn current_turn(&self, i: usize, turn: &super::budget::Pause) -> bool {
+        self.chats
+            .get(i)
+            .is_some_and(|c| c.pending && c.pause.same_turn(turn))
+    }
+
+    pub(super) fn cancel_turn(&mut self) {
+        let i = self.active;
+        let c = &mut self.chats[i];
+        if !c.pending {
+            return;
+        }
+        c.pause.cancel();
+        c.pause = Default::default();
+        c.offer = None;
+        c.batch = None;
+        self.receive(i, Ok("Stopped by user. In-flight provider requests may still be billed. Late results will be discarded.".into()));
+        self.pump(i + 1);
+    }
+
     pub fn dispatch(&mut self, i: usize, lead: Route, messages: Vec<Message>) {
+        let turn = self.chats[i].pause.clone();
         let handle = self.handle.clone();
         let chat = &self.chats[i];
         let enabled = !chat.disable_workers;
@@ -604,6 +627,9 @@ impl State {
             let result = chain.ask(&mut stage, english, messages, vec![]).await;
             let promoted = chain.successor();
             handle.update(move |s, _| {
+                if !s.current_turn(i, &turn) {
+                    return;
+                }
                 let c = &mut s.chats[i];
                 let (lead, lead_name, helper, helper_name) =
                     if let Some((_, route, name)) = promoted {
@@ -694,6 +720,7 @@ impl State {
             from = i + 1;
             let handle = self.handle.clone();
             let c = &mut self.chats[i];
+            let turn = c.pause.clone();
             let batch = c.batch.as_mut().unwrap();
             let id = batch.take();
             let author = format!(
@@ -709,6 +736,9 @@ impl State {
                 let result = chain.invoke(&outgoing).await;
                 let promoted = chain.successor();
                 handle.update(move |s, _| {
+                    if !s.current_turn(i, &turn) {
+                        return;
+                    }
                     if let Some((to, _, _)) = promoted
                         && let Some(batch) = s.chats[i].batch.as_mut()
                     {
@@ -789,6 +819,7 @@ impl State {
         self.pump(i + 1);
     }
     fn finish_batch(&mut self, i: usize, mut batch: Batch) {
+        let turn = self.chats[i].pause.clone();
         let handle = self.handle.clone();
         let launch = if batch.offer.resume {
             let (history, extra) = match batch.resume(self, i) {
@@ -827,6 +858,9 @@ impl State {
                     offer.lead_name = name;
                 }
                 handle.update(move |s, _| {
+                    if !s.current_turn(i, &turn) {
+                        return;
+                    }
                     let c = &mut s.chats[i];
                     if let Some(a) = c.authors.last_mut() {
                         *a = offer.lead_name.clone();
@@ -873,6 +907,9 @@ impl State {
                     .finish(&async |m: &[Message]| chain.invoke(m).await, answer)
                     .await;
                 handle.update(move |s, _| {
+                    if !s.current_turn(i, &turn) {
+                        return;
+                    }
                     stage.record(&mut s.chats[i]);
                     s.receive(i, result)
                 })

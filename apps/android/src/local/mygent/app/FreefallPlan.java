@@ -17,13 +17,22 @@ final class FreefallPlan {
     }
 
     static final String SAMPLE = "Mygent test";
-    private static final List<String> mutations = List.of("focus", "blur", "select", "deselect", "fillSample", "tap", "forward", "backward", "longPress",
+    private static final List<String> mutations = List.of("check", "uncheck", "focus", "blur", "select", "deselect", "fillSample", "tap", "forward", "backward", "longPress",
             "scrollUp", "scrollDown", "scrollLeft", "scrollRight");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
+    enum Toggle { SATISFIED, CLICK, UNSUPPORTED }
     record Step(String operation, String id) {
+        Toggle toggle(boolean checkable, boolean checked, boolean canClick) {
+            if (!checkable || !(operation.equals("check") || operation.equals("uncheck")))
+                return Toggle.UNSUPPORTED;
+            if (checked == operation.equals("check")) return Toggle.SATISFIED;
+            return canClick ? Toggle.CLICK : Toggle.UNSUPPORTED;
+        }
         boolean observes() { return List.of("unfocused", "unselected", "ready", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
         String requiredCheck() {
             return switch (operation) {
+                case "check" -> "checked";
+                case "uncheck" -> "unchecked";
                 case "focus" -> "focused";
                 case "blur" -> "unfocused";
                 case "select" -> "selected";
