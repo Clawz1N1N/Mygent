@@ -210,7 +210,7 @@ impl Mirror {
         self.revision = 0;
     }
 }
-fn digest(project: &str, messages: &[Message]) -> Fingerprint {
+pub(super) fn digest(project: &str, messages: &[Message]) -> Fingerprint {
     let mut h = Sha256::new();
     for field in std::iter::once(project).chain(messages.iter().map(|m| m.content.as_str())) {
         h.update((field.len() as u64).to_be_bytes());

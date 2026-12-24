@@ -127,6 +127,12 @@ On Rune Web, open the extension popup to draft or send a message, stop a turn or
 
 The Rune web entry point is `rune.html`. It requires the web-target wasm-bindgen module `mygent_ui.js`, `mygent_ui_bg.wasm` and its snippet imports. A source checkout without that runtime offers a link to the standard client. Installing the extension alone does not install the runtime.
 
+## Importing existing conversations into Rune
+
+While disconnected from peers, open **Devices** and choose **Read this site's Mygent chats** in Rune Web on the same origin and browser profile, or **Choose history JSON** on any Rune client. Select the conversations to copy. Imports preserve completed text turns and project names where provided. Identical conversations in the same project are skipped. The original store remains unchanged and your current chat stays open.
+
+The local importer reads Mygent version 1 history JSON up to 32 MiB. It excludes unfinished turns, credentials stored separately from message text, model assignments, attachments, tool permissions, and drafts. Message text itself can contain sensitive data. Matching project names use the same project notes. Enabling all-chat sync later will also share imported conversations.
+
 ## Devices
 
 Choose a name, create an invitation and compare the pairing code on both devices using a trusted channel. After both confirmations the clients exchange names and receive subsequent renames. The displayed name is a peer-provided label. Trust the code comparison. Send a completed chat, project chats or all completed chats, then review and accept on the other side. Imports create separate chats and skip duplicates. The archive limit is 4 MiB. Settings, account secrets, draft data and local model files are excluded. Message text may contain private data.

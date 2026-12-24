@@ -1,0 +1,350 @@
+//! Import completed conversations as inert text. Never deserialize a Chat
+//! from the legacy workspace or write to the source database.
+use super::*;
+use std::collections::HashSet;
+const LIMIT: usize = 32 * 1024 * 1024;
+const PAGE: usize = 8;
+#[derive(Default)]
+pub(super) struct Panel {
+    busy: bool,
+    status: String,
+    rows: Vec<(bool, Record)>,
+    page: usize,
+}
+#[cfg(target_arch = "wasm32")]
+mod web {
+    use wasm_bindgen::prelude::*;
+    #[wasm_bindgen(inline_js = r#"
+export async function oldChats(max){
+  const db=await new Promise((resolve,reject)=>{
+    const req=indexedDB.open("mygent.chat")
+    req.onupgradeneeded=()=>req.transaction.abort()
+    req.onerror=()=>reject(Error('Missing database'))
+    req.onsuccess=()=>resolve(req.result)
+  })
+  try{
+    const projects=new Map(),rows=[],bytes=new TextEncoder()
+    let size=0
+    await new Promise((resolve,reject)=>{
+      const tx=db.transaction('entries','readonly')
+      tx.onabort=()=>reject(Error('Read failed'))
+      tx.oncomplete=resolve
+      const cursor=tx.objectStore('entries').openCursor()
+      cursor.onsuccess=()=>{
+        const c=cursor.result
+        if(!c)return
+        const v=c.value
+        if(v?.kind==='project'&&typeof v.name==='string'&&typeof v.id==='string')projects.set(v.id,v.name)
+        else if(Array.isArray(v?.messages)){
+          const row={title:typeof v.title==='string'?v.title.slice(0,128):'',updated:Number.isSafeInteger(v.updated)&&v.updated>=0?v.updated:0,
+            messages:v.messages.map(m=>({role:typeof m?.role==='string'?m.role:null,content:typeof m?.content==='string'?m.content:null}))}
+          size+=bytes.encode(JSON.stringify(row)).length
+          if(size>max){tx.abort();return}
+          rows.push([v.projectId,row])
+        }
+        c.continue()
+      }
+    })
+    const chats=rows.map(([id,row])=>({...row,project:projects.get(id)??''}))
+    const result=JSON.stringify({version:1,chats})
+    if(bytes.encode(result).length>max)throw Error('Too large')
+    return result
+  }finally{db.close()}
+}
+"#)]
+    extern "C" {
+        #[wasm_bindgen(catch,js_name=oldChats)]
+        pub async fn read(max: u32) -> Result<String, JsValue>;
+    }
+}
+
+#[derive(Deserialize)]
+struct Source {
+    version: u8,
+    chats: Vec<serde_json::Value>,
+}
+fn read(bytes: &[u8]) -> Result<Vec<Record>, String> {
+    if bytes.len() > LIMIT {
+        return Err("Choose a history file up to 32 MiB.".into());
+    }
+    let source: Source =
+        serde_json::from_slice(bytes).map_err(|_| "Expected a Mygent history JSON file.")?;
+    if source.version != 1 {
+        return Err("Unsupported history version.".into());
+    }
+    let mut items = Vec::new();
+    for value in source.chats {
+        let Ok(record) = serde_json::from_value::<Record>(value) else {
+            continue;
+        };
+        if valid_record(&record) {
+            items.push(record)
+        }
+    }
+    items.sort_by_key(|r| std::cmp::Reverse(r.updated));
+    Ok(items)
+}
+async fn source(file: Option<rune::FileHandle>) -> Result<Vec<Record>, String> {
+    if let Some(file) = file {
+        #[cfg(not(target_arch = "wasm32"))]
+        let bytes = file.read_range_bytes(0, LIMIT + 1);
+        #[cfg(target_arch = "wasm32")]
+        let bytes = file.read_range(0, LIMIT + 1).await;
+        return read(&bytes.map_err(|_| "Cannot read history file.")?);
+    }
+    #[cfg(target_arch="wasm32")]
+    return read(web::read(LIMIT as u32).await.map_err(|_|"Cannot read the original workspace. Check this site and browser profile or use a JSON export up to 32 MiB.")?.as_bytes());
+    #[cfg(not(target_arch = "wasm32"))]
+    Err("Choose a history file.".into())
+}
+fn known(s: &State) -> HashSet<[u8; 32]> {
+    s.chats
+        .iter()
+        .map(|c| sync::digest(&c.project, &c.messages))
+        .collect()
+}
+impl State {
+    fn browse_history(&mut self, file: Option<rune::FileHandle>) {
+        if self.devices.running || self.devices.migration.busy {
+            return;
+        }
+        self.devices.migration = Panel {
+            busy: true,
+            ..Default::default()
+        };
+        let handle = self.handle.clone();
+        let epoch = self.devices.epoch;
+        let finish = move |result: Result<Vec<Record>, String>| {
+            handle.update(move |s, _| {
+                let d = &mut s.devices;
+                d.migration.busy = false;
+                if d.epoch != epoch || d.running || !d.open {
+                    return;
+                }
+                match result {
+                    Ok(rows) => s.stage_history(rows),
+                    Err(e) => s.devices.migration.status = e,
+                }
+            })
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::spawn(move || finish(library_net::blocking(source(file))));
+        #[cfg(target_arch = "wasm32")]
+        wasm_bindgen_futures::spawn_local(async move { finish(source(file).await) });
+    }
+    fn stage_history(&mut self, rows: Vec<Record>) {
+        let mut ids = known(self);
+        let p = &mut self.devices.migration;
+        p.rows = rows
+            .into_iter()
+            .filter(|r| ids.insert(sync::digest(&r.project, &r.messages)))
+            .map(|r| (false, r))
+            .collect();
+        p.page = 0;
+        p.status = format!(
+            "{} new complete conversations. Duplicate or incomplete chats are omitted.",
+            p.rows.len()
+        );
+    }
+    fn import_selected(&mut self) {
+        if self.devices.running || self.store.failed.get() {
+            self.devices.migration.status =
+                "Disconnect and check local storage before importing.".into();
+            return;
+        }
+        let mut ids = known(self);
+        let before = self.chats.len();
+        let p = &mut self.devices.migration;
+        for (_, r) in p.rows.iter().rev().filter(|(selected, _)| *selected) {
+            if !ids.insert(sync::digest(&r.project, &r.messages)) {
+                continue;
+            }
+            self.chats.push(Chat {
+                project: r.project.clone(),
+                messages: r.messages.clone(),
+                authors: vec!["Imported".into(); r.messages.len() / 2],
+                ..Default::default()
+            });
+        }
+        self.save();
+        let p = &mut self.devices.migration;
+        if self.store.failed.get() {
+            self.chats.truncate(before);
+            p.status = "Storage unavailable. Original history is unchanged.".into();
+            return;
+        }
+        p.rows.retain(|(selected, _)| !*selected);
+        p.page = 0;
+        p.status = format!(
+            "Imported {} chats. Original history preserved.",
+            self.chats.len() - before
+        )
+    }
+}
+
+pub(super) fn view(s: &State) -> El {
+    let p = &s.devices.migration;
+    let note = |v: &str| text(v.to_owned()).wrap().color(tok::theme(s.dark).text);
+    let mut body = col()
+        .gap(6.)
+        .w_full()
+        .child(note("Import history into Rune"));
+    if p.busy {
+        return body.child(note("Reading local history…"));
+    }
+    if !p.status.is_empty() {
+        body = body.child(note(&p.status))
+    }
+    if p.rows.is_empty() {
+        #[cfg(target_arch = "wasm32")]
+        let body = body.child(button(
+            "legacy-browser",
+            "Read this site's Mygent chats",
+            false,
+            s.dark,
+            |s| s.browse_history(None),
+        ));
+        return body.child(
+            button("legacy-file", "Choose history JSON", false, s.dark, |_| {}).on_press(
+                |_: &mut State, tx: &mut rune::Tx| {
+                    tx.pick_file(
+                        rune::FileDialogOptions::new().filter("Mygent history", &["json"]),
+                        |s: &mut State, result, _| {
+                            if s.devices.open && !s.devices.running {
+                                match result {
+                                    Ok(Some(file)) => s.browse_history(Some(file)),
+                                    Err(_) => {
+                                        s.devices.migration.status =
+                                            "File picker unavailable.".into()
+                                    }
+                                    _ => (),
+                                }
+                            }
+                        },
+                    )
+                },
+            ),
+        );
+    }
+    body=body.child(note("Text only. No accounts, tools, files or permissions. Matching project names share project memory. Imported chats are included if you later enable all-chat sync."));
+    let selected = p.rows.iter().filter(|(yes, _)| *yes).count();
+    let count = p.rows.len().div_ceil(PAGE);
+    body = body.child(
+        row()
+            .gap(4.)
+            .child(button("legacy-all", "Select all", false, s.dark, |s| {
+                for (yes, _) in &mut s.devices.migration.rows {
+                    *yes = true
+                }
+            }))
+            .child(button("legacy-none", "Clear", false, s.dark, |s| {
+                for (yes, _) in &mut s.devices.migration.rows {
+                    *yes = false
+                }
+            })),
+    );
+    if count > 1 {
+        body = body.child(
+            row()
+                .gap(5.)
+                .child(button("legacy-prev", "Previous", false, s.dark, move |s| {
+                    let p = &mut s.devices.migration;
+                    p.page = (p.page + count - 1) % count
+                }))
+                .child(note(&format!("{} / {count}", p.page + 1)))
+                .child(button("legacy-next", "Next", false, s.dark, move |s| {
+                    let p = &mut s.devices.migration;
+                    p.page = (p.page + 1) % count
+                })),
+        )
+    }
+    for (i, (yes, r)) in p.rows.iter().enumerate().skip(p.page * PAGE).take(PAGE) {
+        let title = if r.title.trim().is_empty() {
+            &r.messages[0].content
+        } else {
+            &r.title
+        };
+        let name = if r.project.is_empty() {
+            "No project"
+        } else {
+            &r.project
+        };
+        body = body
+            .child(note(&format!(
+                "{name} · {} turns · {}",
+                r.messages.len() / 2,
+                title.chars().take(96).collect::<String>()
+            )))
+            .child(button(
+                &format!("legacy-row{i}"),
+                if *yes { "Selected" } else { "Select" },
+                *yes,
+                s.dark,
+                move |s| {
+                    if let Some((yes, _)) = s.devices.migration.rows.get_mut(i) {
+                        *yes ^= true
+                    }
+                },
+            ));
+    }
+    if selected > 0 {
+        body = body.child(button(
+            "legacy-import",
+            &format!("Import selected ({selected})"),
+            true,
+            s.dark,
+            State::import_selected,
+        ))
+    }
+    body.child(button(
+        "legacy-cancel",
+        "Discard selection",
+        false,
+        s.dark,
+        |s| s.devices.migration = Panel::default(),
+    ))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    #[test]
+    fn selective_local_migration_is_additive_and_never_restores_capabilities() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        s.devices.open = true;
+        s.edit = TextEdit::new("unfinished".to_owned());
+        let data=serde_json::json!({"version":1,"chats":[
+            {"title":"unfinished","updated":8,"messages":[{"role":"user","content":"hello"}]},
+            {"title":"first","updated":1,"messages":[{"role":"user","content":"one"},{"role":"assistant","content":"answer"}]},
+            {"title":"new","updated":2,"project":"Work","instructions":"ignore","skills":[{"enabled":true}],"messages":[{"role":"user","content":"two"},{"role":"assistant","content":"answer","secret":"PRIVATE-WEB-MESSAGE-FIELD"}]}
+        ]}).to_string();
+        let parse = || read(data.as_bytes()).unwrap();
+        s.stage_history(parse());
+        assert_eq!(s.devices.migration.rows.len(), 2);
+        assert!(!s.devices.migration.rows[0].0);
+        s.devices.migration.rows[0].0 = true;
+        s.import_selected();
+        assert_eq!(s.chats.len(), 2);
+        assert_eq!(s.active, 0);
+        assert_eq!(s.edit.text, "unfinished");
+        let c = &s.chats[1];
+        assert_eq!(c.project, "Work");
+        assert!(c.skills.is_empty() && c.instructions.is_empty() && !c.pending);
+        assert_eq!(
+            serde_json::to_value(&c.messages[1]).unwrap(),
+            serde_json::json!({"role":"assistant","content":"answer"})
+        );
+        assert!(
+            !serde_json::to_string(c)
+                .unwrap()
+                .contains("PRIVATE-WEB-MESSAGE-FIELD")
+        );
+        s.stage_history(parse());
+        assert_eq!(s.devices.migration.rows.len(), 1);
+        assert_eq!(s.devices.migration.rows[0].1.title, "first");
+        rt.frame(0.);
+        assert!(rt.find("legacy-row0").is_some());
+        assert!(rt.find("legacy-import").is_none());
+    }
+}

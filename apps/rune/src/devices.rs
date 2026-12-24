@@ -3,6 +3,8 @@ use super::*;
 use rune::prefs::Prefs;
 #[path = "peer_files.rs"]
 mod files;
+#[path = "history_import.rs"]
+mod migration;
 #[path = "peer_sync.rs"]
 mod sync;
 #[cfg(not(target_arch = "wasm32"))]
@@ -169,6 +171,7 @@ pub struct Devices {
     pub open: bool,
     identity: Identity,
     file: files::Transfer,
+    migration: migration::Panel,
     mirror: sync::Mirror,
     remote: String,
     names: bool,
@@ -444,6 +447,9 @@ pub fn view(s: &State) -> El {
             "Your saved name is shared after both devices confirm the pairing code.",
         ))
         .child(label(&d.status));
+    if !d.running {
+        content = content.child(migration::view(s))
+    }
     if d.ready {
         let peer = if !d.names {
             "Chat transfer only"
