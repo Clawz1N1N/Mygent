@@ -369,8 +369,13 @@ impl Vm {
                     "import{tool}from@opencode-ai/plugin"
                     | "import{tool}from@opencode-ai/plugin/tool"
                     | "import{tool}from@langchain/core/tools"
-                    | "import{tool}fromlangchain"
-                    | "import{tool}fromai" => continue,
+                    | "import{tool}fromlangchain" => continue,
+                    "import{tool}fromai"
+                    | "import{tool,jsonSchema}fromai"
+                    | "import{jsonSchema,tool}fromai" => {
+                        code.push_str(adapter("vercelAdapter"));
+                        continue;
+                    }
                     "import{tool}from@anthropic-ai/claude-agent-sdk"
                     | "import{tool,createSdkMcpServer}from@anthropic-ai/claude-agent-sdk"
                     | "import{createSdkMcpServer,tool}from@anthropic-ai/claude-agent-sdk" => {
@@ -674,6 +679,18 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
     // Charge the guest for both SDK parsing and execution. Only extend the
     // budget for isolated interpreters loading the larger SDK declarations.
     store.set_fuel(match kind {
+        "js" if src.lines().any(|line| {
+            line.trim_start().starts_with("import")
+                && matches!(
+                    line.replace([' ', '\t', ';', '"', '\''], "").as_str(),
+                    "import{tool}fromai"
+                        | "import{tool,jsonSchema}fromai"
+                        | "import{jsonSchema,tool}fromai"
+                )
+        }) =>
+        {
+            64_000_000
+        }
         "js" if src.contains("pi.registerTool")
             || src.contains("@anthropic-ai/claude-agent-sdk")
             || src.contains("@openai/agents")

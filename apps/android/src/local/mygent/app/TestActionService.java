@@ -438,6 +438,12 @@ public final class TestActionService extends AccessibilityService {
                 (plan != null && plan.step().observes())) {
             AccessibilityNodeInfo active = getRootInActiveWindow();
             boolean matches = switch (operation) {
+                case "progress" -> {
+                    var range = node.getRangeInfo();
+                    yield plan != null && range != null && plan.step().accepts(
+                            range.getMin(), range.getMax(), range.getCurrent()) &&
+                            range.getCurrent() == plan.step().value();
+                }
                 case "visible" -> true;
                 case "ready" -> {
                     android.graphics.Rect rect = new android.graphics.Rect();
@@ -470,6 +476,18 @@ public final class TestActionService extends AccessibilityService {
         boolean alreadySet = false;
         Bundle options = new Bundle();
         switch (operation) {
+            case "setProgress" -> {
+                var range = node.getRangeInfo();
+                if (plan == null || range == null || !plan.step().accepts(
+                        range.getMin(), range.getMax(), range.getCurrent()))
+                    return unavailable(FreefallPlan.UNSUPPORTED);
+                var set = AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS;
+                alreadySet = range.getCurrent() == plan.step().value();
+                if (!alreadySet && !node.getActionList().contains(set))
+                    return unavailable(FreefallPlan.UNSUPPORTED);
+                action = set.getId();
+                options.putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, plan.step().value());
+            }
             case "check", "uncheck" -> {
                 if (plan == null) return false;
                 FreefallPlan.Toggle next = plan.step().toggle(node.isCheckable(), node.isChecked(),

@@ -386,6 +386,7 @@ private struct WDAStep {
         func perform() async throws -> JSON {
             if action == "check" || action == "batch" || guestTest != nil {
                 let batch = action == "batch"
+                var stability = RunnerStability()
                 func inspect(_ item: (element: String, expect: String), checked: Bool = false) async throws -> Bool {
                     try Task.checkCancellation()
                     if !checked { try await foreground() }
@@ -395,7 +396,10 @@ private struct WDAStep {
                     if (batch || guestTest != nil) && list.count > 1 { throw LabError("Ambiguous accessibility ID. Batch stopped.") }
                     let ok: Bool
                     if item.expect == "absent" { ok = list.isEmpty }
-                    else if list.count != 1 { ok = false }
+                    else if list.count != 1 {
+                        if item.expect == "ready" { stability = RunnerStability() }
+                        ok = false
+                    }
                     else if item.expect == "unique" { ok = true }
                     else {
                         guard let ref = (list[0]["element-6066-11e4-a52e-4f735466cecf"] ?? list[0]["ELEMENT"]) as? String,
@@ -407,7 +411,20 @@ private struct WDAStep {
                             else { throw LabError("Unexpected element state.") }
                             return value
                         }
-                        if let gesture = RunnerGesture(rawValue: item.expect) {
+                        if item.expect == "ready" {
+                            if try await read("displayed"), try await read("enabled") {
+                                let frame = try await call(path + "rect")
+                                guard frame["sessionId"] as? String == id,
+                                      let rect = frame["value"] as? [String: Double],
+                                      let x = rect["x"], let y = rect["y"],
+                                      let w = rect["width"], let h = rect["height"]
+                                else { throw LabError("Missing or invalid control bounds.") }
+                                ok = stability.observe(id: ref, rect: CGRect(x: x, y: y, width: w, height: h))
+                            } else {
+                                stability = RunnerStability()
+                                ok = false
+                            }
+                        } else if let gesture = RunnerGesture(rawValue: item.expect) {
                             if try await read("displayed"), try await read("enabled") {
                                 try await foreground()
                                 // The host bundle can remain active after a guest exits.
@@ -428,9 +445,9 @@ private struct WDAStep {
                                 ok = true
                             } else { ok = false }
                         } else {
-                            let attribute = item.expect == "visible" ? "displayed" : (item.expect == "selected" ? "selected" : "enabled")
+                            let attribute = item.expect == "visible" ? "displayed" : (["selected", "unselected"].contains(item.expect) ? "selected" : "enabled")
                             let value = try await read(attribute)
-                            ok = item.expect == "disabled" ? !value : value
+                            ok = ["disabled", "unselected"].contains(item.expect) ? !value : value
                         }
                     }
                     try await foreground()
@@ -461,16 +478,19 @@ private struct WDAStep {
                 }
                 for item in checks {
                     let start = ContinuousClock.now
+                    stability = RunnerStability()
+                    let timeout: Duration = item.expect == "ready" ? .seconds(6) : .milliseconds(2500)
                     // Share the preceding foreground guard only for adjacent observations.
                     let observes = RunnerGesture(rawValue: item.expect) == nil
                     var ok = try await inspect(item, checked: !passed.isEmpty && observes)
                     var interval = 16
-                    while batch && !ok && observes && start.duration(to: .now) < .milliseconds(2500) {
+                    while batch && !ok && observes && start.duration(to: .now) < timeout {
                         try await Task.sleep(for: .milliseconds(interval))
-                        if start.duration(to: .now) >= .milliseconds(2500) { break }
+                        if start.duration(to: .now) >= timeout { break }
                         interval = min(320, interval * 2)
                         ok = try await inspect(item)
                     }
+                    if item.expect == "ready" && start.duration(to: .now) >= timeout { ok = false }
                     // A missing element can otherwise pass an "absent" assertion
                     // against the launcher after an unexpected guest termination.
                     if ok, let guestTest, guestTest.needsConfirmation(element: item.element, expect: item.expect) {

@@ -25,6 +25,7 @@ const NAME: &str = "peer.mygent.invalid";
 const LIFE: Duration = Duration::from_secs(300);
 const PREFIX: &str = "mygent-tls1.";
 // Older Rune peers do not negotiate ALPN. They continue to receive only chat archives.
+const WITH_TASKS: &[u8] = b"mygent-sync-retry-v3";
 const WITH_ACTIVITY: &[u8] = b"mygent-sync-retry-v2";
 const WITH_SYNC: &[u8] = b"mygent-sync-v1";
 const WITH_NAMES: &[u8] = b"mygent-names-v1";
@@ -76,6 +77,7 @@ fn accept(
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], identity.into())?;
     cfg.alpn_protocols = vec![
+        WITH_TASKS.to_vec(),
         WITH_ACTIVITY.to_vec(),
         reconnect::OFFER.to_vec(),
         WITH_SYNC.to_vec(),
@@ -107,6 +109,7 @@ fn connect(code: &str) -> Result<(TcpStream, Connection)> {
         .with_root_certificates(roots)
         .with_no_client_auth();
     cfg.alpn_protocols = vec![
+        WITH_TASKS.to_vec(),
         WITH_ACTIVITY.to_vec(),
         reconnect::OFFER.to_vec(),
         WITH_SYNC.to_vec(),
@@ -128,7 +131,8 @@ pub fn run(start: Start, mut commands: Receiver<Command>, report: impl Fn(Event)
         Start::Join(code) => connect(&code)?,
     };
     handshake(&mut socket, &mut tls)?;
-    let activity = tls.alpn_protocol() == Some(WITH_ACTIVITY);
+    let tasks = tls.alpn_protocol() == Some(WITH_TASKS);
+    let activity = tasks || tls.alpn_protocol() == Some(WITH_ACTIVITY);
     let peer = if activity || tls.alpn_protocol() == Some(reconnect::OFFER) {
         Some(reconnect::Peer::exchange(&mut socket, &mut tls)?)
     } else {
@@ -144,7 +148,7 @@ pub fn run(start: Start, mut commands: Receiver<Command>, report: impl Fn(Event)
         .join(" ");
     report(Event::Compare(code));
     if sync {
-        report(Event::SupportsSync { activity })
+        report(Event::SupportsSync { activity, tasks })
     }
     let mut paired = false;
     loop {

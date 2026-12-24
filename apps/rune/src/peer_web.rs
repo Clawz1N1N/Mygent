@@ -23,10 +23,12 @@ export async function launch(op,text,callback){
      status:msg=>{
        if(msg==='Channel closed')emit('closed')
        else if(current.peer?.pc?.connectionState==='disconnected'){
+         if(!current.interrupted)emit('suspend-controls')
          current.interrupted=true
          emit('notice','Network interrupted · reconnecting for up to 15 seconds…')
        }
        else if(current.peer?.ready){
+         if(current.interrupted)emit('resume-controls')
          if(current.interrupted)emit('notice','Reconnected · ML-KEM-768 + X25519')
          current.interrupted=false
          emit('ready')
@@ -36,7 +38,7 @@ export async function launch(op,text,callback){
      compare:code=>{current.code=code},
      receiveLive:packet=>{
        if(current.peer?.ready&&packet?.v===1&&packet.type==='hello'&&typeof packet.name==='string'&&packet.name.length<=40)
-         {emit('name',packet.name);if(packet.runeSync===1)emit('sync-support',packet.runeActivity===1?'yes':'no')}
+         {emit('name',packet.name);if(packet.runeSync===1)emit('sync-support',packet.runeTasks===1?'tasks':packet.runeActivity===1?'yes':'no')}
      },
      receive:archive=>{
        if(archive?.runeSync===1&&current.peer?.ready)emit('sync',JSON.stringify(archive.packet))
@@ -69,7 +71,7 @@ export async function sendfile(name,bytes){
 export async function transmit(text,name){
  const current=session
  try{
-   if(name){await current.peer.sendLive({v:1,type:'hello',name,runeSync:1,runeActivity:1,tools:[],prompts:false});return}
+   if(name){await current.peer.sendLive({v:1,type:'hello',name,runeSync:1,runeActivity:1,runeTasks:1,tools:[],prompts:false});return}
    if(!text){await current.peer.confirm();return}
    await current.peer.send(JSON.parse(text))
    if(session===current)current.callback('sent','')
@@ -135,9 +137,12 @@ impl State {
                         "in" => Event::Received(value.into_bytes()),
                         "sent" => Event::Sent,
                         "sync-support" => Event::SupportsSync {
-                            activity: value == "yes",
+                            activity: value == "yes" || value == "tasks",
+                            tasks: value == "tasks",
                         },
                         "sync" => Event::Sync(value.into_bytes()),
+                        "suspend-controls" => return s.suspend_controls(true),
+                        "resume-controls" => return s.suspend_controls(false),
                         "notice" => {
                             s.devices.status = value;
                             return;

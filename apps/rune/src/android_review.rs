@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. Use focus then focused, blur then unfocused, select then selected, or deselect then unselected on consecutive lines with the same ID. These require matching Android accessibility actions. For enabled checkable controls use check then checked or uncheck then unchecked on the same ID. This skips the click if the state already matches, otherwise clicks once and verifies the result. Never retry a failed click automatically. Use ready before tapping a control that loads asynchronously. It waits up to 10 seconds for a visible, enabled, clickable control with stable bounds in the same window. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
+pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. Use focus then focused, blur then unfocused, select then selected, or deselect then unselected on consecutive lines with the same ID. These require matching Android accessibility actions. For enabled checkable controls use check then checked or uncheck then unchecked on the same ID. This skips the click if the state already matches, otherwise clicks once and verifies the result. Never retry a failed click automatically. For sliders use setProgress ID VALUE then progress ID VALUE with the same ID and integer value in the actual range (absolute value up to 16777216). Skip the write if already correct. Use progress ID VALUE alone to observe. Use ready before tapping a control that loads asynchronously. It waits up to 10 seconds for a visible, enabled, clickable control with stable bounds in the same window. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let message = chat.messages.last()?;
@@ -27,6 +27,16 @@ fn proposal(chat: &Chat) -> Option<&str> {
     for line in plan.lines() {
         let mut fields = line.split([' ', '\t']).filter(|v| !v.is_empty());
         let (op, id) = (fields.next()?, fields.next()?);
+        let value = if matches!(op, "setProgress" | "progress") {
+            let raw = fields.next()?;
+            let n = raw.parse::<i32>().ok()?;
+            if n.unsigned_abs() > 1 << 24 || n.to_string() != raw {
+                return None;
+            }
+            Some(n)
+        } else {
+            None
+        };
         if fields.next().is_some()
             || id.len() > 80
             || id.as_bytes()[0].is_ascii_digit()
@@ -34,8 +44,9 @@ fn proposal(chat: &Chat) -> Option<&str> {
         {
             return None;
         }
-        if let Some((action, field)) = previous {
+        if let Some((action, field, expected_value)) = previous {
             let expected = match action {
+                "setProgress" => Some("progress"),
                 "fillSample" => Some("matchesSample"),
                 "check" => Some("checked"),
                 "uncheck" => Some("unchecked"),
@@ -45,17 +56,18 @@ fn proposal(chat: &Chat) -> Option<&str> {
                 "deselect" => Some("unselected"),
                 _ => None,
             };
-            if expected.is_some_and(|check| op != check || id != field) {
+            if expected.is_some_and(|check| op != check || id != field || value != expected_value) {
                 return None;
             }
         }
         need_check = match op {
-            "editable" | "focused" | "unfocused" | "unselected" | "empty" | "ready" => false,
-            "fillSample" if previous == Some(("empty", id)) => true,
-            "matchesSample" if previous == Some(("fillSample", id)) => false,
-            "check" | "uncheck" | "focus" | "blur" | "select" | "deselect" | "tap"
-            | "longPress" | "forward" | "backward" | "scrollUp" | "scrollDown" | "scrollLeft"
-            | "scrollRight"
+            "progress" | "editable" | "focused" | "unfocused" | "unselected" | "empty"
+            | "ready" => false,
+            "fillSample" if previous == Some(("empty", id, None)) => true,
+            "matchesSample" if previous == Some(("fillSample", id, None)) => false,
+            "setProgress" | "check" | "uncheck" | "focus" | "blur" | "select" | "deselect"
+            | "tap" | "longPress" | "forward" | "backward" | "scrollUp" | "scrollDown"
+            | "scrollLeft" | "scrollRight"
                 if !need_check =>
             {
                 true
@@ -64,7 +76,7 @@ fn proposal(chat: &Chat) -> Option<&str> {
             "gone" if seen.contains(id) => false,
             _ => return None,
         };
-        previous = Some((op, id));
+        previous = Some((op, id, value));
         seen.insert(id);
         count += 1;
     }
@@ -260,6 +272,12 @@ fn reviewed_android_steps() {
         "empty field\nfillSample field\nvisible field",
         "visible field\nmatchesSample field",
         "focus x\nfocused y",
+        "setProgress x 8\nprogress x 9",
+        "setProgress x 8\nprogress y 8",
+        "visible x\nprogress x 16777217",
+        "visible x\nprogress x -2147483648",
+        "visible x\nprogress x 08",
+        "visible x\nprogress x +1",
         "check x\nchecked y",
         "check x\nunchecked x",
         "uncheck x\nchecked x",
@@ -279,7 +297,7 @@ fn reviewed_android_steps() {
         }];
         assert!(proposal(&c).is_none());
     }
-    let script = "check flag\nchecked flag\nuncheck flag\nunchecked flag\nselect tab\nselected tab\ndeselect tab\nunselected tab\nfocus field\nfocused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nblur field\nunfocused field\nscrollDown list\r\nready login\r\ntap login\r\ngone login";
+    let script = "setProgress slider -20\nprogress slider -20\ncheck flag\nchecked flag\nuncheck flag\nunchecked flag\nselect tab\nselected tab\ndeselect tab\nunselected tab\nfocus field\nfocused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nblur field\nunfocused field\nscrollDown list\r\nready login\r\ntap login\r\ngone login";
     c.messages[0].content = format!("Review\r\n```mygent-android\r\n{script}\r\n```");
     assert_eq!(proposal(&c), Some(script));
     c.pending = true;

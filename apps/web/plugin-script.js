@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
+import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -56,7 +56,8 @@ async function javascript(module,source,input,validate){
       langchain=true
       return langchainAdapter
     }
-    if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain|ai)$/.test(key))return ''
+    if(/^import\{(?:tool|tool,jsonSchema|jsonSchema,tool)\}fromai$/.test(key))return vercelAdapter
+    if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain)$/.test(key))return ''
     if(/^import\{(?:tool|tool,createSdkMcpServer|createSdkMcpServer,tool)\}from@anthropic-ai\/claude-agent-sdk$/.test(key))
       return 'const __mgClaudeServerRequired='+key.includes('createSdkMcpServer')+';'+claudeJsAdapter
     if(/^import\{(?:Agent,tool|tool,Agent|tool)\}from@openai\/agents(?:-core)?$/.test(key))

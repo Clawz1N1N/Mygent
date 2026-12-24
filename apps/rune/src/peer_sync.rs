@@ -3,6 +3,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+#[path = "peer_tasks.rs"]
+pub(super) mod tasks;
 type Fingerprint = [u8; 32];
 #[derive(Default, Serialize, Deserialize, Clone, Copy)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +22,8 @@ struct Selection {
     agents: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     activity: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    controls: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +128,11 @@ enum Packet {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activity: Option<Activity>,
     },
+    Task {
+        from: u32,
+        to: u32,
+        request: tasks::Command,
+    },
     Saved {
         seq: u64,
     },
@@ -132,6 +141,9 @@ enum Packet {
 pub(super) struct Mirror {
     pub available: bool,
     pub can_report: bool,
+    pub can_control: bool,
+    suspended: bool,
+    tasks: tasks::Panel,
     pub inviter: bool,
     last: Option<Activity>,
     peer: Option<Activity>,
@@ -174,6 +186,7 @@ impl Mirror {
         self.local.browser && self.remote.browser
     }
     fn reset(&mut self) {
+        self.tasks.reset();
         self.last = None;
         self.peer = None;
         self.pending = None;
@@ -247,10 +260,12 @@ fn merge(chats: &mut Vec<Chat>, incoming: Chat) -> bool {
 
 impl State {
     pub(crate) fn sync_after_save(&mut self) {
-        if !self.devices.ready
-            || !self.devices.mirror.available
-            || self.devices.mirror.pending.is_some()
-        {
+        if !self.devices.ready || !self.devices.mirror.available {
+            return;
+        }
+        // Control tickets do not depend on a history write being acknowledged.
+        self.refresh_peer_tasks();
+        if !self.devices.ready || self.devices.mirror.pending.is_some() {
             return;
         }
         let display = Display::read(self);
@@ -402,11 +417,15 @@ impl State {
             return;
         }
         let m = &mut self.devices.mirror;
-        if scope == "activity" && !m.can_report {
+        if (scope == "activity" && !m.can_report)
+            || (scope == "controls" && (!m.can_control || m.suspended))
+        {
             return;
         }
         m.local.generation += 1;
-        if scope == "activity" {
+        if scope == "controls" {
+            m.local.controls ^= true
+        } else if scope == "activity" {
             m.local.activity ^= true
         } else if scope == "agents" {
             m.local.agents ^= true
@@ -426,6 +445,25 @@ impl State {
         self.send_sync(Packet::Select { scope });
         self.sync_after_save();
     }
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(super) fn suspend_controls(&mut self, suspended: bool) {
+        let m = &mut self.devices.mirror;
+        if m.suspended == suspended || !m.can_control {
+            return;
+        }
+        m.suspended = suspended;
+        if suspended {
+            if m.local.controls {
+                m.local.controls = false;
+                m.local.generation += 1;
+                m.reset();
+            }
+        } else if m.local.generation > 0 {
+            let scope = m.local;
+            self.send_sync(Packet::Select { scope });
+            self.sync_after_save();
+        }
+    }
     pub(super) fn peer_event(&mut self, event: Event) {
         #[cfg(not(target_arch = "wasm32"))]
         if matches!(event, Event::Restored(_)) {
@@ -436,10 +474,12 @@ impl State {
             // Discard old acknowledgements and remote grants. Each side
             // advertises its current local selection again on the new wire.
             let m = &mut self.devices.mirror;
-            let scope = m.local;
+            let mut scope = m.local;
+            scope.controls = false;
             *m = Mirror {
                 available: true,
                 can_report: m.can_report,
+                can_control: m.can_control,
                 inviter: m.inviter,
                 local: scope,
                 ..Default::default()
@@ -477,6 +517,11 @@ impl State {
                 m.remote = scope;
                 m.reset();
                 self.sync_after_save();
+            }
+            Packet::Task { from, to, request } => {
+                if m.controls() && from == m.remote.generation && to == m.local.generation {
+                    self.receive_peer_task(request)?;
+                }
             }
             Packet::Saved { seq } => {
                 if m.pending == Some(seq) {
@@ -610,6 +655,9 @@ pub(super) fn view(s: &State) -> El {
         .child(label("Enable matching options on both devices. Completed chats include project names and private messages. Browser sync shares full saved URLs, search engine, bookmark bar and theme. Deletions stay local."))
         .child(button("sync-chats",if m.local.chats{"Stop chat sync"}else{"Sync all chats"},m.local.chats,s.dark,|s|s.toggle_sync(false)))
         .child(button("sync-browser",if m.local.browser{"Stop browser sync"}else{"Sync bookmarks & appearance"},m.local.browser,s.dark,|s|s.toggle_sync(true)));
+    if m.can_control {
+        body = body.child(tasks::view(s))
+    }
     if m.can_report {
         body=body.child(label("Live activity shares only counts of active chats, workers and pending reviews with another compatible Rune client."))
         .child(button("sync-activity",if m.local.activity{"Stop sharing activity"}else{"Share live activity"},m.local.activity,s.dark,|s|s.toggle_scope("activity")));
@@ -728,15 +776,23 @@ mod tests {
         }
         chat.authors.push("Personal model".into());
     }
-    fn connected(s: &mut State, leader: bool) -> Receiver<Command> {
+    pub(super) fn connected(s: &mut State, leader: bool) -> Receiver<Command> {
         let (tx, rx) = mpsc::sync_channel(8);
         s.devices.tx = Some(tx);
         s.devices.ready = true;
         s.devices.mirror.inviter = leader;
-        s.peer_event(Event::SupportsSync { activity: true });
+        s.peer_event(Event::SupportsSync {
+            activity: true,
+            tasks: true,
+        });
         rx
     }
-    fn drain(a: &mut State, b: &mut State, ar: &Receiver<Command>, br: &Receiver<Command>) {
+    pub(super) fn drain(
+        a: &mut State,
+        b: &mut State,
+        ar: &Receiver<Command>,
+        br: &Receiver<Command>,
+    ) {
         for _ in 0..32 {
             let mut progress = false;
             if let Ok(Command::Sync(data)) = ar.try_recv() {
@@ -783,7 +839,10 @@ mod tests {
         let mut x = app().headless_runtime((375., 812.), rune::Env::default());
         let a = &mut x.state;
         let ar = connected(a, true);
-        a.peer_event(Event::SupportsSync { activity: false });
+        a.peer_event(Event::SupportsSync {
+            activity: false,
+            tasks: false,
+        });
         a.toggle_scope("activity");
         assert!(ar.try_recv().is_err());
         a.toggle_scope("chats");

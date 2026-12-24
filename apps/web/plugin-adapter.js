@@ -94,6 +94,69 @@ async function __mgInvoke(arg,pi,factories=[]){
   return cmd.execute(args)
 }
 `
+// Vercel AI SDK declarative JSON Schema subset. Reject unimplemented keywords,
+// callback validators and tools requiring a provider, runtime context or approval.
+export const vercelAdapter=String.raw`
+function __mgAIFields(o,keys){
+  if(!__mgRecord(o)||Object.keys(o).some(k=>!keys.includes(k)))throw Error("Unsupported AI SDK option")
+}
+function jsonSchema(s){
+  if(arguments.length!==1||!__mgRecord(s))throw Error("Unsupported validator")
+  const z=__mgTool.schema
+  const keys=["type","description","title","enum"]
+  let field
+  switch(s.type){
+    case "object":{
+      keys.push("properties","required","additionalProperties")
+      const props=s.properties??{},required=s.required??[]
+      if(!__mgRecord(props)||!Array.isArray(required)||required.some(k=>typeof k!=="string"||!Object.hasOwn(props,k))||
+         ("additionalProperties" in s&&typeof s.additionalProperties!=="boolean"))throw Error("Invalid object schema")
+      const fields=Object.entries(props).map(([k,v])=>[k,jsonSchema(v)])
+      field=__mgField(v=>{
+        if(!__mgRecord(v)||required.some(k=>!Object.hasOwn(v,k))||
+           s.additionalProperties===false&&Object.keys(v).some(k=>!Object.hasOwn(props,k)))throw Error("Invalid object")
+        for(const [k,f] of fields)if(Object.hasOwn(v,k))f.parse(v[k])
+        return v
+      })
+      break
+    }
+    case "array":keys.push("items");field=z.array(jsonSchema(s.items));break
+    case "string":field=z.string();break
+    case "integer":field=z.number().int();break
+    case "number":field=z.number();break
+    case "boolean":field=z.boolean();break
+    case "null":field=z.literal(null);break
+    default:throw Error("Unsupported schema type")
+  }
+  const numeric=s.type==="integer"||s.type==="number"
+  if(numeric||s.type==="array"||s.type==="string"){
+    const pair=numeric?["minimum","maximum"]:s.type==="array"?["minItems","maxItems"]:["minLength","maxLength"]
+    const size=v=>numeric?v:s.type==="string"?Array.from(v).length:v.length
+    keys.push(...pair)
+    for(const k of pair)if(k in s&&(!Number.isFinite(s[k])||!numeric&&(!Number.isInteger(s[k])||s[k]<0)))throw Error("Invalid bound")
+    const [min,max]=pair
+    if(min in s)field=field.refine(v=>size(v)>=s[min])
+    if(max in s)field=field.refine(v=>size(v)<=s[max])
+  }
+  __mgAIFields(s,keys)
+  if("enum" in s){
+    if(!Array.isArray(s.enum)||s.enum.some(v=>v!==null&&typeof v==="object"))throw Error("Unsupported enum")
+    field=field.refine(v=>s.enum.includes(v))
+  }
+  return field
+}
+tool=spec=>{
+  __mgAIFields(spec,["description","title","inputSchema","parameters","outputSchema","execute"])
+  const input=spec.inputSchema??spec.parameters
+  if(typeof input?.parse!=="function"||typeof spec.execute!=="function"||spec.execute.length>1||
+     ("outputSchema" in spec&&typeof spec.outputSchema?.parse!=="function"))throw Error("Unsupported AI SDK tool")
+  return {async execute(args){
+    const result=await spec.execute(input.parse(args))
+    const out=spec.outputSchema?spec.outputSchema.parse(result):result
+    return typeof out==="string"?out:JSON.stringify(out)
+  }}
+}
+`
 export const piAdapter=String.raw`
 function __mgBounds(field,options={},min,max){
   for(const [key,value] of Object.entries(options)){

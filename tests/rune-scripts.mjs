@@ -65,6 +65,14 @@ export const Hooks: Plugin = async () => ({event:async()=>{},tool:{echo:tool({ar
         }
       }
       await assert.rejects(run('py','import fastmcp as sdk\nm=sdk.FastMCP(auth=True)\n@m.tool()\ndef echo(): return 1','{}'))
+      const ai="import {jsonSchema,tool} from 'ai'\n"
+      const count=ai+"export default tool({inputSchema:jsonSchema({type:'object',properties:{ids:{type:'array',items:{type:'integer'}}},required:['ids'],additionalProperties:false}),execute:({ids})=>ids.length})"
+      assert.equal(await run('js',count,'{"ids":[1,2]}'),'2')
+      for(const input of ['{}','{"ids":[],"extra":1}','{"ids":[1,"2"]}'])
+        await assert.rejects(run('js',count,input))
+      for(const option of ['needsApproval:true','onInputAvailable:()=>{}',"outputSchema:jsonSchema({type:'string'})"])
+        await assert.rejects(run('js',count.replace('execute:',option+',execute:'),'{"ids":[]}'))
+      await assert.rejects(run('js',count.replace("type:'integer'","type:'integer',multipleOf:2"),'{"ids":[1]}'))
       const strands='from strands import tool\n@tool(name="echo",description="Read back")\ndef echo(value): return value'
       assert.equal(await run('py',strands,'{"value":"ok"}'),'ok')
       await assert.rejects(run('py',strands.replace('name="echo"','context=True'),'{"value":"no"}'))

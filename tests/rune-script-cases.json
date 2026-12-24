@@ -1,5 +1,24 @@
 [
   {
+    "lang": "js",
+    "file": "invoice.js",
+    "source": "import {tool, jsonSchema} from 'ai'\nconst item={type:'integer',minimum:1,maximum:20}\nexport const invoice=tool({\n  description:'Count items',\n  inputSchema:jsonSchema({type:'object',properties:{unit:{type:'string',enum:['pc','kg']},items:{type:'array',items:item,minItems:1}},required:['items'],additionalProperties:false}),\n  outputSchema:jsonSchema({type:'integer'}),\n  execute:async({items})=>items.reduce((a,b)=>a+b,0)\n})",
+    "params": {
+      "items": [
+        5,
+        6
+      ],
+      "unit": "pc"
+    },
+    "bad": {
+      "items": [
+        6,
+        2.3
+      ]
+    },
+    "out": "11"
+  },
+  {
     "lang": "py",
     "file": "agent_alias.py",
     "source": "from agents.tool import (\n function_tool as expose,\n)\n@expose\ndef twice(n): return n*2",

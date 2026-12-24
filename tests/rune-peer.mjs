@@ -44,13 +44,18 @@ test('Rune web bridge pairs two isolated clients and transfers a chat only after
     await a.waitForFunction(()=>events.name==='Tablet')
     assert.equal(await a.evaluate(()=>'in' in events),false)
     for(const p of [a,b])await p.waitForFunction(()=>'sync-support' in events)
-    for(const p of [a,b])assert.equal(await p.evaluate(()=>events['sync-support']),'yes')
+    for(const p of [a,b])assert.equal(await p.evaluate(()=>events['sync-support']),'tasks')
     const activity={op:'Changes',from:1,to:1,seq:1,chats:[],browser:null,
       activity:{turns:2,reviewing:1,running:4,finished:2,total:6}}
     await a.evaluate(data=>api.synchronize(JSON.stringify(data)),activity)
     await b.waitForFunction(()=>events.sync)
     assert.deepEqual(await b.evaluate(()=>JSON.parse(events.sync)),activity)
     await b.evaluate(()=>{delete events.sync})
+    const stop={op:'Task',from:1,to:1,request:{kind:'Stop',ticket:{chat:2,id:9}}}
+    await b.evaluate(data=>api.synchronize(JSON.stringify(data)),stop)
+    await a.waitForFunction(()=>events.sync)
+    assert.deepEqual(await a.evaluate(()=>JSON.parse(events.sync)),stop)
+    await a.evaluate(()=>{delete events.sync})
     const notices=await a.evaluate(()=>{
       Object.defineProperty(connection,'connectionState',{value:'disconnected',configurable:true})
       connection.onconnectionstatechange()
@@ -59,6 +64,7 @@ test('Rune web bridge pairs two isolated clients and transfers a chat only after
       connection.onconnectionstatechange()
       return [down,events.notice]
     })
+    assert.deepEqual(await a.evaluate(()=>['suspend-controls','resume-controls'].map(key=>key in events)),[true,true])
     assert.match(notices[0],/interrupted/)
     assert.match(notices[1],/Reconnected/)
     const deltas=[{data:'α'.repeat(512000)},{data:'β'.repeat(1024000)}]

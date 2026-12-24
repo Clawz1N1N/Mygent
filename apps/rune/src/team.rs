@@ -567,14 +567,16 @@ impl Batch {
 impl State {
     // Chat indices may be reused after a stop, deletion or restore. A late
     // callback must never mutate a new turn or promote one of its accounts.
-    fn current_turn(&self, i: usize, turn: &super::budget::Pause) -> bool {
+    pub(super) fn current_turn(&self, i: usize, turn: &super::budget::Pause) -> bool {
         self.chats
             .get(i)
             .is_some_and(|c| c.pending && c.pause.same_turn(turn))
     }
 
     pub(super) fn cancel_turn(&mut self) {
-        let i = self.active;
+        self.cancel_index(self.active, "Stopped by user.")
+    }
+    pub(super) fn cancel_index(&mut self, i: usize, reason: &str) {
         let c = &mut self.chats[i];
         if !c.pending {
             return;
@@ -583,7 +585,7 @@ impl State {
         c.pause = Default::default();
         c.offer = None;
         c.batch = None;
-        self.receive(i, Ok("Stopped by user. In-flight provider requests may still be billed. Late results will be discarded.".into()));
+        self.receive(i, Ok(format!("{reason} In-flight provider requests may still be billed. Late results will be discarded.")));
         self.pump(i + 1);
     }
 

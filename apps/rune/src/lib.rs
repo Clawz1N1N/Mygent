@@ -814,6 +814,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .on_press(|s: &mut State| s.devices.open = true),
         );
     }
+    if let Some(actions) = devices::stops(s) {
+        body = body.child(actions)
+    }
     if let Some(wait) = budget::paused(s) {
         body = body.child(wait)
     }

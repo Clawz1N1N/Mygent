@@ -20,6 +20,22 @@ public final class FreefallPlanTest {
         for (String text : new String[]{null, "", "tap ok", "tap a\ntap b\nenabled c", "enabled a\ntap b",
                 "tap a\nenabled A:b", "tap a\ntext b", "tap x\n\nenabled y", "enabled a\n".repeat(2000),
                 "enabled a\nenabled " + "a".repeat(81)}) invalid(text);
+        for (String x : new String[]{"1.5", "NaN", "01", "-0", "+1", "16777217", "-16777217", "5 6"})
+            invalid("visible a\nprogress a " + x);
+        invalid("setProgress a 8\nprogress b 8");
+        invalid("setProgress a 8\nprogress a 7");
+        invalid("setProgress a 8\nvisible a");
+        invalid("setProgress a\nprogress a 8");
+        FreefallPlan slider = new FreefallPlan("setProgress a -5\nprogress a -5");
+        check(slider.review().equals("\nsetProgress a -5\nprogress a -5"));
+        check(slider.step().accepts(-10, 0, -1));
+        check(!slider.step().accepts(0, 10, 5));
+        check(!slider.step().accepts(-10, Float.POSITIVE_INFINITY, 0));
+        check(!slider.step().accepts(-10, 0, Float.NaN));
+        slider.begin(0);
+        check(slider.observe(true, 5, 1) > 0);
+        check(slider.step().observes() && slider.observe(false, 21, 1) > 0);
+        check(slider.observe(true, 60, 1) == 0);
         for (String direction : new String[]{"scrollUp","scrollDown","scrollLeft","scrollRight"}) {
             String step = direction+" list";
             invalid(step);

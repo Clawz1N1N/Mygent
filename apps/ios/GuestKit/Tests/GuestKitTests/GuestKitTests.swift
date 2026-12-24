@@ -5,6 +5,27 @@ import ZIPFoundation
 
 final class GuestKitTests: XCTestCase {
     @available(macOS 13, iOS 16, *)
+    func testRunnerReadiness() {
+        for state in ["unselected", "ready"] {
+            XCTAssertTrue(RunnerGesture.allowed(state, next: nil, batch: true))
+            XCTAssertTrue(RunnerGesture.allowed("tap", next: state, batch: true))
+            XCTAssertFalse(RunnerGesture.allowed(state, next: nil, batch: false))
+        }
+        var watch = RunnerStability()
+        let rect = CGRect(x: 5, y: 6, width: 24, height: 24)
+        let moved = rect.offsetBy(dx: 1, dy: 0)
+        let start = ContinuousClock.now
+        XCTAssertFalse(watch.observe(id: "control", rect: rect, at: start))
+        XCTAssertFalse(watch.observe(id: "control", rect: rect, at: start + .milliseconds(95)))
+        XCTAssertTrue(watch.observe(id: "control", rect: rect, at: start + .milliseconds(96)))
+        XCTAssertFalse(watch.observe(id: "control", rect: moved, at: start + .milliseconds(120)))
+        XCTAssertFalse(watch.observe(id: "new", rect: moved, at: start + .milliseconds(240)))
+        XCTAssertFalse(watch.observe(id: "new", rect: .zero, at: start + .milliseconds(340)))
+        XCTAssertFalse(watch.observe(id: "new", rect: moved, at: start + .milliseconds(460)))
+        XCTAssertTrue(watch.observe(id: "new", rect: moved, at: start + .milliseconds(600)))
+    }
+
+    @available(macOS 13, iOS 16, *)
     func testRunnerDeadline() async throws {
         let immediate = try await RunnerDeadline.run(until: .now + .seconds(5)) { 42 }
         XCTAssertEqual(immediate, 42)

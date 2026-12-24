@@ -111,6 +111,7 @@ enum Event {
     Sync(Vec<u8>),
     SupportsSync {
         activity: bool,
+        tasks: bool,
     },
     Offer(String),
     Compare(String),
@@ -123,6 +124,9 @@ enum Event {
     Closed,
 }
 // Labels are display-only. Never derive a device identity or permission from one.
+pub(super) fn stops(s: &State) -> Option<El> {
+    sync::tasks::stops(s)
+}
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name == name.trim()
@@ -185,7 +189,7 @@ pub struct Devices {
 }
 impl Devices {
     pub(crate) fn has_incoming(&self) -> bool {
-        !self.incoming.is_empty() || self.file.pending()
+        !self.incoming.is_empty() || self.file.pending() || self.mirror.has_draft()
     }
     pub(crate) fn paired(&self) -> bool {
         self.ready && self.approved
@@ -249,7 +253,8 @@ impl Devices {
                     self.event(Event::Ready { names: true });
                 }
             }
-            Event::SupportsSync { activity } => {
+            Event::SupportsSync { activity, tasks } => {
+                self.mirror.can_control = tasks;
                 self.mirror.available = true;
                 self.mirror.can_report = activity;
             }
@@ -615,7 +620,10 @@ mod tests {
         for endpoint in [&ar, &br] {
             assert!(matches!(
                 next(endpoint),
-                Event::SupportsSync { activity: true }
+                Event::SupportsSync {
+                    activity: true,
+                    tasks: true
+                }
             ));
         }
         a.send(Command::Confirm).unwrap();
@@ -691,7 +699,10 @@ mod tests {
             assert!(matches!(next(events), Event::Compare(_)));
             assert!(matches!(
                 next(events),
-                Event::SupportsSync { activity: true }
+                Event::SupportsSync {
+                    activity: true,
+                    tasks: true
+                }
             ));
         }
         for sender in [&a, &b] {

@@ -72,6 +72,28 @@ public struct GuestLaunch: Equatable, Sendable {
     }
 }
 
+/// Require independent WDA observations rather than a fixed sleep before input.
+/// A hidden, disabled, missing or moved target restarts the settling interval.
+@available(macOS 13, iOS 16, *)
+public struct RunnerStability {
+    private var previous: (id: String, rect: CGRect, since: ContinuousClock.Instant)?
+
+    public init() {}
+
+    public mutating func observe(id: String, rect: CGRect, at now: ContinuousClock.Instant = .now) -> Bool {
+        guard !id.isEmpty, rect.size.width > 0, rect.size.height > 0, !rect.isInfinite,
+              rect.origin.x.isFinite, rect.origin.y.isFinite, rect.width.isFinite, rect.height.isFinite else {
+            previous = nil
+            return false
+        }
+        guard let old = previous, old.id == id, old.rect == rect else {
+            previous = (id, rect, now)
+            return false
+        }
+        return old.since.duration(to: now) >= .milliseconds(96)
+    }
+}
+
 /// Element-scoped actions can only run once, followed by an observation.
 public enum RunnerGesture: String, Sendable, CaseIterable {
     case tap, swipeUp, swipeDown, swipeLeft, swipeRight
@@ -83,8 +105,9 @@ public enum RunnerGesture: String, Sendable, CaseIterable {
     public static func allowed(_ operation: String, next: String?, batch: Bool) -> Bool {
         let states = ["unique", "visible", "enabled", "disabled", "selected", "absent"]
         if states.contains(operation) { return true }
+        if batch && ["ready", "unselected"].contains(operation) { return true }
         guard batch, Self(rawValue: operation) != nil, let next else { return false }
-        return states.contains(next)
+        return states.contains(next) || ["ready", "unselected"].contains(next)
     }
 }
 
