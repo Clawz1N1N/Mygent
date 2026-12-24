@@ -40,7 +40,7 @@ public struct GuestLaunch: Equatable, Sendable {
     public init?(name: String, container: String = "") {
         func valid(_ value: String) -> Bool {
             value.utf8.count <= 128 && !value.contains("..") &&
-                value.range(of: #"\A[A-Za-z0-9_][A-Za-z0-9_ .-]*\z"#, options: .regularExpression) != nil
+                value.range(of: #"\A[\p{L}\p{Nd}_][\p{L}\p{M}\p{Nd}_ .-]*\z"#, options: .regularExpression) != nil
         }
         guard valid(name), name.hasSuffix(".app"), container.isEmpty || valid(container) else { return nil }
         self.name = name
@@ -48,7 +48,10 @@ public struct GuestLaunch: Equatable, Sendable {
     }
 
     public init?(link: String) {
-        guard link.utf8.count <= 1024, let parts = URLComponents(string: link),
+        guard link.utf8.count <= 1024, !link.contains("+"),
+              link.hasPrefix("livecontainer://livecontainer-launch?"),
+              link.rangeOfCharacter(from: .controlCharacters) == nil,
+              let parts = URLComponents(string: link),
               parts.scheme == "livecontainer", parts.host == "livecontainer-launch",
               parts.user == nil, parts.password == nil, parts.port == nil,
               parts.path.isEmpty, parts.fragment == nil, let items = parts.queryItems else { return nil }

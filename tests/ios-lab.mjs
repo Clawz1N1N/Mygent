@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {runner,serve} from '../apps/ios/lab.mjs'
-import {guestFromLink,localGuest} from '../apps/web/ios-lab.js'
+import {guestFromLink,localGuest,readGuestShortcuts} from '../apps/web/ios-lab.js'
 
 const bundleId='local.mygent.app',origin='http://127.0.0.1:17350'
 
@@ -73,16 +73,35 @@ function fixture(){
   return {state,calls,send,run:runner(bundleId,send)}
 }
 
+test('Guest shortcut updates preserve other containers and reject stale or partial snapshots',()=>{
+  let data=null
+  const store={getItem:()=>data,setItem:(_,value)=>{data=value}}
+  const initial=readGuestShortcuts(store)
+  const entries=Array.from({length:80},(_,i)=>localGuest('Тест.app','Робота '+i))
+  const current=initial.commit(entries)
+  assert.deepEqual(current.saved,entries)
+  assert.throws(()=>initial.commit([]),/changed/)
+  assert.deepEqual(current.commit(entries.slice(1)).saved,entries.slice(1))
+  data=JSON.stringify([null,...entries])
+  const damaged=readGuestShortcuts(store)
+  assert.deepEqual(damaged.saved,entries)
+  assert.throws(()=>damaged.commit([]),/Unreadable/)
+  assert.equal(JSON.parse(data).length,81)
+})
+
 test('only accepts typed LiveContainer launch links without URL forwarding',()=>{
   assert.deepEqual(localGuest('My Test.app','Guest 1'),{name:'My Test.app',container:'Guest 1'})
-  for(const bad of ['../bad.app','Folder/Test.app','Demo.app&open-url=http://example.org','Demo.app?cmd=1'])
+  const multi={name:'Застосунок 1.app',container:'仕事用'}
+  assert.deepEqual(localGuest(multi.name,multi.container),multi)
+  assert.deepEqual(localGuest('名'.repeat(41)+'.app').name,'名'.repeat(41)+'.app')
+  for(const bad of ['名'.repeat(42)+'.app','Фото\u202e.app','A+B.app','A\n.app','../bad.app','Folder/Test.app','Demo.app&open-url=http://example.org','Demo.app?cmd=1'])
     assert.throws(()=>localGuest(bad))
   assert.throws(()=>localGuest('A.app','../folder'))
   const base='livecontainer://livecontainer-launch?bundle-name=My%20Test.app'
   assert.deepEqual(guestFromLink(base),{name:'My Test.app',container:''})
   assert.deepEqual(guestFromLink(base+'&container-folder-name=A_1'),{name:'My Test.app',container:'A_1'})
   for(const url of [base.replace('launch','install'),base+'&open-url=b',base+'&container-folder-name=..%2Fguest',
-    base+'&bundle-name=B.app',base+'#x',base.replace('My','..%2FMy'),base.replace('livecontainer:','https:')]){
+    base+'&bundle-name=B.app',base+'#',base+'#x',base.replace('%20','+'),base.replace('My','..%2FMy'),base.replace('livecontainer:','https:')]){
     assert.throws(()=>guestFromLink(url))
   }
 })

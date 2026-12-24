@@ -215,6 +215,16 @@ final class GuestKitTests: XCTestCase {
         } catch GuestError.staleShortcut {}
     }
 
+    func testMultilingualGuestRoundTrip() throws {
+        let guest = try XCTUnwrap(GuestLaunch(name: "Застосунок 1.app", container: "仕事用"))
+        let link = try XCTUnwrap(guest.url?.absoluteString)
+        XCTAssertEqual(GuestLaunch(link: link), guest)
+        XCTAssertNil(GuestLaunch(link: link.replacingOccurrences(of: "%20", with: "+")))
+        XCTAssertNotNil(GuestLaunch(name: String(repeating: "名", count: 41) + ".app"))
+        XCTAssertNil(GuestLaunch(name: String(repeating: "名", count: 42) + ".app"))
+        XCTAssertNil(GuestLaunch(name: "Фото\u{202e}.app"))
+    }
+
     func testLiveContainerLinkStaysWithItsOwnProfile() async throws {
         let dir = try scratch()
         let root = dir.appendingPathComponent("library")
