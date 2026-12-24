@@ -20,3 +20,15 @@ test('Rune never follows renamed plugin repositories or redirects MCP requests',
   assert.equal(calls[1].redirect,'error')
   assert.equal(calls[1].credentials,'omit')
 })
+
+test('Rune forwards quota timing without replaying requests or exposing error bodies',async t=>{
+  const fetch=t.mock.method(globalThis,'fetch',async ()=>new Response('private response',{
+    status:429,headers:{'Retry-After':'21','X-RateLimit-Remaining':'0','X-RateLimit-Reset':'2345678901'}
+  }))
+  await assert.rejects(libraryRequest('https://example.org/mcp','{"id":1}','','',1024),e=>{
+    const fields=JSON.parse(e)
+    assert.deepEqual(fields.slice(0,4),[429,'21','2345678901','0'])
+    return fields.length===5 && Number.isSafeInteger(fields[4])
+  })
+  assert.equal(fetch.mock.callCount(),1)
+})

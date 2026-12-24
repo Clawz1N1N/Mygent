@@ -22,10 +22,26 @@ pub type Result<T> = std::result::Result<T, String>;
 const MAX: u64 = 1024 * 1024;
 type Reply = (String, String);
 
+fn http_error(code: u16, retry: &str, reset: &str, remaining: &str, now: u64) -> String {
+    if matches!(code, 403 | 429) {
+        let seconds = retry.parse::<u64>().ok().filter(|n| *n > 0).or_else(|| {
+            if remaining != "0" {
+                return None;
+            }
+            reset.parse::<u64>().ok()?.checked_sub(now)
+        });
+        if let Some(n @ 1..=86400) = seconds {
+            return format!("HTTP {code} · Retry in {n} seconds.");
+        }
+    }
+    format!("HTTP {code}")
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Result<Reply> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .max_redirects(0)
+        .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(18)))
         .build()
         .into();
@@ -53,7 +69,24 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
         return Err("GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged.".into());
     }
     if !response.status().is_success() {
-        return Err("Unexpected HTTP response.".into());
+        let h = |key: &str| {
+            response
+                .headers()
+                .get(key)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        return Err(http_error(
+            response.status().as_u16(),
+            h("retry-after"),
+            h("x-ratelimit-reset"),
+            h("x-ratelimit-remaining"),
+            now,
+        ));
     }
     let id = response
         .headers()
@@ -114,7 +147,7 @@ export async function libraryRequest(url,body,sid,version,max){
  const github=!body&&url.startsWith('https://api.github.com/repos/')
  const res=await fetch(url,{method:body?'POST':'GET',body:body||undefined,headers,redirect:github?'manual':'error',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(18000)})
  if(github&&(res.type==='opaqueredirect'||(res.status>=300&&res.status<400)))throw 'repository-redirect'
- if(!res.ok)throw Error('HTTP '+res.status)
+ if(!res.ok)throw JSON.stringify([res.status,...['retry-after','x-ratelimit-reset','x-ratelimit-remaining'].map(k=>res.headers.get(k)||''),Math.floor(Date.now()/1000)])
  const chunks=[],reader=res.body?.getReader()
  const id=body?JSON.parse(body).id:null
  const decoder=Number.isSafeInteger(id)&&/^text\/event-stream(?:;|\s|$)/i.test(res.headers.get('content-type')||'')?new TextDecoder():null
@@ -161,8 +194,10 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
     let response = library_request(url, &body, sid, version, limit(url) as u32)
         .await
         .map_err(|e| if e.as_string().as_deref()==Some("repository-redirect"){
-            "GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged."
-        }else{"Request blocked or unavailable. Check CORS and connection."})?;
+            "GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged.".into()
+        }else if let Ok((code,retry,reset,left,now)) = serde_json::from_str::<(u16,String,String,String,u64)>(&e.as_string().unwrap_or_default()) {
+            http_error(code,&retry,&reset,&left,now)
+        }else{"Request blocked or unavailable. Check CORS and connection.".into()})?;
     serde_json::from_str(&response).map_err(|_| "Invalid response.".into())
 }
 
@@ -597,6 +632,28 @@ impl Server {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn quota_guidance_requires_a_real_delay() {
+        assert_eq!(
+            http_error(429, "5", "200", "0", 100),
+            "HTTP 429 · Retry in 5 seconds."
+        );
+        assert_eq!(
+            http_error(403, "", "120", "0", 100),
+            "HTTP 403 · Retry in 20 seconds."
+        );
+        for (code, reset, left) in [
+            (403, "120", "1"),
+            (429, "99", "0"),
+            (404, "120", "0"),
+            (403, "bad", "0"),
+        ] {
+            assert_eq!(
+                http_error(code, "", reset, left, 100),
+                format!("HTTP {code}")
+            );
+        }
+    }
     #[test]
     fn match_sse_ids_and_deny_bad_sources() {
         assert!(unpack(r#"{"id":2,"jsonrpc":"2.0","result":{}}"#, 1).is_err());

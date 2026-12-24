@@ -42,7 +42,10 @@ impl Worker {
         {
             return Err("Wayland requires the browser sharing picker.".into());
         }
-        let path = std::env::var_os("MYGENT_PYTHON")
+        Self::spawn(Self::python()?, SCRIPT)
+    }
+    fn python() -> Outcome<PathBuf> {
+        std::env::var_os("MYGENT_PYTHON")
             .map(PathBuf::from)
             .or_else(|| {
                 let name = if cfg!(windows) {
@@ -56,8 +59,7 @@ impl Worker {
                     .find(|p| p.is_file())
             })
             .filter(|p| p.is_absolute() && p.is_file())
-            .ok_or(PYTHON)?;
-        Self::spawn(path, SCRIPT)
+            .ok_or_else(|| PYTHON.into())
     }
     fn spawn(path: PathBuf, source: &str) -> Outcome<(Arc<Self>, Vec<Target>)> {
         let mut cmd = Command::new(path);
@@ -194,7 +196,7 @@ impl Channel {
 #[test]
 #[ignore = "Uses Python and Pillow with a synthetic, input-free desktop."]
 fn direct_pipe() {
-    let path = PathBuf::from(std::env::var_os("MYGENT_PYTHON").unwrap());
+    let path = Worker::python().expect("Python for synthetic desktop");
     let source = SCRIPT.replace(
         "if __name__ == \"__main__\":",
         r#"
