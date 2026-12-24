@@ -41,6 +41,8 @@ pub struct Browser {
     address: TextEdit,
     choosing: bool,
     bar_start: usize,
+    bookmark_query: TextEdit,
+    removed: Option<(usize, String)>,
     tabs: Vec<Tab>,
     #[cfg(target_os = "linux")]
     pump: Option<std::sync::mpsc::Sender<()>>,
@@ -87,7 +89,8 @@ pub(crate) fn checked(raw: &str) -> Option<Url> {
         return None;
     }
     let url = Url::parse(raw).ok()?;
-    if !url.username().is_empty()
+    if url.as_str().len() > 4096
+        || !url.username().is_empty()
         || url.password().is_some()
         || url.scheme() != "https"
         || url.host_str().is_none()
@@ -98,7 +101,7 @@ pub(crate) fn checked(raw: &str) -> Option<Url> {
 }
 fn destination(text: &str, engine: usize) -> Option<String> {
     let raw = text.trim();
-    if raw.is_empty() || raw.len() > 2048 {
+    if raw.is_empty() || raw.len() > 4096 {
         return None;
     }
     let url = if raw.contains("://") || raw.contains(':') && !raw.contains(' ') {
@@ -110,7 +113,7 @@ fn destination(text: &str, engine: usize) -> Option<String> {
         url.query_pairs_mut().append_pair("q", raw);
         url
     };
-    Some(url.into())
+    (url.as_str().len() <= 4096).then(|| url.into())
 }
 fn short(raw: &str) -> String {
     checked(raw)
@@ -126,6 +129,16 @@ impl Browser {
             prefs,
             ..Self::default()
         }
+    }
+    fn open_saved(&mut self, url: &str, new_tab: bool) {
+        if !self.prefs.bookmarks.iter().any(|v| v == url) || checked(url).is_none() {
+            self.status = "This bookmark is no longer available.".into();
+            return;
+        }
+        if new_tab {
+            self.add()
+        }
+        self.navigate(url)
     }
     fn tab(&self) -> Option<&Tab> {
         self.tabs.get(self.active)
@@ -297,6 +310,31 @@ impl State {
         let raw = self.browser.address.text.clone();
         self.browser.navigate(&raw)
     }
+    fn remove_bookmark(&mut self, url: &str) {
+        let b = &mut self.browser;
+        if let Some(i) = b.prefs.bookmarks.iter().position(|v| v == url) {
+            b.removed = Some((i, b.prefs.bookmarks.remove(i)));
+            b.bar_start = 0;
+            self.save();
+        }
+    }
+    fn undo_bookmark(&mut self) {
+        let b = &mut self.browser;
+        if let Some((i, url)) = b.removed.take() {
+            let list = &mut b.prefs.bookmarks;
+            if list.contains(&url) {
+                return;
+            }
+            if list.len() >= 128 {
+                b.removed = Some((i, url));
+                b.status = "Bookmark limit reached.".into();
+                return;
+            }
+            list.insert(i.min(list.len()), url);
+            b.bar_start = 0;
+            self.save();
+        }
+    }
     fn bookmark(&mut self) {
         let b = &mut self.browser;
         let Some(url) = b
@@ -307,9 +345,10 @@ impl State {
             return;
         };
         let list = &mut b.prefs.bookmarks;
-        if let Some(i) = list.iter().position(|v| *v == url) {
-            list.remove(i);
+        if list.contains(&url) {
+            return self.remove_bookmark(&url);
         } else if list.len() < 128 {
+            b.bar_start = 0;
             list.insert(0, url)
         } else {
             b.status = "Bookmark limit reached.".into()
@@ -791,19 +830,71 @@ pub fn view(s: &State, small: bool) -> El {
                     s.save()
                 },
             ));
-        for (i, url) in b.prefs.bookmarks.iter().enumerate() {
+        if b.removed.is_some() {
             home = home.child(button(
-                &format!("bookmark{i}"),
-                &url.chars()
-                    .take(if small { 32 } else { 68 })
-                    .collect::<String>(),
+                "bookmark-undo",
+                "Undo local removal",
                 false,
                 s.dark,
-                move |s| {
-                    let url = s.browser.prefs.bookmarks[i].clone();
-                    s.browser.navigate(&url)
-                },
-            ))
+                State::undo_bookmark,
+            ));
+        }
+        if !b.prefs.bookmarks.is_empty() || !b.bookmark_query.text.is_empty() {
+            home = home.child(
+                text_input(&b.bookmark_query, type_::BODY)
+                    .key("bookmark-filter")
+                    .label("Filter bookmarks")
+                    .placeholder("Filter saved addresses", t.text_secondary)
+                    .w_full()
+                    .h(38.)
+                    .color(t.text)
+                    .on_edit(|s: &mut State| &mut s.browser.bookmark_query),
+            );
+        }
+        let query = b.bookmark_query.text.trim().to_lowercase();
+        let mut matched = false;
+        for (i, url) in b.prefs.bookmarks.iter().enumerate() {
+            if !query.is_empty() && !url.to_lowercase().contains(&query) {
+                continue;
+            }
+            matched = true;
+            let here = url.clone();
+            let new = url.clone();
+            let remove = url.clone();
+            home = home.child(
+                col()
+                    .w_full()
+                    .gap(4.)
+                    .child(text(url.clone()).color(t.text).wrap())
+                    .child(
+                        row()
+                            .gap(5.)
+                            .child(button(
+                                &format!("bookmark{i}"),
+                                "Open",
+                                false,
+                                s.dark,
+                                move |s| s.browser.open_saved(&here, false),
+                            ))
+                            .child(button(
+                                &format!("bookmark-new{i}"),
+                                "New tab",
+                                false,
+                                s.dark,
+                                move |s| s.browser.open_saved(&new, true),
+                            ))
+                            .child(button(
+                                &format!("bookmark-remove{i}"),
+                                "Remove",
+                                false,
+                                s.dark,
+                                move |s| s.remove_bookmark(&remove),
+                            )),
+                    ),
+            );
+        }
+        if !matched && !query.is_empty() {
+            home = home.child(label("No matching bookmarks."))
         }
         return body.child(
             col()
@@ -871,15 +962,13 @@ pub fn view(s: &State, small: bool) -> El {
                 }));
         }
         for (i, url) in b.prefs.bookmarks.iter().enumerate().skip(start).take(size) {
+            let saved = url.clone();
             links = links.child(button(
                 &format!("bar{i}"),
                 &short(url).chars().take(12).collect::<String>(),
                 false,
                 s.dark,
-                move |s| {
-                    let url = s.browser.prefs.bookmarks[i].clone();
-                    s.browser.navigate(&url)
-                },
+                move |s| s.browser.open_saved(&saved, false),
             ))
         }
         body = body.child(links)
@@ -930,6 +1019,9 @@ mod tests {
             destination("example.test", 0).unwrap(),
             "https://example.test/"
         );
+        let long = format!("https://example.test/{}", "a".repeat(3000));
+        assert_eq!(destination(&long, 0).as_deref(), Some(long.as_str()));
+        assert!(destination(&"語".repeat(900), 0).is_none());
         let query = destination("a & b", 1).unwrap();
         assert_eq!(
             checked(&query).unwrap().query_pairs().next().unwrap().1,
@@ -957,6 +1049,28 @@ mod tests {
         assert_eq!(b.active, 10);
     }
     #[test]
+    fn bookmark_actions_bind_to_address_even_after_sync() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        s.open_browser();
+        let url = "https://example.org/book";
+        let other = "https://example.org/new";
+        s.browser.prefs.bookmarks = vec![other.into(), url.into()];
+        s.remove_bookmark(url);
+        s.browser.open_saved(url, true);
+        assert_eq!(s.browser.tabs.len(), 1);
+        assert!(s.browser.tab().unwrap().url.is_empty());
+        s.undo_bookmark();
+        assert_eq!(s.browser.prefs.bookmarks, [other, url]);
+        s.browser.open_saved(url, true);
+        assert_eq!(s.browser.tabs.len(), 2);
+        assert_eq!(s.browser.tab().unwrap().url, url);
+        s.remove_bookmark(other);
+        s.browser.prefs.bookmarks.push(other.into());
+        s.undo_bookmark();
+        assert_eq!(s.browser.prefs.bookmarks, [url, other]);
+    }
+    #[test]
     fn browser_home_has_navigation_on_phone_and_desktop() {
         for size in [(390., 840.), (1280., 720.)] {
             let mut rt = app().headless_runtime(size, rune::Env::default());
@@ -976,6 +1090,13 @@ mod tests {
             rt.state.browser.prefs.bookmarks = (0..10)
                 .map(|n| format!("https://example.org/{n}"))
                 .collect();
+            rt.state.browser.bookmark_query = TextEdit::new("ORG/3".to_owned());
+            rt.invalidate();
+            rt.frame(0.15);
+            assert!(rt.find("bookmark-filter").is_some());
+            assert!(rt.find("bookmark-new3").is_some());
+            assert!(rt.find("bookmark-remove3").is_some());
+            assert!(rt.find("bookmark0").is_none());
             rt.state.browser.bar_start = 9;
             rt.state.browser.navigate("https://example.org");
             rt.invalidate();
