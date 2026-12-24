@@ -91,7 +91,9 @@ async function runWasi(module,input){
   return new TextDecoder('utf-8',{fatal:true}).decode(output.subarray(0,written))
 }
 
-self.onmessage=async({data:{binary,text,validate}})=>{
+self.onmessage=async({data:{binary,text,validate,phases}})=>{
+  // Guest code cannot post messages or reset its own deadline.
+  const ready=()=>{if(phases)self.postMessage({phase:'execute'})}
   try{
     const bytesIn=Uint8Array.from(atob(binary),c=>c.charCodeAt(0))
     const bytes=new TextEncoder().encode(text)
@@ -100,9 +102,10 @@ self.onmessage=async({data:{binary,text,validate}})=>{
     const script=/^Mygent\.Script\.1\n(js|py)\n$/.exec(header)
     if(script){
       const {runScript}=await import('./plugin-script.js')
-      self.postMessage({value:await runScript(script[1],bytesIn.subarray(header.length),text,validate)})
+      self.postMessage({value:await runScript(script[1],bytesIn.subarray(header.length),text,validate,ready)})
       return
     }
+    ready()
     const module=await WebAssembly.compile(bytesIn)
     const imports=WebAssembly.Module.imports(module)
     if(imports.some(i=>i.module==='wasi_snapshot_preview1')){

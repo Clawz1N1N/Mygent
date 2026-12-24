@@ -102,7 +102,8 @@ pub fn kind(path: &str) -> Option<Kind> {
     if !name.ends_with(".md") && !name.ends_with(".mdc") {
         return None;
     }
-    if name.ends_with(".agent.md") {
+    // VS Code used .chatmode.md before migrating to .agent.md.
+    if name.ends_with(".agent.md") || name.ends_with(".chatmode.md") {
         return Some(Kind::Agent);
     }
     // The innermost directory determines whether a prompt belongs to a command or an agent.
@@ -126,13 +127,14 @@ pub fn kind(path: &str) -> Option<Kind> {
 pub fn name(path: &str, repo: &str) -> String {
     let mut chunks = path.rsplit('/');
     let file = chunks.next().unwrap_or_default();
+    let lower = file.to_ascii_lowercase();
     let fallback = repo.rsplit('/').next().unwrap_or(repo);
     match kind(path) {
         Some(Kind::Skill) => chunks.next().unwrap_or(fallback),
         Some(Kind::Package) => chunks.nth(1).unwrap_or(fallback),
-        _ => file
-            .strip_suffix(".agent.md")
-            .or_else(|| file.strip_suffix(".prompt.md"))
+        _ => [".agent.md", ".chatmode.md", ".prompt.md"]
+            .into_iter()
+            .find_map(|suffix| lower.strip_suffix(suffix).map(|stem| &file[..stem.len()]))
             .or_else(|| file.rsplit_once('.').map(|(s, _)| s))
             .filter(|s| !s.is_empty())
             .unwrap_or(file),
@@ -198,11 +200,13 @@ pub fn read_manifest(raw: &str, manifest: &str, files: &[String]) -> Result<(Bun
         }
     }
     let mut selected = vec![];
-    for (key, kind_wanted) in [
-        ("skills", Kind::Skill),
-        ("commands", Kind::Command),
-        ("agents", Kind::Agent),
-        ("rules", Kind::Rule),
+    for (key, directory, kind_wanted) in [
+        ("skills", "skills", Kind::Skill),
+        ("commands", "commands", Kind::Command),
+        ("agents", "agents", Kind::Agent),
+        ("rules", "rules", Kind::Rule),
+        // Treat output styles as opt-in, turn-scoped commands.
+        ("outputStyles", "output-styles", Kind::Command),
     ] {
         let mut paths = vec![];
         let mut defaults = true;
@@ -221,7 +225,7 @@ pub fn read_manifest(raw: &str, manifest: &str, files: &[String]) -> Result<(Bun
             }
         }
         if defaults && paths.is_empty() {
-            paths.push(key)
+            paths.push(directory)
         }
         for path in paths {
             let path = path
@@ -328,6 +332,26 @@ pub const PICKS: &[(&str, &str, &str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn styles_stay_inside_package_and_respect_explicit_selection() {
+        let path = "plugins/report/.claude-plugin/plugin.json";
+        let files = [
+            path,
+            "plugins/report/output-styles/concise.md",
+            "plugins/report/output-styles/detail.md",
+            "plugins/report/output-styles/run.js",
+            "plugins/other/output-styles/draft.md",
+        ]
+        .map(String::from);
+        let select = |raw| read_manifest(raw, path, &files).map(|(_, files)| files);
+        assert_eq!(select(r#"{"name":"report"}"#).unwrap(), files[1..3]);
+        assert_eq!(
+            select(r#"{"name":"report","outputStyles":"./output-styles/detail.md"}"#).unwrap(),
+            files[2..3]
+        );
+        assert!(select(r#"{"name":"report","outputStyles":[]}"#).is_err());
+        assert!(select(r#"{"name":"report","outputStyles":"../other/output-styles"}"#).is_err());
+    }
     #[test]
     fn path_and_manifest_boundaries() {
         for bad in [

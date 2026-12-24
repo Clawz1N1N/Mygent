@@ -36,7 +36,7 @@ async function javascript(module,source,input,validate){
   const pi=/\bpi\.registerTool\s*\(/.test(source)
   let adk=false,iface=false,typebox=false
   const names=[],factories=[]
-  let opencode=false,langchain=false
+  let opencode=false,langchain=false,vercel=false
   const body=source.split('\n').map(line=>{
     const key=line.replace(/[\s;'"]/g,'')
     if(/^import(?:type\{Plugin\}|\{(?:type)?Plugin(?:,tool)?\}|\{tool,(?:type)?Plugin\})from@opencode-ai\/plugin$/.test(key)){
@@ -56,7 +56,11 @@ async function javascript(module,source,input,validate){
       langchain=true
       return langchainAdapter
     }
-    if(/^import\{(?:tool|tool,jsonSchema|jsonSchema,tool)\}fromai$/.test(key))return vercelAdapter
+    if(/^import\{(?:tool|jsonSchema|tool,jsonSchema|jsonSchema,tool)\}fromai$/.test(key)){
+      if(vercel)return ''
+      vercel=true
+      return vercelAdapter
+    }
     if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain)$/.test(key))return ''
     if(/^import\{(?:tool|tool,createSdkMcpServer|createSdkMcpServer,tool)\}from@anthropic-ai\/claude-agent-sdk$/.test(key))
       return 'const __mgClaudeServerRequired='+key.includes('createSdkMcpServer')+';'+claudeJsAdapter
@@ -204,10 +208,11 @@ async function python(module,source,input,validate){
   return decoder.decode(output.subarray(0,written))
 }
 
-export async function runScript(kind,bytes,input,validate){
+export async function runScript(kind,bytes,input,validate,ready){
   if(!Object.hasOwn(runtimes,kind)||!bytes.length||bytes.length>131072)throw Error('Invalid script or over 128 KiB.')
   const source=decoder.decode(bytes)
   if(!source.trim()||source.includes('\0'))throw Error('Expected UTF-8 source.')
   const module=await interpreter(kind)
+  ready?.()
   return (kind==='js'?javascript:python)(module,source,input,validate)
 }

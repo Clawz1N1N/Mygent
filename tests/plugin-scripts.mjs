@@ -38,6 +38,13 @@ test('Mygent executes JavaScript and Python inside local disposable interpreters
   t.after(()=>browser.close())
   const page=await browser.newPage({serviceWorkers:'block'})
   await page.goto(process.env.MYGENT_TEST_URL)
+  // The interpreter cold start may exceed the guest CPU deadline.
+  let delayed=false
+  await page.route('**/plugin-micropython.wasm',async route=>{
+    delayed=true
+    await new Promise(resolve=>setTimeout(resolve,2200))
+    await route.continue()
+  },{times:1})
   const info=await page.evaluate(async()=>{
     const {checkPackage,inspect,install,isolated,setEnabled}=await import('./plugins.js')
     const result={}
@@ -105,5 +112,6 @@ test('Mygent executes JavaScript and Python inside local disposable interpreters
   for(const key of ['preview','discarded','approved'])assert.equal(info[key],true)
   assert.equal(info.inspectLoop,'QuickJS')
   for(const key of ['pythonJs','pythonFiles','jsNetwork','jsHost','large','timeout','pending','badInput','wrongType'])assert.match(info[key],/^Rejected /)
-  assert.match(info.timeout,/час/)
+  assert.equal(delayed,true)
+  assert.match(info.timeout,/час плагіна/)
 })

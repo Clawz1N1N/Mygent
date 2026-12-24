@@ -119,10 +119,17 @@ mod web {
       return new Promise((resolve,reject)=>{
         const w=new Worker(new URL('./plugin-worker.js',document.baseURI),{type:'module'})
         const finish=(value,error)=>{clearTimeout(timer);w.terminate();error?reject(error):resolve(String(value))}
-        const timer=setTimeout(()=>finish(null,'Tool timed out.'),5000)
+        let started=false
+        let timer=setTimeout(()=>finish(null,'Tool startup timed out.'),15000)
         w.onerror=()=>finish(null,'Tool worker failed.')
-        w.onmessage=({data})=>finish(data.value,data.error)
-        w.postMessage({binary,text,validate})
+        w.onmessage=({data})=>{
+          if(data.phase==='execute'&&!started){
+            started=true
+            clearTimeout(timer)
+            timer=setTimeout(()=>finish(null,'Tool timed out.'),5000)
+          }else finish(data.value,data.error)
+        }
+        w.postMessage({binary,text,validate,phases:true})
       })
     }
     "#)]

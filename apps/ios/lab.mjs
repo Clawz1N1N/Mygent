@@ -53,7 +53,7 @@ export function runner(bundleId,send=fetch){
     check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
     const batch=op==='batch'
     const gestures=new Set(['tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
-    const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)
+    const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)||batch&&['hidden','gone','ready','unselected'].includes(op)
     if(batch){
       check(Array.isArray(checks)&&checks.length>=2&&Buffer.byteLength(JSON.stringify({op,checks}))<=16*1024&&checks.every((item,i)=>
         typeof item?.element==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(item.element)&&Object.keys(item).length===2&&
@@ -85,6 +85,7 @@ export function runner(bundleId,send=fetch){
         observes(item?.expect)&&typeof item.element==='string'&&
         item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
       const passed=[],times=[]
+      let stable,ready
       async function inspect(item,checked=false){
         signal?.throwIfAborted()
         if(!checked)await foreground(signal)
@@ -92,7 +93,8 @@ export function runner(bundleId,send=fetch){
         check(list.sessionId===id&&Array.isArray(list.value),'Runner changed or element lookup failed.')
         if(batch)check(list.value.length<=1,'Ambiguous accessibility ID. Batch stopped.')
         let ok=false
-        if(item.expect==='absent')ok=list.value.length===0
+        if(item.expect==='ready'&&!list.value.length)stable=null
+        if(item.expect==='absent'||item.expect==='gone'&&!list.value.length)ok=list.value.length===0
         else if(list.value.length!==1)ok=false
         else if(item.expect==='unique')ok=true
         else{
@@ -104,33 +106,52 @@ export function runner(bundleId,send=fetch){
             check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
             return result.value
           }
-          if(gestures.has(item.expect)){
+          async function bounds(){
+            const frame=await call(path+'rect',undefined,'GET',signal)
+            const {x,y,width,height}=frame.value??{}
+            check(frame.sessionId===id&&[x,y,width,height].every(Number.isFinite)&&width>0&&height>0,'Invalid control bounds')
+            return JSON.stringify([ref,x,y,width,height])
+          }
+          if(item.expect==='ready'){
+            if(await read('displayed')&&await read('enabled')){
+              const key=await bounds(),now=performance.now()
+              if(stable?.key!==key)stable={key,since:now}
+              ok=now-stable.since>=96
+            }else stable=null
+          }else if(gestures.has(item.expect)){
             ok=await read('displayed')&&await read('enabled')
             if(ok){
+              if(ready?.element===item.element)check(await bounds()===ready.key,'Control changed after ready. Gesture cancelled.')
               await foreground(signal)
+              signal?.throwIfAborted()
               const response=item.expect==='tap'?await call(path+'click',{},'POST',signal):
                 await call(base+'/wda/element/'+ref+'/swipe',{direction:item.expect.slice(5).toLowerCase()},'POST',signal)
               check(response.sessionId===id,'Session changed after gesture. Inspect the app.')
             }
           }else{
-            const flag=await read(item.expect==='visible'?'displayed':item.expect==='selected'?'selected':'enabled')
-            ok=item.expect==='disabled'?!flag:flag
+            const attr=['visible','hidden','gone'].includes(item.expect)?'displayed':
+              ['selected','unselected'].includes(item.expect)?'selected':'enabled'
+            const flag=await read(attr)
+            ok=['disabled','unselected','hidden','gone'].includes(item.expect)?!flag:flag
           }
         }
         await foreground(signal)
         return ok
       }
       for(const item of checks){
-        const start=performance.now()
+        const start=performance.now(),timeout=item.expect==='ready'?6000:2500
+        stable=null
         // Adjacent observations share one foreground guard. Taps and
         // delayed retries always acquire a fresh check.
         let ok=await inspect(item,passed.length>0&&observes(item.expect))
         // Retry observations only. Never replay a mutation after an uncertain result.
-        for(let ms=16;batch&&!ok&&observes(item.expect)&&performance.now()-start<2500;ms=Math.min(ms*2,320)){
+        for(let ms=16;batch&&!ok&&observes(item.expect)&&performance.now()-start<timeout;ms=Math.min(ms*2,320)){
           await delay(ms,undefined,{signal})
-          if(performance.now()-start>=2500)break
+          if(performance.now()-start>=timeout)break
           ok=await inspect(item)
         }
+        if(item.expect==='ready'&&performance.now()-start>=timeout)ok=false
+        ready=ok&&item.expect==='ready'?{element:item.element,key:stable.key}:null
         passed.push(ok)
         if(batch){
           times.push(Math.round(performance.now()-start))

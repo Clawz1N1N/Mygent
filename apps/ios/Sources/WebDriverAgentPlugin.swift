@@ -387,6 +387,7 @@ private struct WDAStep {
             if action == "check" || action == "batch" || guestTest != nil {
                 let batch = action == "batch"
                 var stability = RunnerStability()
+                var readyTarget: String?
                 func inspect(_ item: (element: String, expect: String), checked: Bool = false) async throws -> Bool {
                     try Task.checkCancellation()
                     if !checked { try await foreground() }
@@ -396,6 +397,7 @@ private struct WDAStep {
                     if (batch || guestTest != nil) && list.count > 1 { throw LabError("Ambiguous accessibility ID. Batch stopped.") }
                     let ok: Bool
                     if item.expect == "absent" { ok = list.isEmpty }
+                    else if item.expect == "gone" && list.isEmpty { ok = true }
                     else if list.count != 1 {
                         if item.expect == "ready" { stability = RunnerStability() }
                         ok = false
@@ -411,15 +413,21 @@ private struct WDAStep {
                             else { throw LabError("Unexpected element state.") }
                             return value
                         }
-                        if item.expect == "ready" {
+                        func readBounds() async throws -> CGRect {
+                            let frame = try await call(path + "rect")
+                            guard frame["sessionId"] as? String == id,
+                                  let rect = frame["value"] as? [String: Double],
+                                  let x = rect["x"], let y = rect["y"],
+                                  let w = rect["width"], let h = rect["height"]
+                            else { throw LabError("Missing or invalid control bounds.") }
+                            return CGRect(x: x, y: y, width: w, height: h)
+                        }
+                        if item.expect == "hidden" || item.expect == "gone" {
+                            ok = try await read("displayed") == false
+                        } else if item.expect == "ready" {
                             if try await read("displayed"), try await read("enabled") {
-                                let frame = try await call(path + "rect")
-                                guard frame["sessionId"] as? String == id,
-                                      let rect = frame["value"] as? [String: Double],
-                                      let x = rect["x"], let y = rect["y"],
-                                      let w = rect["width"], let h = rect["height"]
-                                else { throw LabError("Missing or invalid control bounds.") }
-                                ok = stability.observe(id: ref, rect: CGRect(x: x, y: y, width: w, height: h))
+                                let bounds = try await readBounds()
+                                ok = stability.observe(id: ref, rect: bounds)
                             } else {
                                 stability = RunnerStability()
                                 ok = false
@@ -427,6 +435,12 @@ private struct WDAStep {
                         } else if let gesture = RunnerGesture(rawValue: item.expect) {
                             if try await read("displayed"), try await read("enabled") {
                                 try await foreground()
+                                if readyTarget == item.element {
+                                    let bounds = try await readBounds()
+                                    guard stability.matches(id: ref, rect: bounds) else {
+                                        throw LabError("Control changed after ready. No gesture sent for this step.")
+                                    }
+                                }
                                 // The host bundle can remain active after a guest exits.
                                 // Resolve its marker after all checks on the gesture target.
                                 if let guestTest {
@@ -434,6 +448,7 @@ private struct WDAStep {
                                         throw LabError("Guest marker lost. Remaining actions cancelled.")
                                     }
                                 }
+                                try Task.checkCancellation()
                                 let response: JSON
                                 if let direction = gesture.direction {
                                     response = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
@@ -478,7 +493,7 @@ private struct WDAStep {
                 }
                 for item in checks {
                     let start = ContinuousClock.now
-                    stability = RunnerStability()
+                    if item.expect == "ready" { stability = RunnerStability() }
                     let timeout: Duration = item.expect == "ready" ? .seconds(6) : .milliseconds(2500)
                     // Share the preceding foreground guard only for adjacent observations.
                     let observes = RunnerGesture(rawValue: item.expect) == nil
@@ -498,6 +513,7 @@ private struct WDAStep {
                             throw LabError("Cannot confirm the assertion. The guest marker is no longer visible.")
                         }
                     }
+                    readyTarget = ok && item.expect == "ready" ? item.element : nil
                     passed.append(ok)
                     if batch {
                         let span = start.duration(to: .now).components

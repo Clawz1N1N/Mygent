@@ -6,7 +6,7 @@ import ZIPFoundation
 final class GuestKitTests: XCTestCase {
     @available(macOS 13, iOS 16, *)
     func testRunnerReadiness() {
-        for state in ["unselected", "ready"] {
+        for state in ["unselected", "ready", "hidden", "gone"] {
             XCTAssertTrue(RunnerGesture.allowed(state, next: nil, batch: true))
             XCTAssertTrue(RunnerGesture.allowed("tap", next: state, batch: true))
             XCTAssertFalse(RunnerGesture.allowed(state, next: nil, batch: false))
@@ -18,6 +18,9 @@ final class GuestKitTests: XCTestCase {
         XCTAssertFalse(watch.observe(id: "control", rect: rect, at: start))
         XCTAssertFalse(watch.observe(id: "control", rect: rect, at: start + .milliseconds(95)))
         XCTAssertTrue(watch.observe(id: "control", rect: rect, at: start + .milliseconds(96)))
+        XCTAssertTrue(watch.matches(id: "control", rect: rect))
+        XCTAssertFalse(watch.matches(id: "control", rect: moved))
+        XCTAssertFalse(watch.matches(id: "other", rect: rect))
         XCTAssertFalse(watch.observe(id: "control", rect: moved, at: start + .milliseconds(120)))
         XCTAssertFalse(watch.observe(id: "new", rect: moved, at: start + .milliseconds(240)))
         XCTAssertFalse(watch.observe(id: "new", rect: .zero, at: start + .milliseconds(340)))

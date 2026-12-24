@@ -31,7 +31,7 @@ fn local_text(name: &str, bytes: &[u8]) -> Result<Skill, String> {
         format!("commands/{name}")
     };
     let kind = portable::kind(&path).ok_or(
-        "Unsupported file. Use SKILL.md, an instruction file, .agent.md or .md for a command.",
+        "Unsupported file. Use SKILL.md, an instruction file, .agent.md, .chatmode.md or .md for a command.",
     )?;
     if kind == Kind::Package {
         return Err("Use a repository to import a manifest.".into());
@@ -849,7 +849,7 @@ pub fn view(s: &State) -> El {
         }
         content = content
             .child(pick("local-instructions","Open local instructions"))
-            .child(note("Use SKILL.md, .agent.md, or a command in a Markdown file. For executable tools choose Scripts."))
+            .child(note("Use SKILL.md, .agent.md, .chatmode.md, or a Markdown command. Activate roles with @name and commands or output styles with /name. For executable tools choose Scripts."))
             .child(title("Discover on GitHub"))
             .child(
                 text_input(&l.repo, type_::BODY)
@@ -963,6 +963,18 @@ mod tests {
         let mut text = String::new();
         instructions(skills, &mut text, request);
         text
+    }
+    #[test]
+    fn styles_and_legacy_chat_modes_require_a_leading_trigger() {
+        let mut mode = local_text("Reviewer.ChatMode.MD", b"review-only").unwrap();
+        assert_eq!(mode.name, "Reviewer");
+        assert!(system(std::slice::from_ref(&mode), "@Reviewer").is_empty());
+        mode.enabled = true;
+        let refs = [mode, entry("output-styles/report.md", "report-only")];
+        assert!(system(&refs, "mention @Reviewer /report").is_empty());
+        assert!(system(&refs, "@Reviewer report").contains("review-only"));
+        assert!(system(&refs, "/report").contains("report-only"));
+        assert!(!system(&refs, "/report").contains("review-only"));
     }
     #[test]
     fn local_components_only_activate_on_explicit_request() {

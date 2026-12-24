@@ -13,6 +13,20 @@ public final class FreefallPlanTest {
         catch (IllegalStateException expected) {}
     }
     public static void main(String[] args) {
+        for (String bad : new String[]{"-1 0", "0 -1", "1", "0 +1", "01 1", "0 2147483648", "1 2 3"})
+            invalid("scrollTo grid " + bad + "\nvisible item");
+        for (String bad : new String[]{"visible grid", "gone grid", "tap item", "enabled item"})
+            invalid("scrollTo grid 1 0\n" + bad);
+        FreefallPlan jump = new FreefallPlan("scrollTo grid 20 1\nvisible item");
+        check(jump.review().equals("\nscrollTo grid 20 1\nvisible item"));
+        check(jump.step().inside(21,2) && !jump.step().inside(20,2) && !jump.step().inside(21,1));
+        check(!jump.step().inside(-1,2) && !jump.step().inside(21,0));
+        jump.begin(0);
+        check(jump.observe(true,1,1)>0 && jump.observe(false,17,1)>0);
+        check(jump.step().operation().equals("visible") && jump.observe(true,48,1)==0);
+        FreefallPlan invalidJump = new FreefallPlan("scrollTo grid 0 0\nready item");
+        invalidJump.begin(0);
+        check(invalidJump.observe(false,1,1)==-1 && invalidJump.complete());
         check(FreefallPlan.wakeDelay(116, 228, 100) == 0);
         check(FreefallPlan.wakeDelay(103, 228, 100) == 5);
         check(FreefallPlan.wakeDelay(103, 108, 100) == -1);

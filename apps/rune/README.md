@@ -157,6 +157,8 @@ Messages, bookmark URLs, shared notes and script content may contain private tex
 
 Both manually written and suggested sequences can return a summary to the originating chat draft. The return ticket is single-use. Failure categories and slowest-step timing help diagnose delays without sharing element IDs or screen text.
 
+On Android, use `scrollTo collectionId 3 0` to move directly to a zero-based row and column in a collection that supports positioning. Follow it with `visible itemId` or `ready itemId` for a distinct item. Mygent checks the collection dimensions before scrolling.
+
 For a range control use `setProgress resourceId 50` then `progress resourceId 50`. The value must be an integer in the advertised range. Mygent verifies the resulting value without retrying the write.
 
 Use `check resourceId` followed by `checked resourceId` or `uncheck resourceId` followed by `unchecked resourceId`. A control that already matches skips the click. The assertion still runs.
@@ -168,7 +170,7 @@ Ask for a plan with resource IDs from your debug application. Open **Device test
 
 ## iOS device tests
 
-Before a gesture, the iOS test plan may use `ready` to wait for one visible, enabled accessibility element whose identifier and bounds remain stable for at least 96 ms. The `unselected` assertion checks selection state without tapping.
+Before a gesture, the iOS test plan may use `ready` to wait for one visible, enabled accessibility element whose identifier and bounds remain stable for at least 96 ms. If the next gesture targets the same ID, Rune checks the reference and bounds again and stops if either changed. Use `hidden` for one non-displayed match, `gone` for hidden or absent, and `unselected` to check selection state without tapping.
 
 The IPA library records pending handoffs locally across restarts. After confirming installation and saving the guest target, you can keep the shortcut and explicitly remove the local IPA and its Mygent profile data.
 

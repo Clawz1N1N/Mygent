@@ -110,7 +110,8 @@ export async function isolated(pkg,text,validate=false,signal){
   const worker=new Worker(new URL('./plugin-worker.js',import.meta.url),{type:'module'})
   return new Promise((resolve,reject)=>{
     const abort=()=>finish(null,'Зупинено')
-    const timer=setTimeout(()=>finish(null,'Перевищено час плагіна'),2000)
+    let started=false
+    let timer=setTimeout(()=>finish(null,'Перевищено час запуску плагіна'),15000)
     function finish(value,error){
       clearTimeout(timer)
       worker.terminate()
@@ -120,9 +121,15 @@ export async function isolated(pkg,text,validate=false,signal){
     signal?.addEventListener('abort',abort,{once:true})
     worker.onmessage=({data})=>{
       if(!validate&&!active(pkg))return finish(null,'Plugin disabled, changed or removed')
+      if(data.phase==='execute'&&!started){
+        started=true
+        clearTimeout(timer)
+        timer=setTimeout(()=>finish(null,'Перевищено час плагіна'),2000)
+        return
+      }
       finish(data.value,data.error)
     }
     worker.onerror=()=>finish(null,'Помилка ізольованого модуля')
-    worker.postMessage({binary:pkg.binary,text,validate})
+    worker.postMessage({binary:pkg.binary,text,validate,phases:true})
   })
 }

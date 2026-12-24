@@ -476,6 +476,16 @@ public final class TestActionService extends AccessibilityService {
         boolean alreadySet = false;
         Bundle options = new Bundle();
         switch (operation) {
+            case "scrollTo" -> {
+                var collection = node.getCollectionInfo();
+                var jump = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_TO_POSITION;
+                if (plan == null || collection == null || !node.getActionList().contains(jump) ||
+                        !plan.step().inside(collection.getRowCount(), collection.getColumnCount()))
+                    return unavailable(FreefallPlan.UNSUPPORTED);
+                options.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_ROW_INT, plan.step().value());
+                options.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_COLUMN_INT, plan.step().column());
+                action = jump.getId();
+            }
             case "setProgress" -> {
                 var range = node.getRangeInfo();
                 if (plan == null || range == null || !plan.step().accepts(

@@ -80,6 +80,11 @@ public struct RunnerStability {
 
     public init() {}
 
+    public func matches(id: String, rect: CGRect) -> Bool {
+        guard let old = previous else { return false }
+        return old.id == id && old.rect == rect
+    }
+
     public mutating func observe(id: String, rect: CGRect, at now: ContinuousClock.Instant = .now) -> Bool {
         guard !id.isEmpty, rect.size.width > 0, rect.size.height > 0, !rect.isInfinite,
               rect.origin.x.isFinite, rect.origin.y.isFinite, rect.width.isFinite, rect.height.isFinite else {
@@ -105,9 +110,9 @@ public enum RunnerGesture: String, Sendable, CaseIterable {
     public static func allowed(_ operation: String, next: String?, batch: Bool) -> Bool {
         let states = ["unique", "visible", "enabled", "disabled", "selected", "absent"]
         if states.contains(operation) { return true }
-        if batch && ["ready", "unselected"].contains(operation) { return true }
+        if batch && ["ready", "unselected", "hidden", "gone"].contains(operation) { return true }
         guard batch, Self(rawValue: operation) != nil, let next else { return false }
-        return states.contains(next) || ["ready", "unselected"].contains(next)
+        return states.contains(next) || ["ready", "unselected", "hidden", "gone"].contains(next)
     }
 }
 

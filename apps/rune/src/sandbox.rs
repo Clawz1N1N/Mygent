@@ -329,6 +329,7 @@ impl Vm {
         let mut exports = String::new();
         let mut opencode = false;
         let mut langchain = false;
+        let mut vercel = false;
         let mut factories = Vec::new();
         let mut adk = false;
         let mut interface = false;
@@ -371,9 +372,13 @@ impl Vm {
                     | "import{tool}from@langchain/core/tools"
                     | "import{tool}fromlangchain" => continue,
                     "import{tool}fromai"
+                    | "import{jsonSchema}fromai"
                     | "import{tool,jsonSchema}fromai"
                     | "import{jsonSchema,tool}fromai" => {
-                        code.push_str(adapter("vercelAdapter"));
+                        if !vercel {
+                            code.push_str(adapter("vercelAdapter"));
+                            vercel = true;
+                        }
                         continue;
                     }
                     "import{tool}from@anthropic-ai/claude-agent-sdk"
@@ -684,6 +689,7 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
                 && matches!(
                     line.replace([' ', '\t', ';', '"', '\''], "").as_str(),
                     "import{tool}fromai"
+                        | "import{jsonSchema}fromai"
                         | "import{tool,jsonSchema}fromai"
                         | "import{jsonSchema,tool}fromai"
                 )

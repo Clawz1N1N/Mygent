@@ -18,11 +18,14 @@ final class FreefallPlan {
 
     static final String SAMPLE = "Mygent test";
     private static final List<String> mutations = List.of("setProgress", "check", "uncheck", "focus", "blur", "select", "deselect", "fillSample", "tap", "forward", "backward", "longPress",
-            "scrollUp", "scrollDown", "scrollLeft", "scrollRight");
+            "scrollUp", "scrollDown", "scrollLeft", "scrollRight", "scrollTo");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     enum Toggle { SATISFIED, CLICK, UNSUPPORTED }
-    record Step(String operation, String id, Integer value) {
-        Step(String operation, String id) { this(operation, id, null); }
+    record Step(String operation, String id, Integer value, Integer column) {
+        Step(String operation, String id) { this(operation, id, null, null); }
+        boolean inside(int rows, int columns) {
+            return operation.equals("scrollTo") && value >= 0 && column >= 0 && value < rows && column < columns;
+        }
         boolean accepts(float min, float max, float current) {
             return value != null && Float.isFinite(min) && Float.isFinite(max) &&
                     min < max && current >= min && current <= max && value >= min && value <= max;
@@ -47,7 +50,7 @@ final class FreefallPlan {
                 default -> null;
             };
         }
-        String label() { return operation + " " + id + (value == null ? "" : " " + value); }
+        String label() { return operation + " " + id + (value == null ? "" : " " + value) + (column == null ? "" : " " + column); }
     }
 
     private final List<Step> steps = new ArrayList<>();
@@ -106,7 +109,8 @@ final class FreefallPlan {
         for (String line : lines) {
             String[] fields = line.trim().split("[ \\t]+");
             boolean range = fields[0].equals("setProgress") || fields[0].equals("progress");
-            if (fields.length != (range ? 3 : 2) || !fields[1].matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}"))
+            boolean position = fields[0].equals("scrollTo");
+            if (fields.length != (position ? 4 : range ? 3 : 2) || !fields[1].matches("[a-zA-Z_][a-zA-Z0-9_]{0,79}"))
                 throw new IllegalArgumentException();
             Integer value = null;
             if (range) {
@@ -115,7 +119,14 @@ final class FreefallPlan {
                 // Android's SET_PROGRESS uses a float, so reject lossy integer inputs.
                 if (Math.abs(value) > (1 << 24)) throw new IllegalArgumentException();
             }
-            Step step = new Step(fields[0], fields[1], value);
+            Integer column = null;
+            if (position) {
+                for (int i = 2; i <= 3; ++i)
+                    if (!fields[i].matches("0|[1-9][0-9]{0,9}")) throw new IllegalArgumentException();
+                value = Integer.valueOf(fields[2]);
+                column = Integer.valueOf(fields[3]);
+            }
+            Step step = new Step(fields[0], fields[1], value, column);
             // A typo or inaccessible control must never look like a successful dismissal.
             if (step.operation().equals("gone") && !observed.contains(step.id()))
                 throw new IllegalArgumentException();
@@ -123,6 +134,9 @@ final class FreefallPlan {
                     (!steps.isEmpty() && !steps.get(steps.size() - 1).observes())))
                 throw new IllegalArgumentException();
             Step previous = steps.isEmpty() ? null : steps.get(steps.size()-1);
+            if (previous != null && previous.operation().equals("scrollTo") &&
+                    (previous.id().equals(step.id()) || !(step.operation().equals("ready") || step.operation().equals("visible"))))
+                throw new IllegalArgumentException();
             if (step.operation().equals("fillSample") && !new Step("empty",step.id()).equals(previous))
                 throw new IllegalArgumentException();
             String check = previous == null ? null : previous.requiredCheck();

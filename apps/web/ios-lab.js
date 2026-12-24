@@ -42,7 +42,9 @@ const libraryIds=['library.import','library.refresh','library.details','library.
 // A coordinator may describe a goal, never provide a selector or choose an
 // operation or target. Even the selector drafts live only in this modal.
 function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,scene=null){
-  const choices=batch?new Map([...checks,['tap','Tap once']]):guest?guestChecks:checks
+  const states=batch&&!scene?new Map([...checks,['ready','Visible, enabled and stable'],['hidden','Present but hidden'],
+    ['gone','Hidden or absent'],['unselected','Not selected']]):checks
+  const choices=batch?new Map([...states,['tap','Tap once']]):guest?guestChecks:checks
   if(batch&&!scene)for(const dir of ['Up','Down','Left','Right'])choices.set('swipe'+dir,'Swipe '+dir.toLowerCase())
   const limit=batch?Infinity:4
   const ids=scene?.controls??(guest?guestIds:library?libraryIds:null)
@@ -111,7 +113,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
         return
       }
       if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||
-        !checks.has(expect)&&!checks.has(values[i+1]?.expect)))){
+        !states.has(expect)&&!states.has(values[i+1]?.expect)))){
         info.textContent='Use at least two steps and follow every tap'+(scene?'':' or swipe')+' with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
         return
       }

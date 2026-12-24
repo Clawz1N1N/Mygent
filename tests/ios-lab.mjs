@@ -40,6 +40,9 @@ function fixture(){
       case 'POST /session/B-13/element/A-12/click':
         state.afterTap?.()
         break
+      case 'GET /session/B-13/element/A-12/rect':
+        value=state.rect?.()??{x:3,y:4,width:12,height:16}
+        break
       case 'GET /session/B-13/element/A-12/displayed':value=!state.hidden;break
       case 'GET /session/B-13/element/B-42/displayed':
         value=true
@@ -47,7 +50,7 @@ function fixture(){
         break
       case 'GET /session/B-13/element/B-42/enabled':value=true;break
       case 'GET /session/B-13/element/A-12/enabled':value=!!state.enabled;break
-      case 'GET /session/B-13/element/A-12/selected':value=true;break
+      case 'GET /session/B-13/element/A-12/selected':value=state.selected??true;break
       case 'GET /session/B-13/element/A-12/name':
         value=state.fieldType??'XCUIElementTypeTextField'
         if(state.switchOnName)state.bundleId='com.other.app'
@@ -111,6 +114,40 @@ test('WDA reviewed checks support enabled, disabled, selected and never mutate c
 const tap={element:'continueButton',expect:'tap'}
 const visible={element:'nextView',expect:'visible'}
 const plan={op:'batch',checks:[tap,visible]}
+
+test('Ready checks stability and revalidates before a gesture, without replay',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  state.enabled=true
+  state.selected=false
+  const ready={...tap,expect:'ready'}
+  state.afterTap=()=>{state.hidden=true}
+  const result=await run({op:'batch',checks:[ready,tap,...['unselected','hidden','gone'].map(expect=>({...tap,expect}))]})
+  assert.deepEqual(result.passed,[true,true,true,true,true])
+  assert.ok(result.times[0]>=96)
+  assert.ok(calls.filter(c=>c.endsWith('/rect')).length>=3)
+  state.hidden=false
+  state.rect=()=>({x:0,y:0,width:0,height:12})
+  await assert.rejects(run({op:'batch',checks:[ready,tap,visible]}),/Invalid control bounds/)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,1)
+  await run({op:'end'})
+})
+
+test('A changed frame after ready cancels the tap before sending input',async t=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  state.enabled=true
+  let clock=0,reads=0
+  t.mock.method(performance,'now',()=>clock)
+  state.rect=()=>{
+    clock+=120
+    return {x:++reads===3?6:4,y:0,width:12,height:12}
+  }
+  await assert.rejects(run({op:'batch',checks:[{...tap,expect:'ready'},tap,visible]}),/Control changed/)
+  assert.equal(reads,3)
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,0)
+  await run({op:'end'})
+})
 
 test('A WDA batch uses one target session, repeats only observations and reports elapsed time',async()=>{
   const {run,calls,state}=fixture()
