@@ -5,6 +5,8 @@ use super::{
 
 #[path = "mcp.rs"]
 pub(crate) mod mcp;
+#[path = "portable_share.rs"]
+pub(crate) mod sharing;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Skill {
@@ -46,6 +48,9 @@ fn local_text(name: &str, bytes: &[u8]) -> Result<Skill, String> {
     })
 }
 impl Skill {
+    fn from_peer(&self) -> bool {
+        self.source.starts_with("peer-") && !self.source.contains('/')
+    }
     fn location(&self) -> String {
         if self.path.is_empty() {
             format!("skills/{}/SKILL.md", self.name)
@@ -100,18 +105,20 @@ fn references(skills: &[Skill]) -> Vec<Reference> {
     // Qualify duplicate aliases so the UI and typed requests agree on one component.
     let mut counts = std::collections::HashMap::new();
     for entry in &refs {
-        if let Some(name) = &entry.trigger {
+        if skills[entry.slot].enabled
+            && let Some(name) = &entry.trigger
+        {
             *counts.entry(name.clone()).or_insert(0) += 1
         }
     }
     for entry in &mut refs {
         if let Some(name) = &entry.trigger
-            && counts[name] > 1
+            && counts.get(name).copied().unwrap_or_default() > 1
         {
             let skill = &skills[entry.slot];
             entry.trigger = Some(format!(
                 "{name}:{}:{}:{}",
-                skill.source,
+                skill.source.replace(' ', "%20"),
                 skill.location(),
                 entry.component.path
             ));
@@ -352,7 +359,7 @@ impl State {
         let skills = &mut self.chats[self.active].skills;
         let existing = skills.iter().position(|v| v.matches(&skill));
         if let Some(i) = existing {
-            skill.enabled = skills[i].enabled;
+            skill.enabled = skills[i].enabled && !skill.from_peer();
             skills[i] = skill;
         } else {
             skills.push(skill)
@@ -588,7 +595,7 @@ pub fn view(s: &State) -> El {
             .child(note(&p.location()))
             .child(note(&format!(
                 "{} {}",
-                if p.source == "Local file" {
+                if p.source == "Local file" || p.from_peer() {
                     "SHA-256"
                 } else {
                     "Commit"
@@ -607,7 +614,7 @@ pub fn view(s: &State) -> El {
             ));
         if l.review && p.source == "Local file" {
             content = content.child(pick("skill-update", "Choose updated file"));
-        } else if l.review {
+        } else if l.review && !p.from_peer() {
             let (source, path) = (p.source.clone(), p.location());
             content = content
                 .child(note("Saved copy on this device"))

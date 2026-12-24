@@ -1,5 +1,21 @@
 [
   {
+    "lang": "py",
+    "file": "structured.py",
+    "source": "from langchain_core.tools import StructuredTool as Tool\ndef scale(value, factor=2): return value*factor\nasync def offset(value): return value+1\ntools=[Tool.from_function(scale, name='multiply', description='Scale'), Tool.from_function(coroutine=offset, name='add', description='Increment')]",
+    "params": {"name":"add","arguments":{"value":4}},
+    "bad": {"name":"offset","arguments":{"value":4}},
+    "out": "5"
+  },
+  {
+    "lang": "py",
+    "file": "autogen.py",
+    "source": "from autogen_core.tools import FunctionTool\ndef greet(name: str, prefix: str='Hello') -> str:\n return prefix+' '+name\ntool=FunctionTool(greet, description='Greet person', name='welcome')",
+    "params": {"name":"Rune"},
+    "bad": {"email":"unknown"},
+    "out": "Hello Rune"
+  },
+  {
     "lang": "js",
     "file": "separate.js",
     "source": "import {jsonSchema} from 'ai'\nimport {tool} from 'ai'\nexport default tool({inputSchema:jsonSchema({type:'object',properties:{label:{type:'string',minLength:1}},required:['label']}),execute:({label})=>label})",

@@ -58,6 +58,12 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
 export const Hooks: Plugin = async () => ({event:async()=>{},tool:{echo:tool({args:{},execute(){return 'ignored'}})}})`, '{}'))
       await assert.rejects(run('py','from pydantic_ai import Agent\na=Agent()\n@a.tool_plain(requires_approval=True)\ndef restricted(): return 1','{}'))
       await assert.rejects(run('py','from google.adk import Agent\ndef restricted(): return 1\na=Agent(name="a",tools=[restricted],before_tool_callback=restricted)','{}'))
+      const langchain='from langchain_core.tools.structured import StructuredTool\ndef echo(x): return x\ntool=StructuredTool.from_function(echo,description="copy"'
+      assert.equal(await run('py',langchain+')','{"x":"ok"}'),'ok')
+      for(const option of ['args_schema={}', 'return_direct=True','infer_schema=False','callbacks=[]','coroutine=echo'])
+        await assert.rejects(run('py',langchain+','+option+')','{"x":"ok"}'))
+      for(const option of ['strict=True','global_imports=["sys"]','approval=True'])
+        await assert.rejects(run('py','from autogen_core.tools import FunctionTool\ndef run(): return 1\nt=FunctionTool(run,"count",'+option+')','{}'))
       for(const module of ['agents','agents.tool']){
         for(const policy of ['needs_approval=True','tool_input_guardrails=[]','is_enabled=False']){
           const src='from '+module+' import function_tool as define\n@define('+policy+')\ndef echo(): return 1'

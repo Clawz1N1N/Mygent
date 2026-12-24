@@ -112,6 +112,7 @@ enum Event {
     SupportsSync {
         activity: bool,
         tasks: bool,
+        portable: bool,
     },
     Offer(String),
     Compare(String),
@@ -189,7 +190,10 @@ pub struct Devices {
 }
 impl Devices {
     pub(crate) fn has_incoming(&self) -> bool {
-        !self.incoming.is_empty() || self.file.pending() || self.mirror.has_draft()
+        !self.incoming.is_empty()
+            || self.file.pending()
+            || self.mirror.has_draft()
+            || self.mirror.has_components()
     }
     pub(crate) fn paired(&self) -> bool {
         self.ready && self.approved
@@ -253,7 +257,12 @@ impl Devices {
                     self.event(Event::Ready { names: true });
                 }
             }
-            Event::SupportsSync { activity, tasks } => {
+            Event::SupportsSync {
+                activity,
+                tasks,
+                portable,
+            } => {
+                self.mirror.can_portable = portable;
                 self.mirror.can_control = tasks;
                 self.mirror.available = true;
                 self.mirror.can_report = activity;
@@ -622,7 +631,8 @@ mod tests {
                 next(endpoint),
                 Event::SupportsSync {
                     activity: true,
-                    tasks: true
+                    tasks: true,
+                    portable: true
                 }
             ));
         }
@@ -701,7 +711,8 @@ mod tests {
                 next(events),
                 Event::SupportsSync {
                     activity: true,
-                    tasks: true
+                    tasks: true,
+                    portable: true
                 }
             ));
         }

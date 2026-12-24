@@ -3,7 +3,7 @@ use super::*;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. Use focus then focused, blur then unfocused, select then selected, or deselect then unselected on consecutive lines with the same ID. These require matching Android accessibility actions. For enabled checkable controls use check then checked or uncheck then unchecked on the same ID. This skips the click if the state already matches, otherwise clicks once and verifies the result. Never retry a failed click automatically. For collections that support direct positioning use scrollTo ID ROW COLUMN with zero-based integers inside the reported dimensions, then visible or ready with a different ID unique to the target item. For sliders use setProgress ID VALUE then progress ID VALUE with the same ID and integer value in the actual range (absolute value up to 16777216). Skip the write if already correct. Use progress ID VALUE alone to observe. Use ready before tapping a control that loads asynchronously. It waits up to 10 seconds for a visible, enabled, clickable control with stable bounds in the same window. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
+pub(super) const GUIDE: &str = "\nOn Android, when asked to prepare a device test, use known resource ID names from the user's debug app. Ask for missing IDs. Offer one fenced mygent-android block with at least two lines within 16 KiB. Each line is one operation then one bare resource ID (ASCII letters, digits or underscore, no leading digit, max 80 characters). After every tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight require a visible, enabled, disabled, selected, checked, unchecked or gone assertion on the next line. Additional assertions are focused, editable and empty. Use focus then focused, blur then unfocused, select then selected, or deselect then unselected on consecutive lines with the same ID. These require matching Android accessibility actions. For enabled checkable controls use check then checked or uncheck then unchecked on the same ID. This skips the click if the state already matches, otherwise clicks once and verifies the result. Never retry a failed click automatically. For collections that support direct positioning use scrollTo ID ROW COLUMN with zero-based integers inside the reported dimensions, then visible, stable or ready with a different ID unique to the target item. For sliders use setProgress ID VALUE then progress ID VALUE with the same ID and integer value in the actual range (absolute value up to 16777216). Skip the write if already correct. Use progress ID VALUE alone to observe. Use ready before tapping a control that loads asynchronously. It waits up to 10 seconds for a visible, enabled, clickable control with stable bounds in the same window. Use stable to wait for visible non-clickable controls too. For both ready and stable, an immediately following action on that ID checks the same window, control and bounds again and stops if changed. To test form entry use exactly three consecutive operations empty, fillSample, matchesSample with the same ID on each line. This writes the fixed literal Mygent test into an empty normal text field only. Use gone only for an ID referenced earlier. Plan for a 30-second session. Never include secrets. The user reviews the draft, selects the target app and approves execution separately. Wait for actual results before claiming success. A stopped sequence can return partial progress to the draft. If interrupted, inspect the state before proposing another gesture. Do not blindly replay potentially completed input.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let message = chat.messages.last()?;
@@ -54,7 +54,9 @@ fn proposal(chat: &Chat) -> Option<&str> {
             return None;
         }
         if let Some((action, field, expected_value)) = previous {
-            if action == "scrollTo" && (field == id || !matches!(op, "visible" | "ready")) {
+            if action == "scrollTo"
+                && (field == id || !matches!(op, "visible" | "ready" | "stable"))
+            {
                 return None;
             }
             let expected = match action {
@@ -74,7 +76,7 @@ fn proposal(chat: &Chat) -> Option<&str> {
         }
         need_check = match op {
             "progress" | "editable" | "focused" | "unfocused" | "unselected" | "empty"
-            | "ready" => false,
+            | "ready" | "stable" => false,
             "fillSample" if previous == Some(("empty", id, None)) => true,
             "matchesSample" if previous == Some(("fillSample", id, None)) => false,
             "setProgress" | "check" | "uncheck" | "focus" | "blur" | "select" | "deselect"
@@ -184,6 +186,7 @@ fn diagnostics(
         6 => "\nField no longer empty or editable.",
         7 => "\nTarget window unavailable.",
         8 => "\nControl does not support this action in its current state.",
+        9 => "\nControl moved or changed after settling. No action sent for this step.",
         _ => return None,
     };
     if slowest == 0 {
@@ -274,7 +277,12 @@ fn reviewed_android_steps() {
             .contains("Control not found")
     );
     assert!(diagnostics(0, 0, 0, 0, 5).unwrap().is_empty());
-    assert!(diagnostics(9, 1, 1, 5, 5).is_none());
+    assert!(
+        diagnostics(9, 1, 1, 5, 5)
+            .unwrap()
+            .contains("No action sent")
+    );
+    assert!(diagnostics(10, 1, 1, 5, 5).is_none());
     assert!(diagnostics(0, 2, 3, 5, 5).is_none());
     assert!(diagnostics(0, 1, 1, 6, 5).is_none());
     assert!(GUIDE.contains("mygent-android"));
@@ -316,7 +324,7 @@ fn reviewed_android_steps() {
         }];
         assert!(proposal(&c).is_none());
     }
-    let script = "scrollTo grid 20 1\nvisible item\nsetProgress slider -20\nprogress slider -20\ncheck flag\nchecked flag\nuncheck flag\nunchecked flag\nselect tab\nselected tab\ndeselect tab\nunselected tab\nfocus field\nfocused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nblur field\nunfocused field\nscrollDown list\r\nready login\r\ntap login\r\ngone login";
+    let script = "scrollTo grid 20 1\nstable item\nstable slider\nsetProgress slider -20\nprogress slider -20\ncheck flag\nchecked flag\nuncheck flag\nunchecked flag\nselect tab\nselected tab\ndeselect tab\nunselected tab\nfocus field\nfocused field\neditable field\nempty field\nfillSample field\nmatchesSample field\nblur field\nunfocused field\nscrollDown list\r\nready login\r\ntap login\r\ngone login";
     c.messages[0].content = format!("Review\r\n```mygent-android\r\n{script}\r\n```");
     assert_eq!(proposal(&c), Some(script));
     c.pending = true;

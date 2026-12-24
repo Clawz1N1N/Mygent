@@ -36,7 +36,8 @@ final class FreefallPlan {
             if (checked == operation.equals("check")) return Toggle.SATISFIED;
             return canClick ? Toggle.CLICK : Toggle.UNSUPPORTED;
         }
-        boolean observes() { return List.of("progress", "unfocused", "unselected", "ready", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
+        boolean settles() { return operation.equals("ready") || operation.equals("stable"); }
+        boolean observes() { return settles() || List.of("progress", "unfocused", "unselected", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
         String requiredCheck() {
             return switch (operation) {
                 case "setProgress" -> "progress";
@@ -64,7 +65,7 @@ final class FreefallPlan {
     static final int CANCELLED = 1, EXPIRED = 2, INTERRUPTED = 3;
     // Timings and failure codes only. No screen text or app identifiers.
     static final int ASSERT_TIMEOUT = 1, ACTION_FAILED = 2, NOT_FOUND = 3,
-            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7, UNSUPPORTED = 8;
+            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7, UNSUPPORTED = 8, TARGET_CHANGED = 9;
     private int failure, slowest;
     private long peak;
     int failure() { return failure; }
@@ -79,6 +80,7 @@ final class FreefallPlan {
             case DISABLED -> "Control disabled.";
             case FIELD_CHANGED -> "Field no longer empty or editable.";
             case WINDOW_CHANGED -> "Target window unavailable.";
+            case TARGET_CHANGED -> "Control moved or changed after settling. No action sent for this step.";
             case UNSUPPORTED -> "Control does not support this action in its current state.";
             default -> "";
         };
@@ -135,7 +137,7 @@ final class FreefallPlan {
                 throw new IllegalArgumentException();
             Step previous = steps.isEmpty() ? null : steps.get(steps.size()-1);
             if (previous != null && previous.operation().equals("scrollTo") &&
-                    (previous.id().equals(step.id()) || !(step.operation().equals("ready") || step.operation().equals("visible"))))
+                    (previous.id().equals(step.id()) || !(step.settles() || step.operation().equals("visible"))))
                 throw new IllegalArgumentException();
             if (step.operation().equals("fillSample") && !new Step("empty",step.id()).equals(previous))
                 throw new IllegalArgumentException();
@@ -167,6 +169,17 @@ final class FreefallPlan {
         return steps.get(index);
     }
 
+    boolean requiresRecheck() {
+        if (index == 0 || step().observes()) return false;
+        Step prior = steps.get(index - 1);
+        return prior.settles() && prior.id().equals(step().id());
+    }
+
+    boolean unchanged(int window, String bounds, boolean clickable) {
+        return requiresRecheck() && window == stableWindow && bounds != null && bounds.equals(stableBounds)
+                && (clickable || !steps.get(index - 1).operation().equals("ready"));
+    }
+
     void begin(long now) {
         if (interval != 0 || stopped) throw new IllegalStateException();
         began = start = now;
@@ -185,7 +198,7 @@ final class FreefallPlan {
     int observe(boolean success, long now, int window, String bounds, int cause) {
         if (interval == 0 || stopped || now < start) throw new IllegalStateException();
         long elapsed = now - start;
-        boolean ready = step().operation().equals("ready");
+        boolean ready = step().settles();
         int timeout = ready ? 10000 : 2500;
         if (ready || step().operation().equals("gone")) {
             // A transition can temporarily remove a whole subtree. Require a

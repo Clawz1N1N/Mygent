@@ -3,6 +3,8 @@ use super::*;
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 
+#[path = "peer_portable.rs"]
+mod portable;
 #[path = "peer_tasks.rs"]
 pub(super) mod tasks;
 type Fingerprint = [u8; 32];
@@ -24,6 +26,8 @@ struct Selection {
     activity: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     controls: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    portable: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -124,6 +128,8 @@ enum Packet {
         servers: Vec<library::mcp::Endpoint>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         agents: Vec<profiles::Shared>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        components: Vec<library::sharing::Shared>,
         browser: Option<Settings>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         activity: Option<Activity>,
@@ -142,6 +148,8 @@ pub(super) struct Mirror {
     pub available: bool,
     pub can_report: bool,
     pub can_control: bool,
+    pub can_portable: bool,
+    components: portable::Panel,
     suspended: bool,
     tasks: tasks::Panel,
     pub inviter: bool,
@@ -187,6 +195,7 @@ impl Mirror {
     }
     fn reset(&mut self) {
         self.tasks.reset();
+        self.components = Default::default();
         self.last = None;
         self.peer = None;
         self.pending = None;
@@ -307,6 +316,13 @@ impl State {
         } else {
             vec![]
         };
+        let components = if m.portable() {
+            let list = m.components.take(budget);
+            budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
+            list
+        } else {
+            vec![]
+        };
         let agents = if m.agents() {
             let list = self.profiles.exports(&mut m.agents, budget);
             budget = budget.saturating_sub(serde_json::to_vec(&list).unwrap().len());
@@ -372,6 +388,7 @@ impl State {
             && scripts.is_empty()
             && notes.is_empty()
             && servers.is_empty()
+            && components.is_empty()
             && agents.is_empty()
         {
             return;
@@ -390,6 +407,7 @@ impl State {
             notes,
             servers,
             agents,
+            components,
             browser,
             activity,
         };
@@ -417,13 +435,16 @@ impl State {
             return;
         }
         let m = &mut self.devices.mirror;
-        if (scope == "activity" && !m.can_report)
+        if (scope == "portable" && !m.can_portable)
+            || (scope == "activity" && !m.can_report)
             || (scope == "controls" && (!m.can_control || m.suspended))
         {
             return;
         }
         m.local.generation += 1;
-        if scope == "controls" {
+        if scope == "portable" {
+            m.local.portable ^= true
+        } else if scope == "controls" {
             m.local.controls ^= true
         } else if scope == "activity" {
             m.local.activity ^= true
@@ -480,6 +501,7 @@ impl State {
                 available: true,
                 can_report: m.can_report,
                 can_control: m.can_control,
+                can_portable: m.can_portable,
                 inviter: m.inviter,
                 local: scope,
                 ..Default::default()
@@ -538,6 +560,7 @@ impl State {
                 notes,
                 servers,
                 agents,
+                components,
                 browser,
                 activity,
             } => {
@@ -549,9 +572,11 @@ impl State {
                     && scripts.is_empty()
                     && notes.is_empty()
                     && servers.is_empty()
+                    && components.is_empty()
                     && agents.is_empty();
                 if (transient && activity.is_none())
                     || activity.is_some_and(|a| !m.activity() || !a.valid())
+                    || !components.is_empty() && (!m.portable() || !m.components.valid(&components))
                     || !agents.is_empty() && !m.agents()
                     || !servers.is_empty() && !m.mcp()
                     || !notes.is_empty() && !m.memory()
@@ -601,6 +626,7 @@ impl State {
                 self.book.receive(received);
                 self.mcp.receive(incoming_servers);
                 self.profiles.receive(agent_data);
+                m.components.receive(components);
                 if let Some(settings) = browser {
                     // The inviter wins concurrent edits. Later local changes
                     // advance the revision on either side without wall clocks.
@@ -655,6 +681,9 @@ pub(super) fn view(s: &State) -> El {
         .child(label("Enable matching options on both devices. Completed chats include project names and private messages. Browser sync shares full saved URLs, search engine, bookmark bar and theme. Deletions stay local."))
         .child(button("sync-chats",if m.local.chats{"Stop chat sync"}else{"Sync all chats"},m.local.chats,s.dark,|s|s.toggle_sync(false)))
         .child(button("sync-browser",if m.local.browser{"Stop browser sync"}else{"Sync bookmarks & appearance"},m.local.browser,s.dark,|s|s.toggle_sync(true)));
+    if m.can_portable {
+        body = body.child(portable::view(s))
+    }
     if m.can_control {
         body = body.child(tasks::view(s))
     }
@@ -727,6 +756,7 @@ pub(super) fn view(s: &State) -> El {
     for (what, local, remote) in [
         ("Live activity", m.local.activity, m.remote.activity),
         ("MCP", m.local.mcp, m.remote.mcp),
+        ("Portable plugins", m.local.portable, m.remote.portable),
         ("Agents", m.local.agents, m.remote.agents),
         ("Memory", m.local.memory, m.remote.memory),
         ("Scripts", m.local.scripts, m.remote.scripts),
@@ -741,7 +771,14 @@ pub(super) fn view(s: &State) -> El {
         };
         body = body.child(label(&format!("{what} · {status}")))
     }
-    if m.chats() || m.browser() || m.scripts() || m.memory() || m.mcp() || m.agents() {
+    if m.portable()
+        || m.chats()
+        || m.browser()
+        || m.scripts()
+        || m.memory()
+        || m.mcp()
+        || m.agents()
+    {
         body = body.child(label(if m.pending.is_some() {
             "Waiting for save confirmation…"
         } else {
@@ -784,6 +821,7 @@ mod tests {
         s.peer_event(Event::SupportsSync {
             activity: true,
             tasks: true,
+            portable: true,
         });
         rx
     }
@@ -842,7 +880,9 @@ mod tests {
         a.peer_event(Event::SupportsSync {
             activity: false,
             tasks: false,
+            portable: false,
         });
+        a.toggle_scope("portable");
         a.toggle_scope("activity");
         assert!(ar.try_recv().is_err());
         a.toggle_scope("chats");
@@ -1117,6 +1157,7 @@ mod tests {
             notes: vec![],
             servers: vec![],
             agents: vec![],
+            components: vec![],
             activity: None,
             browser: Some(Settings {
                 revision: 9,

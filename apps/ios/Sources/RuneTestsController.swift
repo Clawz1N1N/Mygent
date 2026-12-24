@@ -24,6 +24,9 @@ final class RuneTestsController: UIViewController {
     private let originalPlan: String
     private let verifyGuest = UIButton(configuration: .bordered())
     private let guestPreview = UIButton(configuration: .bordered())
+    private let loadPlan = UIButton(configuration: .bordered())
+    private let forgetHistory = UIButton(configuration: .bordered())
+    private let chatNotice = UILabel()
     private let run = UIButton(configuration: .filled())
     private let stop = UIButton(configuration: .bordered())
     private let recovery = UIButton(configuration: .bordered())
@@ -99,13 +102,12 @@ final class RuneTestsController: UIViewController {
                 element.text = previous.marker
                 result.text = "Loaded the last verified host and marker for this guest and data folder. Review both before testing."
             }
-            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible throughout the test, including after navigation.\n" + (help.text ?? "")
+            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible throughout the test, including after navigation. Mygent keeps the last passing sequence for this guest and data folder in memory only.\n" + (help.text ?? "")
         }
         if !script.text.isEmpty {
-            let notice = UILabel()
-            notice.numberOfLines = 0
-            notice.text = "Draft from chat. Verify the target, every gesture and expected state before starting."
-            stack.addArrangedSubview(notice)
+            chatNotice.numberOfLines = 0
+            chatNotice.text = "Draft from chat. Verify the target, every gesture and expected state before starting."
+            stack.addArrangedSubview(chatNotice)
         }
         script.accessibilityLabel = "Freefall sequence"
         script.font = .preferredFont(forTextStyle: .body)
@@ -139,11 +141,19 @@ final class RuneTestsController: UIViewController {
         command(verifyGuest, "Launch and verify guest") { $0.submit("verifyGuest") }
         guestPreview.isHidden = linkedGuest == nil
         command(guestPreview, "Review guest preview") { $0.submit("capture") }
+        command(loadPlan, "Load last passing sequence") { $0.restorePlan() }
+        command(forgetHistory, "Forget guest test history") { host in
+            guard let guest = host.linkedGuest, !host.pending else { return }
+            host.runner.forgetHistory(for: guest)
+            host.updateHistory()
+            host.result.text = "Forgot the saved host, marker and sequence for this guest and data folder. The editor is unchanged."
+        }
+        updateHistory()
         command(run, "Review test") { $0.submit($0.mode) }
         command(stop, "Stop active test") { $0.runner.cancelLocal() }
         command(clear, "Clear preview") { $0.clearPreview() }
         for view in [result, ping, recovery, reports, bundle, tool, element, expected, direction,
-                     sample, help, verifyGuest, guestPreview, script, run, stop, clear, preview] as [UIView] {
+                     sample, help, verifyGuest, guestPreview, loadPlan, forgetHistory, script, run, stop, clear, preview] as [UIView] {
             stack.addArrangedSubview(view)
         }
         recovery.isHidden = true
@@ -177,6 +187,36 @@ final class RuneTestsController: UIViewController {
         script.isHidden = help.isHidden
     }
 
+    private func updateHistory() {
+        loadPlan.isHidden = true
+        forgetHistory.isHidden = true
+        guard let guest = linkedGuest, let target = runner.guestHistory.target(for: guest) else { return }
+        forgetHistory.isHidden = false
+        loadPlan.isHidden = runner.guestHistory.plan(for: guest, host: target.host, marker: target.marker) == nil
+    }
+
+    private func restorePlan() {
+        guard !pending, presentedViewController == nil, let guest = linkedGuest else { return }
+        guard let plan = runner.guestHistory.plan(for: guest,
+                host: bundle.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
+                marker: element.text ?? "") else {
+            result.text = "This sequence belongs to a different host or marker. Restore the verified values before loading it."
+            return
+        }
+        let apply = { [weak self] in
+            guard let self, !self.pending else { return }
+            script.text = plan
+            chatNotice.isHidden = plan != originalPlan
+            result.text = "Loaded for editing. Review the guest, gestures and checks before running."
+        }
+        if script.text.isEmpty || script.text == plan { apply(); return }
+        let dialog = UIAlertController(title: "Replace the current sequence?",
+            message: "The last passing sequence will replace the text in this editor. Nothing will run.", preferredStyle: .alert)
+        dialog.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+        dialog.addAction(UIAlertAction(title: "Replace", style: .destructive) { _ in apply() })
+        present(dialog, animated: true)
+    }
+
     private func submit(_ action: String) {
         guard !pending, viewIfLoaded?.window != nil, presentedViewController == nil else { return }
         view.endEditing(true)
@@ -188,7 +228,8 @@ final class RuneTestsController: UIViewController {
             if action == "type" { fields["text"] = sample.text }
             if action == "swipe" { fields["direction"] = direction.titleForSegment(at: direction.selectedSegmentIndex)?.lowercased() }
             if action == "batch" {
-                let lines = script.text.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
+                let lines = script.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
                 let checks = lines.map { $0.split(whereSeparator: { $0.isWhitespace }) }
                 guard script.text.utf8.count <= 16 * 1024, checks.count >= 2,
                       checks.allSatisfy({ $0.count == 2 }) else {
@@ -208,6 +249,7 @@ final class RuneTestsController: UIViewController {
         runner.handle(fields, from: self, linkedGuest: ["batch", "capture", "verifyGuest"].contains(action) ? linkedGuest : nil, nativeReport: true) { [weak self] value, error in
             guard let self else { return }
             setPending(false)
+            updateHistory()
             let data = value as? [String: Any]
             recovery.isHidden = data?["canRecover"] as? Bool != true
             result.text = error ?? (data?["error"] as? String) ?? (data?["message"] as? String)
@@ -283,6 +325,8 @@ final class RuneTestsController: UIViewController {
         run.isEnabled = !busy
         verifyGuest.isEnabled = !busy
         guestPreview.isEnabled = !busy
+        loadPlan.isEnabled = !busy
+        forgetHistory.isEnabled = !busy
         ping.isEnabled = !busy
         tool.isEnabled = !busy
         stop.isHidden = !busy

@@ -251,6 +251,7 @@ impl Vm {
         let mut setup = String::new();
         let mut smol = false;
         let mut agent = false;
+        let mut functions = false;
         for line in adapter("pythonBindings").trim().lines() {
             let mut fields = line.split_ascii_whitespace();
             let path = fields.next().unwrap();
@@ -260,6 +261,7 @@ impl Vm {
             let name = fields.next().unwrap();
             let function = fields.next().unwrap();
             agent |= matches!(function, "_mg_adk_agent" | "_MgPydantic");
+            functions |= matches!(function, "_MgStructured" | "_mg_autogen");
             smol |= function == "_MgTool";
             setup.push_str(&format!("_mg_install(\"{path}\",\"{name}\",{function})\n"));
         }
@@ -271,6 +273,9 @@ impl Vm {
             }
             if claude {
                 code.push_str(adapter("claudeAdapter"))
+            }
+            if functions {
+                code.push_str(adapter("pythonFunctionAdapter"))
             }
             if !setup.is_empty() {
                 code.push_str(adapter("pythonModules"));
@@ -709,6 +714,9 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
+        "py" if src.contains("langchain_core.tools") || src.contains("autogen_core.tools") => {
+            40_000_000
+        }
         "py" if src.contains("mcp.server") || src.contains("fastmcp") => 32_000_000,
         "py" if src.contains("smolagents") => 45_000_000,
         "py" if src.contains("google.adk") || src.contains("pydantic_ai") => 36_000_000,

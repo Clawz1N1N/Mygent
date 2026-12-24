@@ -147,11 +147,44 @@ public struct GuestRunnerTarget: Sendable {
 /// This cache never authorizes an action or replaces live marker checks.
 public struct GuestTestHistory {
     private var targets = [URL: GuestRunnerTarget]()
+    private var plans = [URL: String]()
 
     public init() {}
 
     public mutating func record(_ target: GuestRunnerTarget) {
+        if let old = targets[target.launchURL], old.host != target.host || old.marker != target.marker {
+            plans[target.launchURL] = nil
+        }
         targets[target.launchURL] = target
+    }
+
+    /// Retain only a reviewed, fully successful sequence. No permissions or
+    /// screenshots are carried forward. A retry always requires a fresh review.
+    public mutating func remember(_ steps: [(element: String, expect: String)], for target: GuestRunnerTarget,
+                                  report: GuestRunReport, sessionClosed: Bool) {
+        guard sessionClosed, report.outcome == .passed, steps.count == Int(report.total) else { return }
+        var lines = [String]()
+        for (i, step) in steps.enumerated() {
+            let next = i + 1 < steps.count ? steps[i + 1].expect : nil
+            guard RunnerGesture.allowed(step.expect, next: next, batch: true),
+                  step.element.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil else { return }
+            lines.append(step.expect + " " + step.element)
+        }
+        let plan = lines.joined(separator: "\n")
+        guard plan.utf8.count <= 16 * 1024 else { return }
+        record(target)
+        plans[target.launchURL] = plan
+    }
+
+    public func plan(for guest: GuestLaunch, host: String, marker: String) -> String? {
+        guard let previous = target(for: guest), previous.host == host, previous.marker == marker else { return nil }
+        return plans[previous.launchURL]
+    }
+
+    public mutating func forget(_ guest: GuestLaunch) {
+        guard let url = guest.url else { return }
+        targets[url] = nil
+        plans[url] = nil
     }
 
     public func target(for guest: GuestLaunch) -> GuestRunnerTarget? {

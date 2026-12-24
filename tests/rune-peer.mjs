@@ -44,12 +44,18 @@ test('Rune web bridge pairs two isolated clients and transfers a chat only after
     await a.waitForFunction(()=>events.name==='Tablet')
     assert.equal(await a.evaluate(()=>'in' in events),false)
     for(const p of [a,b])await p.waitForFunction(()=>'sync-support' in events)
-    for(const p of [a,b])assert.equal(await p.evaluate(()=>events['sync-support']),'tasks')
+    for(const p of [a,b])assert.equal(await p.evaluate(()=>events['sync-support']),'portable')
     const activity={op:'Changes',from:1,to:1,seq:1,chats:[],browser:null,
       activity:{turns:2,reviewing:1,running:4,finished:2,total:6}}
     await a.evaluate(data=>api.synchronize(JSON.stringify(data)),activity)
     await b.waitForFunction(()=>events.sync)
     assert.deepEqual(await b.evaluate(()=>JSON.parse(events.sync)),activity)
+    await b.evaluate(()=>{delete events.sync})
+    const offerText={op:'Changes',from:1,to:1,seq:2,chats:[],browser:null,
+      components:[{path:'skills/review/SKILL.md',text:'Перевір зміни.'}]}
+    await a.evaluate(data=>api.synchronize(JSON.stringify(data)),offerText)
+    await b.waitForFunction(()=>events.sync)
+    assert.deepEqual(await b.evaluate(()=>JSON.parse(events.sync)),offerText)
     await b.evaluate(()=>{delete events.sync})
     const stop={op:'Task',from:1,to:1,request:{kind:'Stop',ticket:{chat:2,id:9}}}
     await b.evaluate(data=>api.synchronize(JSON.stringify(data)),stop)

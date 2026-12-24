@@ -90,6 +90,39 @@ final class GuestKitTests: XCTestCase {
         XCTAssertNil(GuestTestHistory().target(for: guest))
     }
 
+    func testPassingSequenceIsScopedToVerifiedGuestAndClosedRunner() throws {
+        let guest = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Work"))
+        let other = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Home"))
+        let target = try XCTUnwrap(GuestRunnerTarget(guest: guest, host: "org.example.Host", marker: "demo.ready"))
+        let steps = [(element: "button", expect: "tap"), (element: "next", expect: "visible")]
+        let complete = try XCTUnwrap(GuestRunReport(planned: 2, passed: [true, true], times: [10, 12], interrupted: false))
+        let failed = try XCTUnwrap(GuestRunReport(planned: 2, passed: [true, false], times: [10, 12], interrupted: false))
+        let partial = try XCTUnwrap(GuestRunReport(planned: 2, passed: [true], times: [5], interrupted: true))
+        var history = GuestTestHistory()
+        history.remember(steps, for: target, report: complete, sessionClosed: false)
+        XCTAssertNil(history.target(for: guest))
+        history.remember(steps, for: target, report: complete, sessionClosed: true)
+        XCTAssertNil(history.plan(for: other, host: target.host, marker: target.marker))
+        XCTAssertNil(history.plan(for: guest, host: "org.example.Other", marker: target.marker))
+        XCTAssertNil(history.plan(for: guest, host: target.host, marker: "different"))
+        let replacement = [(element: "cancel", expect: "tap"), (element: "next", expect: "gone")]
+        for report in [failed, partial] {
+            history.remember(replacement, for: target, report: report, sessionClosed: true)
+        }
+        history.remember([("next", "visible"), ("save", "tap")], for: target, report: complete, sessionClosed: true)
+        history.remember([("id\ntap bad", "tap"), ("save", "visible")], for: target, report: complete, sessionClosed: true)
+        XCTAssertEqual(history.plan(for: guest, host: target.host, marker: target.marker), "tap button\nvisible next")
+        let changed = try XCTUnwrap(GuestRunnerTarget(guest: guest, host: target.host, marker: "new.marker"))
+        history.record(changed)
+        history.record(target)
+        XCTAssertNil(history.plan(for: guest, host: target.host, marker: target.marker))
+        history.remember(replacement, for: target, report: complete, sessionClosed: true)
+        XCTAssertEqual(history.plan(for: guest, host: target.host, marker: target.marker), "tap cancel\ngone next")
+        history.forget(guest)
+        XCTAssertNil(history.target(for: guest))
+        XCTAssertNil(history.plan(for: guest, host: target.host, marker: target.marker))
+    }
+
     func testGuestRunnerTargetsAreLocalAndRequireVisibleMarkerIDs() throws {
         let guest = try XCTUnwrap(GuestLaunch(name: "Test Guest.app", container: "Debug-2"))
         let host = "org.example.LiveContainer"

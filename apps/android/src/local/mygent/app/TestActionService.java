@@ -324,6 +324,20 @@ public final class TestActionService extends AccessibilityService {
 
     private int observedWindow, failureCode;
     private String observedBounds;
+    private AccessibilityNodeInfo settlingNode;
+    private int nodeRevision;
+
+    // A list can replace a child at identical coordinates. Check Android's
+    // source identity as well as optional adapter-provided unique item IDs.
+    private String frame(AccessibilityNodeInfo node) {
+        if (settlingNode == null || !node.equals(settlingNode) || !java.util.Objects.equals(node.getUniqueId(), settlingNode.getUniqueId())) {
+            settlingNode = node;
+            nodeRevision++;
+        }
+        android.graphics.Rect rect = new android.graphics.Rect();
+        node.getBoundsInScreen(rect);
+        return rect.isEmpty() ? null : nodeRevision + ":" + rect.flattenToString();
+    }
 
     private void scheduleRead(Runnable read, int delay) {
         if (pendingRead != null) main.removeCallbacks(pendingRead);
@@ -445,12 +459,10 @@ public final class TestActionService extends AccessibilityService {
                             range.getCurrent() == plan.step().value();
                 }
                 case "visible" -> true;
-                case "ready" -> {
-                    android.graphics.Rect rect = new android.graphics.Rect();
-                    node.getBoundsInScreen(rect);
+                case "ready", "stable" -> {
                     observedWindow = root.getWindowId();
-                    observedBounds = rect.flattenToString();
-                    yield !rect.isEmpty() && node.isEnabled() && node.isClickable();
+                    observedBounds = frame(node);
+                    yield observedBounds != null && ("stable".equals(operation) || node.isEnabled() && node.isClickable());
                 }
                 case "focused" -> node.isFocused();
                 case "editable" -> normalText(node);
@@ -537,6 +549,9 @@ public final class TestActionService extends AccessibilityService {
         AccessibilityNodeInfo active = getRootInActiveWindow();
         if (expired() || active == null || active.getWindowId() != root.getWindowId() ||
                 !target.equals(active.getPackageName())) return unavailable(FreefallPlan.WINDOW_CHANGED);
+        if (plan != null && plan.requiresRecheck() &&
+                !plan.unchanged(node.getWindowId(), frame(node), node.isClickable()))
+            return unavailable(FreefallPlan.TARGET_CHANGED);
         // Preserve the window check and the subsequent assertion even on a no-op.
         return alreadySet || node.performAction(action, options);
     }
@@ -561,6 +576,9 @@ public final class TestActionService extends AccessibilityService {
         pendingRead = null;
         if (plan != null) plan.interrupt(FreefallPlan.INTERRUPTED, SystemClock.elapsedRealtime());
         plan = null;
+        settlingNode = null;
+        observedBounds = null;
+        nodeRevision = 0;
         result = message;
         target = resource = operation = sample = expected = null;
         if (banner != null) {

@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
+import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -180,18 +180,19 @@ async function python(module,source,input,validate){
   // Decorators collect callable functions. No MCP listener, resources or host tools.
   const imports=new Set(Array.from(source.matchAll(/^(?:from|import)[ \t]+([\w.]+)/gm),m=>m[1]))
   const claude=imports.has('claude_agent_sdk')
-  let setup='',agent=false,smol=false
+  let setup='',agent=false,smol=false,functions=false
   for(const line of pythonBindings.trim().split('\n')){
     const [path,name,fn]=line.trim().split(' ')
     if(!imports.has(path))continue
     agent||=fn==='_mg_adk_agent'||fn==='_MgPydantic'
+    functions||=fn==='_MgStructured'||fn==='_mg_autogen'
     smol||=fn==='_MgTool'
     setup+='_mg_install("'+path+'","'+name+'",'+fn+')\n'
   }
   const decorated=claude||!!setup
   if(smol)source+="\n"+smolClassAdapter
   if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+
-    (setup?pythonModules+setup:'')+'\n__name__="mygent_tool"\n'+source
+    (functions?pythonFunctionAdapter:'')+(setup?pythonModules+setup:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')
     return 'MicroPython'

@@ -30,6 +30,10 @@ final class WebDriverAgentPlugin {
     private var checkID: String?
     private var cancelReview: (() -> Void)?
 
+    func forgetHistory(for guest: GuestLaunch) {
+        guestHistory.forget(guest)
+    }
+
     /// Only the owning native screen may cancel without an external check ID.
     func cancelLocal() {
         work?.cancel()
@@ -101,6 +105,13 @@ final class WebDriverAgentPlugin {
                     if result["verifiedGuest"] as? Bool == true, let target = step.guestTest {
                         self.guestHistory.record(target)
                     }
+                    if nativeReport, step.action == "batch", let target = step.guestTest,
+                       let passed = result["passed"] as? [Bool], let times = result["times"] as? [Int],
+                       let report = GuestRunReport(planned: step.checks.count, passed: passed, times: times,
+                                                   interrupted: result["interrupted"] as? Bool == true) {
+                        self.guestHistory.remember(step.checks, for: target, report: report,
+                                                   sessionClosed: result["canRecover"] == nil && !Task.isCancelled)
+                    }
                     reply(result, nil)
                 }
                 catch is CleanupError {
@@ -145,7 +156,7 @@ private struct WDAStep {
     let review: String
     let guestTest: GuestRunnerTarget?
     private(set) var checkID: String? = nil
-    private var checks = [(element: String, expect: String)]()
+    private(set) var checks = [(element: String, expect: String)]()
 
     init(_ fields: [String: Any], linkedGuest: GuestLaunch?) throws {
         action = fields["action"] as? String ?? ""

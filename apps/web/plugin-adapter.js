@@ -278,6 +278,22 @@ def _mg_collect(items):
         if isinstance(cls,type) and cls is not _MgTool and issubclass(cls,_MgTool): _mg_bind(cls)
 _mg_collect(list(globals().values()))
 `
+// Standalone Python function wrappers. Never silently discard a custom
+// schema, dispatch hook, dependency injection or strict validation request.
+export const pythonFunctionAdapter=String.raw`
+class _MgStructured:
+    @staticmethod
+    def from_function(func=None,coroutine=None,name=None,description=None,return_direct=False,args_schema=None,infer_schema=True,*,response_format="content"):
+        if (func is None)==(coroutine is None): raise TypeError()
+        if return_direct is not False or args_schema is not None or infer_schema is not True or response_format!="content": raise ValueError()
+        fn=coroutine if func is None else func
+        if not callable(fn): raise TypeError()
+        return _mg_strands(fn,name=name,description=description)
+def _mg_autogen(func,description,name=None,global_imports=(),strict=False):
+    if not callable(func) or not isinstance(description,str): raise TypeError()
+    if global_imports not in ((),[]) or strict is not False: raise ValueError()
+    return _mg_strands(func,name=name,description=description)
+`
 export const pythonAgentAdapter=String.raw`
 # A declared agent can only expose pure local tools, never its model or instructions.
 def _mg_functions(tools):
@@ -455,6 +471,9 @@ llama_index.core.tools FunctionTool _MgFunctionTool
 mcp.server.fastmcp FastMCP _MgMCP
 mcp.server.mcpserver MCPServer _MgMCP
 langchain_core.tools tool _mg_tool
+langchain_core.tools StructuredTool _MgStructured
+langchain_core.tools.structured StructuredTool _MgStructured
+autogen_core.tools FunctionTool _mg_autogen
 langchain.tools tool _mg_tool
 smolagents tool _mg_tool
 agents function_tool _mg_tool
