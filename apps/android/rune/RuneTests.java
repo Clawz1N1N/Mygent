@@ -31,6 +31,17 @@ public final class RuneTests extends Activity {
     private EditText id, sample, expected, plan;
     private int actionIndex;
 
+    // takePlan consumes a single-use Rune ticket. Keep the same plan object
+    // across rotation so a running test can finish and still report its result.
+    // No Activity references, saved-instance bundle or sample text.
+    private record Review(long ticket, String original, FreefallPlan reviewed, boolean edited,
+                          String script, int selection) {}
+
+    @Override public Object onRetainNonConfigurationInstance() {
+        return new Review(ticket, original, reviewed, edited, plan.getText().toString(),
+                action.getSelectedItemPosition());
+    }
+
     private TextView label(String value) {
         TextView v = new TextView(this);
         v.setText(value);
@@ -86,7 +97,7 @@ public final class RuneTests extends Activity {
         id = field("View resource ID", 80, 1);
         sample = field("Sample text only, no secrets", 100, 1);
         expected = field("Expected view ID after action (optional)", 80, 1);
-        TextView guide = label("At least two lines. Keep within 16 KiB and the 30-second session. Write one operation and view ID per line. Follow tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight with visible, enabled, disabled, checked, unchecked, selected or gone. Other checks include focused, editable and empty. Use focus then focused, blur then unfocused, select then selected, or deselect then unselected on consecutive lines with the same ID. These require matching Android accessibility actions. For enabled checkable controls use check then checked or uncheck then unchecked on the same ID. This skips the click if the state already matches, otherwise clicks once and verifies the result. Never retry a failed click automatically. For collections that support direct positioning use scrollTo ID ROW COLUMN with zero-based integers inside the reported dimensions, then visible, stable or ready with a different ID unique to the target item. For sliders use setProgress ID VALUE then progress ID VALUE with the same ID and integer value in the actual range (absolute value up to 16777216). Skip the write if already correct. Use progress ID VALUE alone to observe. Use ready before tapping to wait up to 10 seconds for a stable enabled button. Use stable to wait for a visible control even if not clickable. Immediately following actions on the same ID recheck its window, identity and bounds. For blank text fields use empty, fillSample, matchesSample on consecutive lines with the same ID. This writes Mygent test. Use gone only after interacting with or observing that ID.");
+        TextView guide = label("At least two lines. Keep within 16 KiB and the 30-second session. Write one operation and view ID per line. Follow tap, longPress, forward, backward, scrollUp, scrollDown, scrollLeft or scrollRight with visible, enabled, disabled, checked, unchecked, selected or gone. Other checks include focused, editable and empty. Use focus then focused, blur then unfocused, select then selected, or deselect then unselected on consecutive lines with the same ID. If focus or selection already matches on a supported control, only verify it. Changes require matching Android accessibility actions. For enabled checkable controls use check then checked or uncheck then unchecked on the same ID. This skips the click if the state already matches, otherwise clicks once and verifies the result. Never retry a failed click automatically. For collections that support direct positioning use scrollTo ID ROW COLUMN with zero-based integers inside the reported dimensions, then visible, stable or ready with a different ID unique to the target item. For sliders use setProgress ID VALUE then progress ID VALUE with the same ID and integer value in the actual range (absolute value up to 16777216). Skip the write if already correct. Use progress ID VALUE alone to observe. Use ready before tapping to wait up to 10 seconds for a stable enabled button. Use stable to wait for a visible control even if not clickable. Immediately following actions on the same ID recheck its window, identity and bounds. For blank text fields use empty, fillSample, matchesSample on consecutive lines with the same ID. This writes Mygent test. Use gone only after interacting with or observing that ID.");
         plan = field("tap save_button\nenabled saved", FreefallPlan.SCRIPT_LIMIT, 4);
         action.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> list, View view, int i, long key) {
@@ -102,20 +113,26 @@ public final class RuneTests extends Activity {
             @Override public void onNothingSelected(AdapterView<?> list) { run.setEnabled(false); }
         });
         run = button("Choose test app", this::review);
-        if (getIntent().hasExtra("reviewTicket")) {
+        if (getLastNonConfigurationInstance() instanceof Review prior) {
+            ticket = prior.ticket();
+            original = prior.original();
+            reviewed = prior.reviewed();
+            edited = prior.edited();
+            plan.setText(prior.script());
+            if (prior.selection() >= 0) action.setSelection(prior.selection());
+            if (ticket != 0) reviewHint();
+        } else if (getIntent().hasExtra("reviewTicket")) {
             try {
                 long requested = getIntent().getLongExtra("reviewTicket", 0);
                 String draft = takePlan(requested);
-                if ("".equals(draft)) {
-                    label("Create a Freefall sequence to add its result to the current chat draft.");
-                } else {
+                if (!"".equals(draft)) {
                     new FreefallPlan(draft);
                     original = draft;
                     plan.setText(draft);
                     action.setSelection(ACTIONS.length - 1);
-                    label("Draft from chat. Review every gesture and expected result before choosing your test app.");
                 }
                 ticket = requested;
+                reviewHint();
             } catch (IllegalArgumentException | UnsatisfiedLinkError unavailable) {
                 label("Draft unavailable or expired. Return to Rune to request a fresh review.");
             }
@@ -134,6 +151,11 @@ public final class RuneTests extends Activity {
         button("Stop active test", () -> { TestActionService.cancel(); refresh(); });
         button("Return to Rune", this::finish);
         setContentView(scroll);
+    }
+
+    private void reviewHint() {
+        label(original == null ? "Create a Freefall sequence to add its result to the current chat draft." :
+                "Draft from chat. Review every gesture and expected result before choosing your test app.");
     }
 
     private void review() {

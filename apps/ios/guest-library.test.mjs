@@ -1,6 +1,18 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {readFile} from 'node:fs/promises'
 import {mountIosLab, canRunIosCheck, runIosCheck} from '../web/ios-lab.js'
+
+test('Rune cold launch is a native guest-only verification, separate from reviewed WDA gestures', async()=>{
+  const [ui,runner]=await Promise.all(['RuneTestsController','WebDriverAgentPlugin'].map(name=>
+    readFile(new URL('./Sources/'+name+'.swift',import.meta.url),'utf8')))
+  assert.match(ui,/restartGuest\.isHidden = linkedGuest == nil/)
+  assert.match(ui,/command\(restartGuest, .*submit\("restartGuest"\)/)
+  assert.match(runner,/if action == "restartGuest" && linkedGuest == nil \{\s*throw LabError/)
+  assert.match(runner,/restarting \? \.destructive : \.default/)
+  assert.equal(runner.match(/options\["forceAppLaunch"\] = .*/g)?.join(''), 'options["forceAppLaunch"] = action == "restartGuest"')
+  assert.match(runner,/while !\(try await inspect\(\(guestTest\.marker, "visible"\)\)\)[\s\S]*?if action == "verifyGuest" \|\| action == "restartGuest" \{\s*return \["verifiedGuest": true/)
+})
 
 function openLab(protocol) {
   const elements = [], messages = []

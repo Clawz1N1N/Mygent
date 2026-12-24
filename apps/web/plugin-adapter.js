@@ -294,6 +294,40 @@ def _mg_autogen(func,description,name=None,global_imports=(),strict=False):
     if global_imports not in ((),[]) or strict is not False: raise ValueError()
     return _mg_strands(func,name=name,description=description)
 `
+// Haystack standalone functions and stateless tools with explicit schemas.
+export const haystackAdapter=String.raw`
+def _mg_hay_decorator(function=None,*,name=None,description=None):
+    return _mg_strands(function,name=name,description=description)
+def _mg_hay_function(function,name=None,description=None):
+    if not callable(function): raise TypeError()
+    return _mg_hay_decorator(function,name=name,description=description)
+def _mg_hay_tool(name,description,parameters,function=None,*,async_function=None):
+    if (function is None)==(async_function is None): raise TypeError()
+    fn=async_function if function is None else function
+    if not callable(fn) or not isinstance(name,str) or not name: raise TypeError()
+    if parameters["type"]!="object" or any(k not in ("type","description","properties","required","additionalProperties") for k in parameters): raise ValueError()
+    props=parameters["properties"]
+    required=parameters.get("required",[])
+    extra=parameters.get("additionalProperties",True)
+    if not isinstance(props,dict) or type(extra) is not bool or not isinstance(required,list) or any(k not in props for k in required): raise TypeError()
+    types={"boolean":bool,"integer":int,"number":(int,float),"string":str,"array":list,"object":dict}
+    for field in props.values():
+        if field["type"] not in types or any(k not in ("type","description","enum") for k in field): raise ValueError()
+        if "enum" in field and not isinstance(field["enum"],list): raise TypeError()
+    def invoke(**args):
+        if any(k not in args for k in required): raise TypeError()
+        for k,v in args.items():
+            if k not in props:
+                if not extra: raise TypeError()
+                continue
+            field=props[k]
+            kind=field["type"]
+            if not isinstance(v,types[kind]) or type(v) is bool and kind!="boolean": raise TypeError()
+            if "enum" in field and not any(type(v) is type(e) and v==e for e in field["enum"]): raise ValueError()
+        return fn(**args)
+    _mg_tool(invoke,name=name)
+    return fn
+`
 export const pythonAgentAdapter=String.raw`
 # A declared agent can only expose pure local tools, never its model or instructions.
 def _mg_functions(tools):
@@ -474,6 +508,12 @@ langchain_core.tools tool _mg_tool
 langchain_core.tools StructuredTool _MgStructured
 langchain_core.tools.structured StructuredTool _MgStructured
 autogen_core.tools FunctionTool _mg_autogen
+haystack.tools Tool _mg_hay_tool
+haystack.tools.tool Tool _mg_hay_tool
+haystack.tools tool _mg_hay_decorator
+haystack.tools.from_function tool _mg_hay_decorator
+haystack.tools create_tool_from_function _mg_hay_function
+haystack.tools.from_function create_tool_from_function _mg_hay_function
 langchain.tools tool _mg_tool
 smolagents tool _mg_tool
 agents function_tool _mg_tool

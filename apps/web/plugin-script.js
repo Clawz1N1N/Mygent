@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
+import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,haystackAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -192,7 +192,8 @@ async function python(module,source,input,validate){
   const decorated=claude||!!setup
   if(smol)source+="\n"+smolClassAdapter
   if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+
-    (functions?pythonFunctionAdapter:'')+(setup?pythonModules+setup:'')+'\n__name__="mygent_tool"\n'+source
+    (functions?pythonFunctionAdapter:'')+(setup.includes('_mg_hay_')?haystackAdapter:'')+
+    (setup?pythonModules+setup:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){
     exec('compile('+JSON.stringify(source)+',"plugin.py","exec")')
     return 'MicroPython'

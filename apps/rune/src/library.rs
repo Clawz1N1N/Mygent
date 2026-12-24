@@ -48,6 +48,46 @@ fn local_text(name: &str, bytes: &[u8]) -> Result<Skill, String> {
     })
 }
 impl Skill {
+    pub(crate) fn archived(name: &str, text: &str) -> Option<Self> {
+        use sha2::{Digest, Sha256};
+        if name.trim().is_empty()
+            || name.len() > 1024
+            || name.chars().any(char::is_control)
+            || text.trim().is_empty()
+            || text.contains('\0')
+            || text.len() > 65536
+        {
+            return None;
+        }
+        let revision = format!("{:x}", Sha256::digest(text.as_bytes()));
+        let slug = name.split_whitespace().collect::<Vec<_>>().join("-");
+        let mut path = format!("skills/{slug}/SKILL.md");
+        if portable::kind(&path) != Some(Kind::Skill) || slug.contains('/') {
+            path = format!(
+                "skills/import-{:x}/SKILL.md",
+                Sha256::digest(name.as_bytes())
+            );
+        }
+        Some(Self {
+            name: name.into(),
+            text: text.into(),
+            source: format!("workspace-{}", &revision[..16]),
+            path,
+            revision,
+            enabled: false,
+        })
+    }
+    pub(crate) fn review_text(&self) -> (&str, &str) {
+        (&self.name, &self.text)
+    }
+    pub(crate) fn duplicate(&self, installed: &[Skill]) -> bool {
+        installed
+            .iter()
+            .any(|old| self.matches(old) || (self.text == old.text && self.name == old.name))
+    }
+    fn local_copy(&self) -> bool {
+        self.from_peer() || self.source.starts_with("workspace-") && !self.source.contains('/')
+    }
     fn from_peer(&self) -> bool {
         self.source.starts_with("peer-") && !self.source.contains('/')
     }
@@ -359,7 +399,7 @@ impl State {
         let skills = &mut self.chats[self.active].skills;
         let existing = skills.iter().position(|v| v.matches(&skill));
         if let Some(i) = existing {
-            skill.enabled = skills[i].enabled && !skill.from_peer();
+            skill.enabled = skills[i].enabled && !skill.local_copy();
             skills[i] = skill;
         } else {
             skills.push(skill)
@@ -595,7 +635,7 @@ pub fn view(s: &State) -> El {
             .child(note(&p.location()))
             .child(note(&format!(
                 "{} {}",
-                if p.source == "Local file" || p.from_peer() {
+                if p.source == "Local file" || p.local_copy() {
                     "SHA-256"
                 } else {
                     "Commit"
@@ -614,7 +654,7 @@ pub fn view(s: &State) -> El {
             ));
         if l.review && p.source == "Local file" {
             content = content.child(pick("skill-update", "Choose updated file"));
-        } else if l.review && !p.from_peer() {
+        } else if l.review && !p.local_copy() {
             let (source, path) = (p.source.clone(), p.location());
             content = content
                 .child(note("Saved copy on this device"))

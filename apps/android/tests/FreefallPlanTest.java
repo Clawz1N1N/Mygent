@@ -142,6 +142,16 @@ public final class FreefallPlanTest {
             invalid(command + "tap tab\nvisible tab");
             FreefallPlan transition = new FreefallPlan(command + pair[1] + " tab");
             transition.begin(0);
+            if (!pair[0].equals("check") && !pair[0].equals("uncheck")) {
+                boolean desired = pair[0].equals("focus") || pair[0].equals("select");
+                var step = transition.step();
+                check(step.transition(desired, false, true) == FreefallPlan.Transition.SATISFIED);
+                check(step.transition(desired, true, false) == FreefallPlan.Transition.SATISFIED);
+                check(step.transition(!desired, false, true) == FreefallPlan.Transition.UNSUPPORTED);
+                check(step.transition(!desired, true, false) == FreefallPlan.Transition.PERFORM);
+                if (!desired)
+                    check(step.transition(false, false, false) == FreefallPlan.Transition.UNSUPPORTED);
+            }
             check(!transition.step().observes() && transition.observe(true, 10, 1) > 0);
             check(transition.step().observes() && transition.observe(false, 26, 1) > 0);
             check(transition.observe(true, 42, 1) == 0 && transition.passed() == 2);

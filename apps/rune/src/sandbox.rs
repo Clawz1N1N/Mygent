@@ -277,6 +277,9 @@ impl Vm {
             if functions {
                 code.push_str(adapter("pythonFunctionAdapter"))
             }
+            if setup.contains("_mg_hay_") {
+                code.push_str(adapter("haystackAdapter"))
+            }
             if !setup.is_empty() {
                 code.push_str(adapter("pythonModules"));
                 code.push_str(&setup)
@@ -714,6 +717,7 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
+        "py" if src.contains("haystack.tools") => 45_000_000,
         "py" if src.contains("langchain_core.tools") || src.contains("autogen_core.tools") => {
             40_000_000
         }

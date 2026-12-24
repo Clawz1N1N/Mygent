@@ -1,6 +1,7 @@
 //! Import completed conversations as inert text. Never deserialize a Chat
 //! from the legacy workspace or write to the source database.
 use super::*;
+use crate::library::mcp::Endpoint;
 use std::collections::HashSet;
 const LIMIT: usize = 32 * 1024 * 1024;
 const PAGE: usize = 8;
@@ -11,6 +12,9 @@ pub(super) struct Panel {
     status: String,
     rows: Vec<(bool, Record)>,
     page: usize,
+    skills: Vec<library::Skill>,
+    index: usize,
+    servers: Vec<Endpoint>,
 }
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -64,6 +68,10 @@ struct Source {
     kind: Option<String>,
     #[serde(default)]
     projects: Vec<ProjectLabel>,
+    #[serde(default)]
+    skills: Vec<serde_json::Value>,
+    #[serde(default)]
+    mcp: Vec<serde_json::Value>,
     version: u8,
     chats: Vec<serde_json::Value>,
 }
@@ -71,7 +79,12 @@ struct Source {
 struct ProjectLabel {
     name: String,
 }
-fn read(bytes: &[u8]) -> Result<Vec<Record>, String> {
+struct Import {
+    chats: Vec<Record>,
+    servers: Vec<Endpoint>,
+    skills: Vec<library::Skill>,
+}
+fn read(bytes: &[u8]) -> Result<Import, String> {
     if bytes.len() > LIMIT {
         return Err("Choose a history file up to 32 MiB.".into());
     }
@@ -111,9 +124,43 @@ fn read(bytes: &[u8]) -> Result<Vec<Record>, String> {
         }
     }
     items.sort_by_key(|r| std::cmp::Reverse(r.updated));
-    Ok(items)
+    let mut skills = Vec::new();
+    if source.kind.as_deref() == Some("mygent-profile") {
+        let mut seen = HashSet::new();
+        for row in source.skills {
+            if let (Some(name), Some(body)) = (row["name"].as_str(), row["body"].as_str())
+                && seen.insert((name.to_owned(), body.to_owned()))
+                && let Some(skill) = library::Skill::archived(name, body)
+            {
+                skills.push(skill)
+            }
+        }
+    }
+    let mut servers = Vec::new();
+    if source.kind.as_deref() == Some("mygent-profile") {
+        let mut seen = HashSet::new();
+        for url in source.mcp.iter().filter_map(|v| v.as_str()) {
+            if let Ok(mut e) = Endpoint::new("MCP", url)
+                && e.shareable()
+                && seen.insert(e.url.clone())
+            {
+                if let Some(host) = url::Url::parse(&e.url)
+                    .ok()
+                    .and_then(|u| u.domain().map(str::to_owned))
+                {
+                    e.name = host.chars().take(80).collect();
+                }
+                servers.push(e)
+            }
+        }
+    }
+    Ok(Import {
+        servers,
+        chats: items,
+        skills,
+    })
 }
-async fn source(file: Option<rune::FileHandle>, pass: String) -> Result<Vec<Record>, String> {
+async fn source(file: Option<rune::FileHandle>, pass: String) -> Result<Import, String> {
     if let Some(file) = file {
         #[cfg(not(target_arch = "wasm32"))]
         let bytes = file.read_range_bytes(0, LIMIT + 1);
@@ -152,7 +199,7 @@ impl State {
         };
         let handle = self.handle.clone();
         let epoch = self.devices.epoch;
-        let finish = move |result: Result<Vec<Record>, String>| {
+        let finish = move |result: Result<Import, String>| {
             handle.update(move |s, _| {
                 let d = &mut s.devices;
                 d.migration.busy = false;
@@ -170,9 +217,22 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move { finish(source(file, pass).await) });
     }
-    fn stage_history(&mut self, rows: Vec<Record>) {
+    fn stage_history(
+        &mut self,
+        Import {
+            chats: rows,
+            servers,
+            skills,
+        }: Import,
+    ) {
         let mut ids = known(self);
         let p = &mut self.devices.migration;
+        p.servers = servers
+            .into_iter()
+            .filter(|e| !self.mcp.registered(&e.url))
+            .collect();
+        p.skills = skills;
+        p.index = 0;
         p.rows = rows
             .into_iter()
             .filter(|r| ids.insert(sync::digest(&r.project, &r.messages)))
@@ -183,6 +243,61 @@ impl State {
             "{} new complete conversations. Duplicate or incomplete chats are omitted.",
             p.rows.len()
         );
+    }
+    fn queue_archived_servers(&mut self) {
+        let p = &mut self.devices.migration;
+        if self.devices.running || !self.devices.open || self.store.failed.get() {
+            return;
+        }
+        let prior = self.mcp.waiting();
+        let mut count = 0;
+        for server in &p.servers {
+            let Ok(batch) = self.mcp.stage(vec![server.clone()]) else {
+                break;
+            };
+            self.mcp.receive(batch);
+            count += 1;
+        }
+        if count == 0 {
+            p.status = "Review pending addresses in MCP first.".into();
+            return;
+        }
+        self.save();
+        let p = &mut self.devices.migration;
+        if self.store.failed.get() {
+            self.mcp.undo_receive(prior);
+            p.status = "Could not save MCP addresses.".into();
+            return;
+        }
+        p.servers.drain(..count);
+        p.status = format!(
+            "{} new addresses awaiting review in MCP. No connection made.",
+            self.mcp.waiting() - prior
+        );
+    }
+    fn save_archived_skill(&mut self) {
+        let p = &mut self.devices.migration;
+        if self.devices.running || !self.devices.open || self.store.failed.get() {
+            return;
+        }
+        let Some(skill) = p.skills.get(p.index) else {
+            return;
+        };
+        let installed = &mut self.chats[self.active].skills;
+        if skill.duplicate(installed) {
+            return;
+        }
+        installed.push(skill.clone());
+        self.save();
+        let p = &mut self.devices.migration;
+        if self.store.failed.get() {
+            self.chats[self.active].skills.pop();
+            p.status = "Could not save skill.".into();
+            return;
+        }
+        p.status = "Skill saved disabled. Review and enable in Plugins.".into();
+        p.skills.remove(p.index);
+        p.index = p.index.min(p.skills.len().saturating_sub(1));
     }
     fn import_selected(&mut self) {
         if self.devices.running || self.store.failed.get() {
@@ -233,7 +348,57 @@ pub(super) fn view(s: &State) -> El {
     if !p.status.is_empty() {
         body = body.child(note(&p.status))
     }
-    if p.rows.is_empty() {
+    if !p.servers.is_empty() {
+        body=body.child(note(&format!("{} public MCP addresses. Review each in MCP before saving. No connection or access granted.",p.servers.len())))
+            .child(button("legacy-servers","Queue for MCP review",false,s.dark,State::queue_archived_servers));
+    }
+    if let Some(skill) = p.skills.get(p.index) {
+        let (name, body_text) = skill.review_text();
+        let n = p.skills.len();
+        body = body.child(note(&format!(
+            "Workspace skill {} / {n} · {name}",
+            p.index + 1
+        )));
+        if n > 1 {
+            body = body.child(
+                row()
+                    .gap(4.)
+                    .child(button(
+                        "skill-archive-prev",
+                        "Previous skill",
+                        false,
+                        s.dark,
+                        move |s| {
+                            let p = &mut s.devices.migration;
+                            p.index = (p.index + n - 1) % n
+                        },
+                    ))
+                    .child(button(
+                        "skill-archive-next",
+                        "Next skill",
+                        false,
+                        s.dark,
+                        move |s| {
+                            let p = &mut s.devices.migration;
+                            p.index = (p.index + 1) % n
+                        },
+                    )),
+            );
+        }
+        body = body.child(note(body_text));
+        if skill.duplicate(&s.chats[s.active].skills) {
+            body = body.child(note("Already in the active chat."))
+        } else {
+            body = body.child(button(
+                "skill-archive-save",
+                "Save disabled in active chat",
+                false,
+                s.dark,
+                State::save_archived_skill,
+            ))
+        }
+    }
+    if p.rows.is_empty() && p.skills.is_empty() && p.servers.is_empty() {
         #[cfg(target_arch = "wasm32")]
         let body = body.child(button(
             "legacy-browser",
@@ -242,7 +407,7 @@ pub(super) fn view(s: &State) -> El {
             s.dark,
             |s| s.browse_history(None),
         ));
-        let body=body.child(note("For an encrypted chat or workspace backup, enter its password before choosing the file. Only chats and project labels are imported. Leave blank for plaintext JSON."))
+        let body=body.child(note("For an encrypted chat or workspace backup, enter its password before choosing the file. Review chats and optional workspace skills separately. Leave blank for plaintext JSON."))
             .child(rune::secret_input(&p.password,type_::BODY).key("legacy-password").w_full().h(40.)
             .color(tok::theme(s.dark).text).placeholder("Archive password",tok::theme(s.dark).text_secondary)
             .on_secret_edit(|s:&mut State|&mut s.devices.migration.password));
@@ -267,6 +432,15 @@ pub(super) fn view(s: &State) -> El {
                 },
             ),
         );
+    }
+    if p.rows.is_empty() {
+        return body.child(button(
+            "legacy-cancel",
+            "Discard selection",
+            false,
+            s.dark,
+            |s| s.devices.migration = Panel::default(),
+        ));
     }
     body=body.child(note("Text only. No accounts, tools, files or permissions. Matching project names share project memory. Imported chats are included if you later enable all-chat sync."));
     let selected = p.rows.iter().filter(|(yes, _)| *yes).count();
@@ -374,6 +548,7 @@ mod tests {
             &library_net::blocking(cloud::open_history("local test fixture", &bundle)).unwrap(),
         )
         .unwrap();
+        let records = records.chats;
         assert_eq!(records.len(), 2);
         assert_eq!(records[0].project, "Work");
         assert!(records[1].project.is_empty());
@@ -385,7 +560,7 @@ mod tests {
         "#;
         let bytes = generate(script);
         let raw = library_net::blocking(cloud::open_history("local test fixture", &bytes)).unwrap();
-        assert_eq!(read(&raw).unwrap()[0].messages[1].content, "привіт");
+        assert_eq!(read(&raw).unwrap().chats[0].messages[1].content, "привіт");
         assert!(library_net::blocking(cloud::open_history("wrong test fixture", &bytes)).is_err());
         let altered = String::from_utf8(bytes)
             .unwrap()
@@ -397,6 +572,63 @@ mod tests {
             ))
             .is_err()
         );
+    }
+    #[test]
+    fn workspace_mcp_addresses_require_separate_local_review() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        s.devices.open = true;
+        let data=br#"{"version":1,"kind":"mygent-profile","chats":[],"mcp":["https://docs.example.org/mcp","https://docs.example.org/mcp","https://example.org/token/secret","http://localhost:8000/mcp","https://example.org/mcp?secret=1","https://user@example.org/mcp"]}"#;
+        s.stage_history(read(data).unwrap());
+        assert_eq!(s.devices.migration.servers.len(), 1);
+        assert_eq!(s.mcp.waiting(), 0);
+        s.queue_archived_servers();
+        s.stage_history(read(data).unwrap());
+        s.queue_archived_servers();
+        assert_eq!(s.mcp.waiting(), 1);
+        assert_eq!(s.mcp.enabled_count(), 0);
+        assert!(!s.mcp.registered("https://docs.example.org/mcp"));
+    }
+    #[test]
+    fn workspace_skills_are_reviewed_separately_and_saved_inactive() {
+        let mut rt = app().headless_runtime((390., 840.), rune::Env::default());
+        let s = &mut rt.state;
+        s.devices.open = true;
+        let data = serde_json::json!({"kind":"mygent-profile","version":1,"chats":[],"skills":[
+            {"name":"Мій огляд","body":"Review output","enabled":true,"source":"account"},
+            {"name":"Мій огляд","body":"Review output"},
+            {"name":"Other","body":"  "},{"name":"Bad","body":"bad\0body"},
+            {"name":"../../commands/x","body":"Different"}]})
+        .to_string();
+        let parse = || read(data.as_bytes()).unwrap();
+        s.stage_history(parse());
+        assert_eq!(s.devices.migration.skills.len(), 2);
+        s.import_selected();
+        assert!(s.chats[0].skills.is_empty());
+        s.save_archived_skill();
+        assert_eq!(s.chats[0].skills.len(), 1);
+        let row = serde_json::to_value(&s.chats[0].skills[0]).unwrap();
+        assert_eq!(row["enabled"], false);
+        assert_eq!(row["name"], "Мій огляд");
+        assert!(row["source"].as_str().unwrap().starts_with("workspace-"));
+        assert!(row["path"].as_str().unwrap().starts_with("skills/import-"));
+        s.stage_history(parse());
+        s.save_archived_skill();
+        assert_eq!(s.chats[0].skills.len(), 1);
+        s.devices.migration.index = 1;
+        s.devices.running = true;
+        s.save_archived_skill();
+        assert_eq!(s.chats[0].skills.len(), 1);
+        s.devices.running = false;
+        s.save_archived_skill();
+        assert_eq!(s.chats[0].skills.len(), 2);
+        assert!(
+            !serde_json::to_value(&s.chats[0].skills[1]).unwrap()["path"]
+                .as_str()
+                .unwrap()
+                .contains("..")
+        );
+        rt.frame(0.);
     }
     #[test]
     fn selective_local_migration_is_additive_and_never_restores_capabilities() {

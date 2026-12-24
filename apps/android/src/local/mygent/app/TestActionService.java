@@ -242,6 +242,8 @@ public final class TestActionService extends AccessibilityService {
         if (plan != null || (expected != null && !expected.isEmpty()))
             info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED |
                     AccessibilityEvent.TYPE_VIEW_SCROLLED | AccessibilityEvent.TYPE_VIEW_CLICKED;
+        if (plan != null)
+            info.eventTypes |= AccessibilityEvent.TYPE_VIEW_FOCUSED | AccessibilityEvent.TYPE_VIEW_SELECTED;
         info.notificationTimeout = info.eventTypes == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ? 80 : 16;
         setServiceInfo(info);
     }
@@ -526,8 +528,15 @@ public final class TestActionService extends AccessibilityService {
                     case "select" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SELECT;
                     default -> AccessibilityNodeInfo.AccessibilityAction.ACTION_CLEAR_SELECTION;
                 };
-                if (plan == null || !node.getActionList().contains(requested))
+                if (plan == null) return false;
+                boolean focus = operation.equals("focus") || operation.equals("blur");
+                var actions = node.getActionList();
+                var next = plan.step().transition(focus ? node.isFocused() : node.isSelected(),
+                        actions.contains(requested), focus ? node.isFocusable() :
+                                actions.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SELECT));
+                if (next == FreefallPlan.Transition.UNSUPPORTED)
                     return unavailable(FreefallPlan.UNSUPPORTED);
+                alreadySet = next == FreefallPlan.Transition.SATISFIED;
                 action = requested.getId();
             }
             case "tap" -> action = AccessibilityNodeInfo.ACTION_CLICK;

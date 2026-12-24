@@ -76,7 +76,8 @@ final class WebDriverAgentPlugin {
             cancel()
         }
         confirm.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in cancel() })
-        confirm.addAction(UIAlertAction(title: "Continue", style: .default) { _ in
+        let restarting = step.action == "restartGuest"
+        confirm.addAction(UIAlertAction(title: restarting ? "Restart host" : "Continue", style: restarting ? .destructive : .default) { _ in
             guard self.cancelReview != nil else { return }
             self.cancelReview = nil
             guard UIApplication.shared.applicationState == .active else {
@@ -168,8 +169,11 @@ private struct WDAStep {
         expected = fields["expected"] as? String ?? ""
         // A web request cannot supply a launch URL. The target is a typed
         // value from the native IPA library and never comes from JSON.
+        if action == "restartGuest" && linkedGuest == nil {
+            throw LabError("Choose a LiveContainer guest in the native library first.")
+        }
         if let linkedGuest {
-            guard ["batch", "capture", "verifyGuest"].contains(action), bundle != guest,
+            guard ["batch", "capture", "verifyGuest", "restartGuest"].contains(action), bundle != guest,
                   let target = GuestRunnerTarget(guest: linkedGuest, host: bundle, marker: element) else {
                 throw LabError("Check the LiveContainer host ID and enter an exact guest-only marker.")
             }
@@ -188,6 +192,11 @@ private struct WDAStep {
         var heading = "Launch or activate \(bundle).\n"
         if let linkedGuest {
             heading += "Guest \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container)\n"
+            if action == "restartGuest" {
+                review = "Restart \(bundle)? This closes the current guest and may discard unsaved work.\n"
+                    + "Open \(linkedGuest.name) · \(linkedGuest.container.isEmpty ? "default" : linkedGuest.container) and verify the visible marker \(element). No screenshots or gestures."
+                return
+            }
             if action == "verifyGuest" {
                 review = heading + "Wait for the unique visible marker \(element)? No screenshots or gestures."
                 return
@@ -347,7 +356,12 @@ private struct WDAStep {
         var options: JSON = ["bundleId": bundle, "forceAppLaunch": false, "shouldTerminateApp": false]
         // WDA opens this deep link against the specified signed host. Never
         // retry a failed guest launch by activating the host without the link.
-        if let guestTest { options["initialUrl"] = guestTest.launchURL.absoluteString }
+        if let guestTest {
+            // WDA can skip initialUrl for an already foregrounded host. A cold
+            // start is a separate, explicitly reviewed preflight, never a retry.
+            options["initialUrl"] = guestTest.launchURL.absoluteString
+            options["forceAppLaunch"] = action == "restartGuest"
+        }
         let capabilities = options
         try Task.checkCancellation()
         // Once session creation is sent, recover its ID even during a stop so
@@ -491,7 +505,7 @@ private struct WDAStep {
                         try await Task.sleep(for: .milliseconds(interval))
                         interval = min(320, interval * 2)
                     }
-                    if action == "verifyGuest" {
+                    if action == "verifyGuest" || action == "restartGuest" {
                         return ["verifiedGuest": true, "message": "Host active and guest marker visible. Review your test sequence. The target will be checked again before running."]
                     }
                     if action == "capture" {

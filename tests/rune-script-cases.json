@@ -1,6 +1,14 @@
 [
   {
     "lang": "py",
+    "file": "haystack.py",
+    "source": "from haystack.tools import Tool, tool, create_tool_from_function\n@tool(name='echo')\ndef echo(text): return text\ndef twice(value): return value*2\nother=create_tool_from_function(twice,'double')\nasync def tag(n,label): return label+str(n)\nt=Tool(name='tag',description='Tag',parameters={'type':'object','properties':{'n':{'type':'integer'},'label':{'type':'string','enum':['A','B']}},'required':['n','label'],'additionalProperties':False},async_function=tag)",
+    "params": {"name":"tag","arguments":{"n":7,"label":"A"}},
+    "bad": {"name":"tag","arguments":{"n":true,"label":"B"}},
+    "out": "A7"
+  },
+  {
+    "lang": "py",
     "file": "structured.py",
     "source": "from langchain_core.tools import StructuredTool as Tool\ndef scale(value, factor=2): return value*factor\nasync def offset(value): return value+1\ntools=[Tool.from_function(scale, name='multiply', description='Scale'), Tool.from_function(coroutine=offset, name='add', description='Increment')]",
     "params": {"name":"add","arguments":{"value":4}},

@@ -32,6 +32,17 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
+        if(c.file==='haystack.py'){
+          const call=(name,args,src=source)=>run('py',src,JSON.stringify({name,arguments:args}))
+          assert.equal(await call('echo',{text:'ok'}),'ok')
+          assert.equal(await call('double',{value:21}),'42')
+          for(const args of [{n:7},{n:7,label:'X'},{n:7,label:'A',extra:1}])
+            await assert.rejects(call('tag',args))
+          for(const src of [source.replace('async_function=tag','async_function=tag,inputs_from_state={}'),
+            source.replace("'type':'integer'","'type':'integer','minimum':1"),
+            source.replace("@tool(name='echo')","@tool(name='echo',outputs_to_state={})")])
+            await assert.rejects(call('echo',{text:'ok'},src))
+        }
         if(c.file==='pi-session.ts'){
           for(const items of [[1],[1,2,3],[-1,2],[1,101],[1.1,2]]){
             await assert.rejects(run('js',source,JSON.stringify({action:'sub',items})))

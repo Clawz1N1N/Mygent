@@ -21,6 +21,7 @@ final class FreefallPlan {
             "scrollUp", "scrollDown", "scrollLeft", "scrollRight", "scrollTo");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     enum Toggle { SATISFIED, CLICK, UNSUPPORTED }
+    enum Transition { SATISFIED, PERFORM, UNSUPPORTED }
     record Step(String operation, String id, Integer value, Integer column) {
         Step(String operation, String id) { this(operation, id, null, null); }
         boolean inside(int rows, int columns) {
@@ -35,6 +36,17 @@ final class FreefallPlan {
                 return Toggle.UNSUPPORTED;
             if (checked == operation.equals("check")) return Toggle.SATISFIED;
             return canClick ? Toggle.CLICK : Toggle.UNSUPPORTED;
+        }
+        // Android often exposes only the inverse action once a control has
+        // reached the requested state. A plain label is not a cleared control.
+        Transition transition(boolean current, boolean canRequest, boolean canSet) {
+            boolean desired = switch (operation) {
+                case "focus", "select" -> true;
+                case "blur", "deselect" -> false;
+                default -> throw new IllegalArgumentException();
+            };
+            if (current != desired) return canRequest ? Transition.PERFORM : Transition.UNSUPPORTED;
+            return current || canSet || canRequest ? Transition.SATISFIED : Transition.UNSUPPORTED;
         }
         boolean settles() { return operation.equals("ready") || operation.equals("stable"); }
         boolean observes() { return settles() || List.of("progress", "unfocused", "unselected", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }

@@ -23,6 +23,7 @@ final class RuneTestsController: UIViewController {
     private let reviewToken: UInt64
     private let originalPlan: String
     private let verifyGuest = UIButton(configuration: .bordered())
+    private let restartGuest = UIButton(configuration: .bordered())
     private let guestPreview = UIButton(configuration: .bordered())
     private let loadPlan = UIButton(configuration: .bordered())
     private let forgetHistory = UIButton(configuration: .bordered())
@@ -139,6 +140,9 @@ final class RuneTestsController: UIViewController {
         reports.isHidden = true
         verifyGuest.isHidden = linkedGuest == nil
         command(verifyGuest, "Launch and verify guest") { $0.submit("verifyGuest") }
+        restartGuest.isHidden = linkedGuest == nil
+        restartGuest.tintColor = .systemRed
+        command(restartGuest, "Restart host and verify guest…") { $0.submit("restartGuest") }
         guestPreview.isHidden = linkedGuest == nil
         command(guestPreview, "Review guest preview") { $0.submit("capture") }
         command(loadPlan, "Load last passing sequence") { $0.restorePlan() }
@@ -153,7 +157,7 @@ final class RuneTestsController: UIViewController {
         command(stop, "Stop active test") { $0.runner.cancelLocal() }
         command(clear, "Clear preview") { $0.clearPreview() }
         for view in [result, ping, recovery, reports, bundle, tool, element, expected, direction,
-                     sample, help, verifyGuest, guestPreview, loadPlan, forgetHistory, script, run, stop, clear, preview] as [UIView] {
+                     sample, help, verifyGuest, restartGuest, guestPreview, loadPlan, forgetHistory, script, run, stop, clear, preview] as [UIView] {
             stack.addArrangedSubview(view)
         }
         recovery.isHidden = true
@@ -246,7 +250,7 @@ final class RuneTestsController: UIViewController {
         let changed = originalPlan.isEmpty || script.text != originalPlan
         setPending(true)
         result.text = "Waiting for local review and runner response…"
-        runner.handle(fields, from: self, linkedGuest: ["batch", "capture", "verifyGuest"].contains(action) ? linkedGuest : nil, nativeReport: true) { [weak self] value, error in
+        runner.handle(fields, from: self, linkedGuest: ["batch", "capture", "verifyGuest", "restartGuest"].contains(action) ? linkedGuest : nil, nativeReport: true) { [weak self] value, error in
             guard let self else { return }
             setPending(false)
             updateHistory()
@@ -324,6 +328,7 @@ final class RuneTestsController: UIViewController {
         direction.isEnabled = !busy
         run.isEnabled = !busy
         verifyGuest.isEnabled = !busy
+        restartGuest.isEnabled = !busy
         guestPreview.isEnabled = !busy
         loadPlan.isEnabled = !busy
         forgetHistory.isEnabled = !busy

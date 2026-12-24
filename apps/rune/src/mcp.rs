@@ -71,7 +71,7 @@ impl Endpoint {
             url: url.into(),
         })
     }
-    fn shareable(&self) -> bool {
+    pub(crate) fn shareable(&self) -> bool {
         if Self::new(&self.name, &self.url).as_ref() != Ok(self) {
             return false;
         }
@@ -92,7 +92,7 @@ impl Registry {
     pub(crate) fn enabled_count(&self) -> usize {
         self.items.iter().filter(|e| e.enabled).count()
     }
-    pub(super) fn registered(&self, address: &str) -> bool {
+    pub(crate) fn registered(&self, address: &str) -> bool {
         Endpoint::new("server", address).is_ok_and(|e| self.contains(&e))
     }
     pub(super) fn allowed(&self, address: &str) -> bool {
@@ -135,6 +135,9 @@ impl Registry {
     }
     pub(crate) fn receive(&mut self, items: Vec<Endpoint>) {
         self.inbox.extend(items)
+    }
+    pub(crate) fn undo_receive(&mut self, prior: usize) {
+        self.inbox.truncate(prior)
     }
     pub(crate) fn waiting(&self) -> usize {
         self.inbox.len()
@@ -440,7 +443,7 @@ pub(super) fn panel(s: &State) -> El {
         p = p.child(card)
     }
     if !s.mcp.inbox.is_empty() {
-        p=p.child(label("From a paired device · review the full address. Accepted entries stay disabled until enabled locally."));
+        p=p.child(label("From a paired device or workspace backup · review the full address. Accepted entries stay disabled until enabled locally."));
         for (i, cfg) in s.mcp.inbox.iter().enumerate() {
             p = p
                 .child(label(&cfg.name))
