@@ -133,6 +133,8 @@ Choose a name, create an invitation and compare the pairing code on both devices
 
 **Send file** transfers one file directly to a verified peer. Choosing it sends immediately. Native clients accept up to 4 MiB minus 194 bytes per file. Rune in the browser uses the web workspace's 5 MiB WebRTC file protocol. Check the name and size, then **Save as…** or discard. Disconnecting drops unsaved transfers. The chat model never receives file bytes. Sensitive filenames and common model formats are blocked, but check the contents yourself before sending.
 
+**Share live activity** appears for compatible Rune peers. Enable it on both devices to see the connected device's active chat count, pending reviews and worker progress above the composer. No message content, account names, files or execution permissions are shared by this switch. Status stays in memory and clears on disconnect or revocation. Completed chats use their own separate permission.
+
 **Automatic sync** lasts for the current verified connection. Each device chooses what to share. The same option must be enabled at both ends. After a local save, changes are sent in both directions. The receiving client acknowledges storage. Disabling sync stops subsequent imports. Deletions stay local and an item can return on a later pairing.
 
 - **Sync all chats** shares completed text turns and project labels. Matching histories gain new turns. Divergent replies are preserved in separate conversations.

@@ -462,6 +462,13 @@ pub struct Batch {
     stopped: bool,
 }
 impl Batch {
+    pub(super) fn progress(&self) -> (usize, usize, usize) {
+        (
+            self.active,
+            self.next.saturating_sub(self.active),
+            self.reports.len(),
+        )
+    }
     fn new(offer: Offer) -> Self {
         Self {
             reports: vec![None; offer.tasks.len()],

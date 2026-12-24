@@ -36,7 +36,7 @@ export async function launch(op,text,callback){
      compare:code=>{current.code=code},
      receiveLive:packet=>{
        if(current.peer?.ready&&packet?.v===1&&packet.type==='hello'&&typeof packet.name==='string'&&packet.name.length<=40)
-         {emit('name',packet.name);if(packet.runeSync===1)emit('sync-support')}
+         {emit('name',packet.name);if(packet.runeSync===1)emit('sync-support',packet.runeActivity===1?'yes':'no')}
      },
      receive:archive=>{
        if(archive?.runeSync===1&&current.peer?.ready)emit('sync',JSON.stringify(archive.packet))
@@ -69,7 +69,7 @@ export async function sendfile(name,bytes){
 export async function transmit(text,name){
  const current=session
  try{
-   if(name){await current.peer.sendLive({v:1,type:'hello',name,runeSync:1,tools:[],prompts:false});return}
+   if(name){await current.peer.sendLive({v:1,type:'hello',name,runeSync:1,runeActivity:1,tools:[],prompts:false});return}
    if(!text){await current.peer.confirm();return}
    await current.peer.send(JSON.parse(text))
    if(session===current)current.callback('sent','')
@@ -134,7 +134,9 @@ impl State {
                         }
                         "in" => Event::Received(value.into_bytes()),
                         "sent" => Event::Sent,
-                        "sync-support" => Event::SupportsSync,
+                        "sync-support" => Event::SupportsSync {
+                            activity: value == "yes",
+                        },
                         "sync" => Event::Sync(value.into_bytes()),
                         "notice" => {
                             s.devices.status = value;

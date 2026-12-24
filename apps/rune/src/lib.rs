@@ -799,6 +799,21 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(v) = accounts::progress(s) {
         body = body.child(v)
     }
+    if let Some(status) = s.devices.remote_activity() {
+        body = body.child(
+            el().key("peer-progress")
+                .role("button")
+                .label(status.clone())
+                .focusable(true)
+                .w_full()
+                .padding(8.)
+                .radius(10.)
+                .fill(t.card)
+                .hover_fill(t.hover)
+                .child(text(status).font(type_::LABEL).wrap().color(t.text))
+                .on_press(|s: &mut State| s.devices.open = true),
+        );
+    }
     if let Some(wait) = budget::paused(s) {
         body = body.child(wait)
     }

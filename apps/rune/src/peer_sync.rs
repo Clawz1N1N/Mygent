@@ -18,6 +18,8 @@ struct Selection {
     mcp: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     agents: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    activity: bool,
 }
 #[derive(Serialize, Deserialize, Clone, Eq, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -42,6 +44,63 @@ struct Settings {
     display: Display,
     bookmarks: Vec<String>,
 }
+// Counts only. Never include prompts, titles, account labels or device commands.
+#[derive(Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Activity {
+    turns: usize,
+    reviewing: usize,
+    running: usize,
+    finished: usize,
+    total: usize,
+}
+impl Activity {
+    fn read(chats: &[Chat]) -> Self {
+        let mut a = Self::default();
+        for c in chats.iter().filter(|c| c.pending) {
+            a.turns += 1;
+            a.reviewing += usize::from(c.offer.is_some());
+            if let Some(batch) = &c.batch {
+                let (active, done, total) = batch.progress();
+                a.running += active;
+                a.finished += done;
+                a.total += total;
+            }
+        }
+        a
+    }
+    fn valid(self) -> bool {
+        self.reviewing <= self.turns
+            && self.finished <= self.total
+            && self.running <= self.total - self.finished
+            && (self.turns > self.reviewing || self.total == 0)
+    }
+    fn label(self, name: &str) -> String {
+        let name = if name.is_empty() { "Peer" } else { name };
+        if self.turns == 0 {
+            return format!("{name} · Idle");
+        }
+        let mut text = format!("{name} · Active chats: {}", self.turns);
+        if self.reviewing > 0 {
+            text.push_str(&format!(" · Awaiting review: {}", self.reviewing))
+        }
+        if self.total > 0 {
+            text.push_str(&format!(
+                " · Workers: {} running · {}/{} finished",
+                self.running, self.finished, self.total
+            ))
+        }
+        text
+    }
+}
+impl Devices {
+    pub(crate) fn remote_activity(&self) -> Option<String> {
+        if !self.ready || !self.mirror.activity() {
+            return None;
+        }
+        self.mirror.peer.map(|a| a.label(&self.remote))
+    }
+}
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", deny_unknown_fields)]
 enum Packet {
@@ -62,6 +121,8 @@ enum Packet {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         agents: Vec<profiles::Shared>,
         browser: Option<Settings>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        activity: Option<Activity>,
     },
     Saved {
         seq: u64,
@@ -70,7 +131,10 @@ enum Packet {
 #[derive(Default)]
 pub(super) struct Mirror {
     pub available: bool,
+    pub can_report: bool,
     pub inviter: bool,
+    last: Option<Activity>,
+    peer: Option<Activity>,
     local: Selection,
     remote: Selection,
     sent: u64,
@@ -88,6 +152,9 @@ pub(super) struct Mirror {
     skipped: usize,
 }
 impl Mirror {
+    fn activity(&self) -> bool {
+        self.can_report && self.local.activity && self.remote.activity
+    }
     fn chats(&self) -> bool {
         self.local.chats && self.remote.chats
     }
@@ -107,6 +174,8 @@ impl Mirror {
         self.local.browser && self.remote.browser
     }
     fn reset(&mut self) {
+        self.last = None;
+        self.peer = None;
         self.pending = None;
         self.skipped = 0;
         self.known.clear();
@@ -278,7 +347,12 @@ impl State {
                 chats.push(record)
             }
         }
-        if chats.is_empty()
+        let activity = m
+            .activity()
+            .then(|| Activity::read(&self.chats))
+            .filter(|a| Some(*a) != m.last);
+        if activity.is_none()
+            && chats.is_empty()
             && browser.is_none()
             && scripts.is_empty()
             && notes.is_empty()
@@ -286,6 +360,9 @@ impl State {
             && agents.is_empty()
         {
             return;
+        }
+        if activity.is_some() {
+            m.last = activity
         }
         m.sent += 1;
         m.pending = Some(m.sent);
@@ -299,6 +376,7 @@ impl State {
             servers,
             agents,
             browser,
+            activity,
         };
         self.send_sync(packet);
     }
@@ -324,8 +402,13 @@ impl State {
             return;
         }
         let m = &mut self.devices.mirror;
+        if scope == "activity" && !m.can_report {
+            return;
+        }
         m.local.generation += 1;
-        if scope == "agents" {
+        if scope == "activity" {
+            m.local.activity ^= true
+        } else if scope == "agents" {
             m.local.agents ^= true
         } else if scope == "mcp" {
             m.local.mcp ^= true
@@ -356,6 +439,7 @@ impl State {
             let scope = m.local;
             *m = Mirror {
                 available: true,
+                can_report: m.can_report,
                 inviter: m.inviter,
                 local: scope,
                 ..Default::default()
@@ -410,16 +494,19 @@ impl State {
                 servers,
                 agents,
                 browser,
+                activity,
             } => {
                 if from != m.remote.generation || to != m.local.generation || seq <= m.received {
                     return Ok(());
                 }
-                if (chats.is_empty()
+                let transient = chats.is_empty()
                     && browser.is_none()
                     && scripts.is_empty()
                     && notes.is_empty()
                     && servers.is_empty()
-                    && agents.is_empty())
+                    && agents.is_empty();
+                if (transient && activity.is_none())
+                    || activity.is_some_and(|a| !m.activity() || !a.valid())
                     || !agents.is_empty() && !m.agents()
                     || !servers.is_empty() && !m.mcp()
                     || !notes.is_empty() && !m.memory()
@@ -431,6 +518,12 @@ impl State {
                     || m.known.len() + chats.len() > 16384
                 {
                     return Err(());
+                }
+                if transient {
+                    m.peer = activity;
+                    m.received = seq;
+                    self.send_sync(Packet::Saved { seq });
+                    return Ok(());
                 }
                 let incoming = checked_chats(chats).map_err(|_| ())?;
                 if let Some(settings) = &browser {
@@ -493,6 +586,9 @@ impl State {
                         m.branches += 1
                     }
                 }
+                if activity.is_some() {
+                    m.peer = activity
+                }
                 m.received = seq;
                 self.save();
                 if self.store.failed.get() {
@@ -514,6 +610,13 @@ pub(super) fn view(s: &State) -> El {
         .child(label("Enable matching options on both devices. Completed chats include project names and private messages. Browser sync shares full saved URLs, search engine, bookmark bar and theme. Deletions stay local."))
         .child(button("sync-chats",if m.local.chats{"Stop chat sync"}else{"Sync all chats"},m.local.chats,s.dark,|s|s.toggle_sync(false)))
         .child(button("sync-browser",if m.local.browser{"Stop browser sync"}else{"Sync bookmarks & appearance"},m.local.browser,s.dark,|s|s.toggle_sync(true)));
+    if m.can_report {
+        body=body.child(label("Live activity shares only counts of active chats, workers and pending reviews with another compatible Rune client."))
+        .child(button("sync-activity",if m.local.activity{"Stop sharing activity"}else{"Share live activity"},m.local.activity,s.dark,|s|s.toggle_scope("activity")));
+    }
+    if let Some(summary) = s.devices.remote_activity() {
+        body = body.child(label(&summary))
+    }
     body=body.child(label("Script sync shares installed source files, including any private text inside them. Incoming files require review and separate activation."))
         .child(button("sync-tools",if m.local.scripts{"Stop script sync"}else{"Share installed scripts"},m.local.scripts,s.dark,|s|s.toggle_scope("scripts")));
     body=body.child(label("Share all saved profile and project notes. Private chat notes stay here. Review incoming notes in Memory before use."))
@@ -574,6 +677,7 @@ pub(super) fn view(s: &State) -> El {
         ));
     }
     for (what, local, remote) in [
+        ("Live activity", m.local.activity, m.remote.activity),
         ("MCP", m.local.mcp, m.remote.mcp),
         ("Agents", m.local.agents, m.remote.agents),
         ("Memory", m.local.memory, m.remote.memory),
@@ -629,7 +733,7 @@ mod tests {
         s.devices.tx = Some(tx);
         s.devices.ready = true;
         s.devices.mirror.inviter = leader;
-        s.peer_event(Event::SupportsSync);
+        s.peer_event(Event::SupportsSync { activity: true });
         rx
     }
     fn drain(a: &mut State, b: &mut State, ar: &Receiver<Command>, br: &Receiver<Command>) {
@@ -673,6 +777,74 @@ mod tests {
         drain(a, b, &ar, &br);
         assert_eq!(a.scripts.waiting(), 0);
         assert_eq!(b.scripts.waiting(), 1);
+    }
+    #[test]
+    fn old_peers_never_receive_unknown_activity_fields() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let a = &mut x.state;
+        let ar = connected(a, true);
+        a.peer_event(Event::SupportsSync { activity: false });
+        a.toggle_scope("activity");
+        assert!(ar.try_recv().is_err());
+        a.toggle_scope("chats");
+        let Command::Sync(bytes) = ar.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(!String::from_utf8_lossy(&bytes).contains("activity"));
+    }
+    #[test]
+    fn live_activity_is_mutual_transient_and_coalesces_while_unacknowledged() {
+        let mut x = app().headless_runtime((375., 812.), rune::Env::default());
+        let mut y = app().headless_runtime((375., 812.), rune::Env::default());
+        let (a, b) = (&mut x.state, &mut y.state);
+        let (ar, br) = (connected(a, true), connected(b, false));
+        a.chats[0].draft = "secret".into();
+        a.chats[0].pending = true;
+        a.toggle_scope("activity");
+        drain(a, b, &ar, &br);
+        assert!(b.devices.remote_activity().is_none());
+        b.toggle_scope("activity");
+        drain(a, b, &ar, &br);
+        assert_eq!(
+            b.devices.remote_activity().unwrap(),
+            "Peer · Active chats: 1"
+        );
+        a.chats[0].pending = false;
+        a.sync_after_save();
+        for _ in 0..21 {
+            a.chats[0].pending ^= true;
+            a.sync_after_save()
+        }
+        let Command::Sync(bytes) = ar.try_recv().unwrap() else {
+            panic!()
+        };
+        assert!(!String::from_utf8_lossy(&bytes).contains("secret"));
+        assert!(ar.try_recv().is_err());
+        b.peer_event(Event::Sync(bytes));
+        drain(a, b, &ar, &br);
+        assert_eq!(
+            b.devices.remote_activity().unwrap(),
+            "Peer · Active chats: 1"
+        );
+        b.devices.remote = "QA tablet".into();
+        b.devices.open = false;
+        a.chats[0].pending = false;
+        a.sync_after_save();
+        drain(a, b, &ar, &br);
+        assert_eq!(b.devices.remote_activity().unwrap(), "QA tablet · Idle");
+        b.toggle_scope("activity");
+        drain(a, b, &ar, &br);
+        assert!(a.devices.remote_activity().is_none() && b.devices.remote_activity().is_none());
+        assert!(
+            !Activity {
+                running: 1,
+                finished: usize::MAX,
+                total: usize::MAX,
+                turns: 1,
+                ..Default::default()
+            }
+            .valid()
+        );
     }
     #[test]
     fn both_opt_in_before_changes_and_pending_drafts_are_private() {
@@ -886,6 +1058,7 @@ mod tests {
             notes: vec![],
             servers: vec![],
             agents: vec![],
+            activity: None,
             browser: Some(Settings {
                 revision: 9,
                 display: Display::read(a),

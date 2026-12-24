@@ -109,7 +109,9 @@ enum Event {
     #[cfg(not(target_arch = "wasm32"))]
     Restored(std::sync::mpsc::SyncSender<Command>),
     Sync(Vec<u8>),
-    SupportsSync,
+    SupportsSync {
+        activity: bool,
+    },
     Offer(String),
     Compare(String),
     Ready {
@@ -247,7 +249,10 @@ impl Devices {
                     self.event(Event::Ready { names: true });
                 }
             }
-            Event::SupportsSync => self.mirror.available = true,
+            Event::SupportsSync { activity } => {
+                self.mirror.available = true;
+                self.mirror.can_report = activity;
+            }
             Event::Sync(_) => {} // Handled by State::peer_event before dispatch.
             Event::Offer(text) => {
                 self.offer = TextEdit::new(text);
@@ -608,7 +613,10 @@ mod tests {
         };
         assert_eq!(x, y);
         for endpoint in [&ar, &br] {
-            assert!(matches!(next(endpoint), Event::SupportsSync));
+            assert!(matches!(
+                next(endpoint),
+                Event::SupportsSync { activity: true }
+            ));
         }
         a.send(Command::Confirm).unwrap();
         assert!(br.recv_timeout(Duration::from_millis(300)).is_err());
@@ -681,7 +689,10 @@ mod tests {
         let (b, br) = link(tls::Start::Join(code));
         for events in [&ar, &br] {
             assert!(matches!(next(events), Event::Compare(_)));
-            assert!(matches!(next(events), Event::SupportsSync));
+            assert!(matches!(
+                next(events),
+                Event::SupportsSync { activity: true }
+            ));
         }
         for sender in [&a, &b] {
             sender.send(Command::Confirm).unwrap()
