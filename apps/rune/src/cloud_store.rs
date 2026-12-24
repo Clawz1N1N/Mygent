@@ -11,7 +11,7 @@ mod folder;
 #[path = "cloud_transport.rs"]
 mod transport;
 pub(crate) async fn open_history(pass: &str, data: &[u8]) -> Result<Vec<u8>> {
-    folder::open_blob(pass, data, "mygent-archive-v1").await
+    folder::open_blob(pass, data, &["mygent-archive-v1", "mygent-workspace-v1"]).await
 }
 pub(super) const SETTINGS: &str = "00000000000000000000000000000000";
 pub(super) fn modern(base: &str) -> bool {

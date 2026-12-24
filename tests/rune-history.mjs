@@ -51,7 +51,11 @@ test('Rune Web can authenticate chat archives from the existing web backup write
       const envelope=new Uint8Array([77,71,66,49,...un64(data.salt),...un64(data.iv),...un64(data.ciphertext)])
       const raw=await cloudCrypt(pass,data.format,envelope,false)
       const refused=await cloudCrypt(pass,'mygent-checkpoint-v1',envelope,false).then(()=>false,()=>true)
-      return [JSON.parse(new TextDecoder().decode(raw)).chats[0].messages[0].content,refused]
+      const {seal,materialFor}=await import('./cloud.js')
+      const profile=JSON.parse(await seal(raw,await materialFor(pass)))
+      const bundle=new Uint8Array([77,71,66,49,...un64(profile.salt),...un64(profile.iv),...un64(profile.ciphertext)])
+      const restored=await cloudCrypt(pass,profile.format,bundle,false)
+      return [new TextDecoder().decode(restored)===new TextDecoder().decode(raw),JSON.parse(new TextDecoder().decode(raw)).chats[0].messages[0].content,refused]
     },code)
-    assert.deepEqual(result,['Привіт',true])
+    assert.deepEqual(result,[true,'Привіт',true])
   })

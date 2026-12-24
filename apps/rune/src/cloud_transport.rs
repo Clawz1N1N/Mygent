@@ -50,7 +50,10 @@ pub(super) async fn crypt(
     key.fill(0);
     let nonce = Nonce::assume_unique_for_key(iv);
     let aad = Aad::from(
-        if matches!(name, "mygent-checkpoint-v1" | "mygent-archive-v1") {
+        if matches!(
+            name,
+            "mygent-checkpoint-v1" | "mygent-archive-v1" | "mygent-workspace-v1"
+        ) {
             name.as_bytes().to_vec()
         } else {
             format!("mygent-rune-cloud-v1/{name}").into_bytes()
@@ -170,7 +173,7 @@ export async function cloudCrypt(pass,name,data,seal){
  const salt=seal?cloudRandom(16):bytes.slice(4,20),iv=seal?cloudRandom(12):bytes.slice(20,32)
  const material=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey'])
  const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt,iterations:600000},material,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])
- const alg={name:'AES-GCM',iv,additionalData:enc.encode((name==='mygent-checkpoint-v1'||name==='mygent-archive-v1')?name:'mygent-rune-cloud-v1/'+name)}
+ const alg={name:'AES-GCM',iv,additionalData:enc.encode((name==='mygent-checkpoint-v1'||name==='mygent-archive-v1'||name==='mygent-workspace-v1')?name:'mygent-rune-cloud-v1/'+name)}
  if(!seal)return new Uint8Array(await crypto.subtle.decrypt(alg,key,bytes.slice(32)))
  const body=new Uint8Array(await crypto.subtle.encrypt(alg,key,bytes))
  const out=new Uint8Array(32+body.length)

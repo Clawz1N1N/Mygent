@@ -507,14 +507,15 @@ async fn seal(pass: &str, data: &V) -> Result<Vec<u8>> {
     Ok(raw)
 }
 async fn open(pass: &str, raw: &[u8]) -> Result<V> {
-    decode(&open_blob(pass, raw, FORMAT).await?)
+    decode(&open_blob(pass, raw, &[FORMAT]).await?)
 }
-pub(super) async fn open_blob(pass: &str, raw: &[u8], format: &str) -> Result<Vec<u8>> {
+pub(super) async fn open_blob(pass: &str, raw: &[u8], allowed: &[&str]) -> Result<Vec<u8>> {
     if raw.len() > MAX {
         return Err(OPEN.into());
     }
     let obj: V = serde_json::from_slice(raw).map_err(|_| OPEN)?;
-    if obj["format"] != format {
+    let format = obj["format"].as_str().ok_or(OPEN)?;
+    if !allowed.contains(&format) {
         return Err(OPEN.into());
     }
     let field = |k: &str| {
