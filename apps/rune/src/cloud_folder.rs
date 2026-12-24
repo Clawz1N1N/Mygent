@@ -507,11 +507,14 @@ async fn seal(pass: &str, data: &V) -> Result<Vec<u8>> {
     Ok(raw)
 }
 async fn open(pass: &str, raw: &[u8]) -> Result<V> {
+    decode(&open_blob(pass, raw, FORMAT).await?)
+}
+pub(super) async fn open_blob(pass: &str, raw: &[u8], format: &str) -> Result<Vec<u8>> {
     if raw.len() > MAX {
         return Err(OPEN.into());
     }
     let obj: V = serde_json::from_slice(raw).map_err(|_| OPEN)?;
-    if obj["format"] != FORMAT {
+    if obj["format"] != format {
         return Err(OPEN.into());
     }
     let field = |k: &str| {
@@ -525,15 +528,13 @@ async fn open(pass: &str, raw: &[u8]) -> Result<V> {
     if s.len() != 16 || iv.len() != 12 || c.len() < 16 {
         return Err(OPEN.into());
     }
-    decode(
-        &transport::crypt(
-            pass,
-            FORMAT,
-            [b"MGB1".as_slice(), &s, &iv, &c].concat(),
-            false,
-        )
-        .await?,
+    transport::crypt(
+        pass,
+        format,
+        [b"MGB1".as_slice(), &s, &iv, &c].concat(),
+        false,
     )
+    .await
 }
 fn document(id: &str, s: Snapshot) -> Result<V> {
     if id == SETTINGS

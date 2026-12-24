@@ -131,7 +131,7 @@ The Rune web entry point is `rune.html`. It requires the web-target wasm-bindgen
 
 While disconnected from peers, open **Devices** and choose **Read this site's Mygent chats** in Rune Web on the same origin and browser profile, or **Choose history JSON** on any Rune client. Select the conversations to copy. Imports preserve completed text turns and project names where provided. Identical conversations in the same project are skipped. The original store remains unchanged and your current chat stays open.
 
-The local importer reads Mygent version 1 history JSON up to 32 MiB. It excludes unfinished turns, credentials stored separately from message text, model assignments, attachments, tool permissions, and drafts. Message text itself can contain sensitive data. Matching project names use the same project notes. Enabling all-chat sync later will also share imported conversations.
+In the original web client, choose **Encrypted backup → Save to device**. In Rune, enter the archive password before choosing the file. The password is independent of cloud credentials. Supported files are encrypted `mygent-archive-v1` chat archives up to 8 MiB and plaintext Mygent version 1 history JSON up to 32 MiB. Workspace archives use a different format. It excludes unfinished turns, credentials stored separately from message text, model assignments, attachments, tool permissions, and drafts. Message text itself can contain sensitive data. Matching project names use the same project notes. Enabling all-chat sync later will also share imported conversations.
 
 ## Devices
 

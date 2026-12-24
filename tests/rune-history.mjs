@@ -33,3 +33,25 @@ test('Rune migration reads legacy IndexedDB without creating, changing or forwar
       read:{version:1,chats:[{title:'One',project:'Робота',updated:42,messages:[
         {role:'user',content:'hello'},{role:'assistant',content:'world'}]}]}})
   })
+
+test('Rune Web can authenticate chat archives from the existing web backup writer',
+  {skip:!process.env.MYGENT_TEST_URL},async t=>{
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+    t.after(()=>browser.close())
+    const page=await browser.newPage()
+    await page.goto(new URL('standard.json',process.env.MYGENT_TEST_URL).href)
+    const code=(await readFile('apps/rune/src/cloud_transport.rs','utf8')).match(/inline_js\s*=\s*r#"([\s\S]*?)"#/)[1]
+    const result=await page.evaluate(async code=>{
+      const {cloudCrypt}=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+      const {encrypt,un64}=await import('./backup.js')
+      const pass='local test fixture'
+      const data=JSON.parse(await encrypt({version:1,chats:[{title:'Test',updated:0,messages:[
+        {role:'user',content:'Привіт'},{role:'assistant',content:'Hello'}
+      ]}]},pass))
+      const envelope=new Uint8Array([77,71,66,49,...un64(data.salt),...un64(data.iv),...un64(data.ciphertext)])
+      const raw=await cloudCrypt(pass,data.format,envelope,false)
+      const refused=await cloudCrypt(pass,'mygent-checkpoint-v1',envelope,false).then(()=>false,()=>true)
+      return [JSON.parse(new TextDecoder().decode(raw)).chats[0].messages[0].content,refused]
+    },code)
+    assert.deepEqual(result,['Привіт',true])
+  })

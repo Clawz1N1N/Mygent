@@ -585,7 +585,8 @@ pub fn view(s: &State) -> El {
                 .items_center()
                 .child(text("Devices").font(type_::TITLE).grow(1.).color(t.text))
                 .child(button("peer-close", "Back to chat", false, s.dark, |s| {
-                    s.devices.open = false
+                    s.devices.open = false;
+                    s.devices.migration = Default::default()
                 })),
         )
         .child(

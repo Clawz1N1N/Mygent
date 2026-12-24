@@ -7,6 +7,7 @@ const PAGE: usize = 8;
 #[derive(Default)]
 pub(super) struct Panel {
     busy: bool,
+    password: rune::SecretInput,
     status: String,
     rows: Vec<(bool, Record)>,
     page: usize,
@@ -84,13 +85,17 @@ fn read(bytes: &[u8]) -> Result<Vec<Record>, String> {
     items.sort_by_key(|r| std::cmp::Reverse(r.updated));
     Ok(items)
 }
-async fn source(file: Option<rune::FileHandle>) -> Result<Vec<Record>, String> {
+async fn source(file: Option<rune::FileHandle>, pass: String) -> Result<Vec<Record>, String> {
     if let Some(file) = file {
         #[cfg(not(target_arch = "wasm32"))]
         let bytes = file.read_range_bytes(0, LIMIT + 1);
         #[cfg(target_arch = "wasm32")]
         let bytes = file.read_range(0, LIMIT + 1).await;
-        return read(&bytes.map_err(|_| "Cannot read history file.")?);
+        let bytes = bytes.map_err(|_| "Cannot read history file.")?;
+        if pass.is_empty() {
+            return read(&bytes).map_err(|_|"Expected history JSON. For an encrypted chat backup enter its password before choosing the file.".into());
+        }
+        return read(&cloud::open_history(&pass, &bytes).await?);
     }
     #[cfg(target_arch="wasm32")]
     return read(web::read(LIMIT as u32).await.map_err(|_|"Cannot read the original workspace. Check this site and browser profile or use a JSON export up to 32 MiB.")?.as_bytes());
@@ -108,6 +113,11 @@ impl State {
         if self.devices.running || self.devices.migration.busy {
             return;
         }
+        let pass = if file.is_some() {
+            self.devices.migration.password.expose_secret(str::to_owned)
+        } else {
+            String::new()
+        };
         self.devices.migration = Panel {
             busy: true,
             ..Default::default()
@@ -128,9 +138,9 @@ impl State {
             })
         };
         #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(move || finish(library_net::blocking(source(file))));
+        std::thread::spawn(move || finish(library_net::blocking(source(file, pass))));
         #[cfg(target_arch = "wasm32")]
-        wasm_bindgen_futures::spawn_local(async move { finish(source(file).await) });
+        wasm_bindgen_futures::spawn_local(async move { finish(source(file, pass).await) });
     }
     fn stage_history(&mut self, rows: Vec<Record>) {
         let mut ids = known(self);
@@ -204,6 +214,10 @@ pub(super) fn view(s: &State) -> El {
             s.dark,
             |s| s.browse_history(None),
         ));
+        let body=body.child(note("For an encrypted chat backup, enter its password before choosing the file. Leave blank for plaintext JSON."))
+            .child(rune::secret_input(&p.password,type_::BODY).key("legacy-password").w_full().h(40.)
+            .color(tok::theme(s.dark).text).placeholder("Archive password",tok::theme(s.dark).text_secondary)
+            .on_secret_edit(|s:&mut State|&mut s.devices.migration.password));
         return body.child(
             button("legacy-file", "Choose history JSON", false, s.dark, |_| {}).on_press(
                 |_: &mut State, tx: &mut rune::Tx| {
@@ -308,6 +322,39 @@ pub(super) fn view(s: &State) -> El {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "Uses Node WebCrypto and the original web backup writer"]
+    fn web_backup_opens_locally_only_with_correct_password() {
+        let script = r#"
+          import {encrypt} from './apps/web/backup.js'
+          process.stdout.write(await encrypt({version:1,chats:[{title:'Title',updated:4,messages:[
+            {role:'user',content:'hello'},{role:'assistant',content:'привіт'}
+          ]}]},'local test fixture'))
+        "#;
+        let output = std::process::Command::new("node")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .args(["--input-type=module", "-e", script])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let raw = library_net::blocking(cloud::open_history("local test fixture", &output.stdout))
+            .unwrap();
+        assert_eq!(read(&raw).unwrap()[0].messages[1].content, "привіт");
+        assert!(
+            library_net::blocking(cloud::open_history("wrong test fixture", &output.stdout))
+                .is_err()
+        );
+        let altered = String::from_utf8(output.stdout)
+            .unwrap()
+            .replace("mygent-archive-v1", "mygent-checkpoint-v1");
+        assert!(
+            library_net::blocking(cloud::open_history(
+                "local test fixture",
+                altered.as_bytes()
+            ))
+            .is_err()
+        );
+    }
     #[test]
     fn selective_local_migration_is_additive_and_never_restores_capabilities() {
         let mut rt = app().headless_runtime((390., 840.), rune::Env::default());

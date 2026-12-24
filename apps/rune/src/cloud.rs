@@ -5,6 +5,7 @@ use rune::{SecretInput, prefs::Prefs, secret_input};
 mod review;
 #[path = "cloud_store.rs"]
 mod storage;
+pub(crate) use storage::open_history;
 use storage::{Access, Index, Job, Snapshot};
 
 #[derive(Clone, Default, Serialize, Deserialize)]
