@@ -329,6 +329,7 @@ function message(m,index) {
   if(m.role==="user"&&m.mentions)profileUI.highlight(body,body.textContent);
   el.append(body);
   if(m.role==="user")for(const entry of m.answers||[])showClarification(el,entry);
+  for(const note of m.transfers||[])el.append(node("small",note,"routeNotice"));
   if(m.content&&m.role==="assistant")renderReply(body,m);
   if(m.content){
     el.append(metadata(m,route.accounts()));
@@ -770,6 +771,12 @@ $("composer").onsubmit=async e=>{
         if(article)showClarification(article,entry);
         persist(current);
         feed.scrollTop=feed.scrollHeight;
+      },(slot,from,to,restored)=>{
+        const uk=document.documentElement.lang==='uk'
+        const title=restored?(uk?'Роль повернено':'Owner restored'):(uk?'Тимчасова передача':'Temporary handoff')
+        const note=title+' · '+(slot?'#'+slot:(uk?'Лідер':'Lead'))+' · '+author(from)+' → '+author(to)
+        ;(reply.transfers??=[]).push(note)
+        body.parentElement?.append(node('small',note,'routeNotice'))
       });
       const execute=isParallel?parallel:isTeam?team:isAgent?agent:automatic?coordinate:invoke;
       const reportExchange=item=>{
@@ -873,6 +880,7 @@ $("composer").onsubmit=async e=>{
   } finally {
     const pinned=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90;
     questions.clear();
+    window.dispatchEvent(new CustomEvent("mygent:cooldown"))
     if(!local&&(succeeded||!signal.aborted))window.dispatchEvent(new CustomEvent("mygent:tone",{detail:succeeded?"final":"error"}));
     setPromptRefresh(signal);
     clearEnglish(signal);

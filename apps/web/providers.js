@@ -495,6 +495,9 @@ export async function generate({accounts, worker, messages, recovery, image, med
   const blocked=new Map();
   const savedOrder=route.slice()
   const retryState=signal&&recovery instanceof Map?recovery:null
+  function notifyRoute(a,kind,until){
+    if(retryState&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent('mygent:cooldown',{detail:{id:a.id,model:a.model,kind,until}}))
+  }
   function remember(account,error){
     if(!retryState)return
     const key=keyOf(account)
@@ -509,6 +512,8 @@ export async function generate({accounts, worker, messages, recovery, image, med
       const delay=[5,10,15,30][Math.min(attempt,3)]*60000
       retryState.set(key,{attempt:attempt+1,until:Math.max(Date.now()+delay,error.until||0)})
     }
+    const wait=retryState.get(key)
+    if(wait)notifyRoute(account,wait.until===Infinity?'payment':wait.attempt?'error':'quota',wait.until)
   }
   async function pause(account,until){
     const id=Symbol('wait')
@@ -573,7 +578,7 @@ export async function generate({accounts, worker, messages, recovery, image, med
       const input = prepared.reduce((n, m) => n + estimate(m.content), extraInput);
       trackPrompt(signal,prepared);
       const result=await attempt({account, worker, history:prepared, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
-      if(retryState && !(retryState.get(keyOf(account))?.until>Date.now()))retryState.delete(keyOf(account))
+      if(retryState && !(retryState.get(keyOf(account))?.until>Date.now())&&retryState.delete(keyOf(account)))notifyRoute(account,'ready',0)
       return result
     } catch (error) {
       signal?.throwIfAborted();

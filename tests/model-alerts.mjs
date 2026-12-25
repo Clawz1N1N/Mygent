@@ -86,5 +86,25 @@ test('Model toast and local chime follow manual changes, handoffs and per-worker
   assert.match(await notices.first().textContent(),/Модель змінено/)
   assert.equal(await page.evaluate(()=>tones.length),0)
   await notices.first().waitFor({state:'detached'})
+  await page.evaluate(async()=>{
+    document.documentElement.lang='en'
+    const {initProviderStrip}=await import('./provider-strip.js')
+    const first={id:'first'},second={id:'second'}
+    window.selectTestChat=other=>{window.route.chatScope(()=>other?second:first);window.route.refreshChat()}
+    window.selectTestChat(false)
+    initProviderStrip(window.route)
+  })
+  await page.click('.providerChip[data-provider=custom]')
+  const details=page.locator('#providerDetails')
+  await details.getByRole('button',{name:'gamma · Backup priority 0 +',exact:true}).click()
+  assert.equal(await page.evaluate(()=>window.route.priority('profile2')),1)
+  await page.evaluate(()=>window.selectTestChat(true))
+  assert.equal(await page.evaluate(()=>window.route.priority('profile2')),0)
+  await page.evaluate(()=>{
+    window.selectTestChat(false)
+    window.dispatchEvent(new CustomEvent('mygent:cooldown',{detail:{id:'profile2',model:'gamma',kind:'quota',until:Date.now()+60000}}))
+  })
+  await page.locator('.providerIndicator[data-state=quota]').waitFor()
+  assert.equal(await page.evaluate(()=>window.route.priority('profile2')),1)
   assert.deepEqual(errors,[])
 })

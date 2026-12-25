@@ -69,3 +69,8 @@
 .providerDetail summary{cursor:pointer;color:var(--muted)}
 .providerIndicator.excluded{opacity:.6;filter:grayscale(1)}
 #providerStrip .providerDetail button[data-chat-account]{background:var(--hover);border-radius:9px;justify-content:center;margin-block:7px}
+
+.providerDot[data-state=quota]{background:light-dark(#996104,#ffbc43)}
+.providerDot[data-state=partial]{background:light-dark(#8754bb,#c79bf2)}
+.providerIndicator[data-state=quota]{color:light-dark(#865505,#ffbc43)}
+.providerIndicator[data-state=error]{color:light-dark(#b62020,#ff8a7e)}

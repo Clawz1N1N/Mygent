@@ -103,7 +103,19 @@ export function initAccounts(saved, persist) {
     draw()
     window.dispatchEvent(new Event("mygent:accounts-changed"))
   }
+  route.priority=id=>{
+    const p=target().routePriorities?.[id]
+    return Number.isSafeInteger(p)&&p>=0?p:0
+  }
+  route.setPriority=(id,priority)=>{
+    if(!Number.isSafeInteger(priority)||priority<0||!accounts.some(a=>a.id===id))return
+    const chat=target()
+    chat.routePriorities={...chat.routePriorities,[id]:priority}
+    if(chat.id)persist(chat)
+    route.refreshChat()
+  }
   route.adoptChat=chat=>{
+    if(draft.routePriorities)chat.routePriorities=draft.routePriorities
     if(draft.excludedAccounts?.length)chat.excludedAccounts=draft.excludedAccounts
     draft={}
   }
@@ -123,7 +135,7 @@ export function initAccounts(saved, persist) {
   function route() {
     const first = chosen();
     if (!first) return [];
-    return [first,...available().filter(a=>a!==first && a.fallback)]
+    return [first,...available().filter(a=>a!==first && a.fallback).sort((a,b)=>route.priority(b.id)-route.priority(a.id))]
       .map(a=>({...a,key:secrets.get(a.id)||""}));
   }
 
@@ -603,7 +615,7 @@ export function initAccounts(saved, persist) {
     }else if(a)editor(a);
   };
   route.accounts=()=>accounts.map(({id,label,model,modelLabel,provider,enabled,cliProfile})=>({id,label,model:modelLabel||model,provider,enabled,cliProfile}));
-  route.profiles=()=>available().map(a=>({...a,key:secrets.get(a.id)||""}));
+  route.profiles=()=>available().map(a=>({...a,priority:route.priority(a.id),key:secrets.get(a.id)||""}));
   route.allProfiles=()=>accounts.filter(a=>a.enabled).map(a=>({...a,key:secrets.get(a.id)||""}));
   return route;
 }

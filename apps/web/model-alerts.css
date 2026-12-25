@@ -26,3 +26,5 @@
 #questions textarea {width:100%;resize:vertical;padding:8px;font:inherit;color:var(--text);background:transparent;border:1px solid var(--border);border-radius:9px}
 #questions small,.clarification strong {color:var(--muted)}
 .clarification b {display:block;white-space:pre-wrap}
+
+.routeNotice{display:block;color:var(--muted);margin-block:.4rem;overflow-wrap:anywhere}

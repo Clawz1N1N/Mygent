@@ -20,6 +20,7 @@ export async function runAgents(items,signal,run){
 // The GGUF runtime hosts a single inference at a time. Serialize only calls
 // which could use it. Never hold this reservation while waiting for a peer.
 export function turnInvoker(invoke){
+  if(invoke.serializesLocalInference)return invoke
   let local=Promise.resolve()
   return args=>{
     args.signal?.throwIfAborted()

@@ -104,7 +104,23 @@ export function initProviderStrip(route,{chats=()=>[],current=()=>null}={}) {
   host.append(expand,list,add,panel);
   let profiles=[],active,pinned=false;
   const health=new Map();
-  const status=a=>isSubscription(a.provider)?quota(route.subscription?.(a)):health.get(a.id)||pending;
+  const cooldowns=new Map()
+  const status=a=>{
+    const base=isSubscription(a.provider)?quota(route.subscription?.(a)):health.get(a.id)||pending
+    const waits=a.ids.map(id=>cooldowns.get(id)).filter(v=>v&&v.until>Date.now())
+    if(!waits.length)return base
+    const state=waits.every(v=>v.kind==='quota')?'quota':'error'
+    const message=waits.map(v=>v.model+' · '+(v.kind==='payment'?tr('Top up required','Поповніть баланс'):
+      (v.kind==='quota'?tr('Limit','Ліміт'):tr('Retry','Повтор'))+' · '+clock(v.until))).join(' / ')
+    return {...base,message,state:waits.length===a.ids.length?state:'partial'}
+  }
+  window.addEventListener('mygent:cooldown',e=>{
+    const v=e.detail
+    if(!v)cooldowns.clear()
+    else if(v.until>Date.now())cooldowns.set(v.id,v)
+    else cooldowns.delete(v.id)
+    draw()
+  })
   function close() {
     pinned=false;
     active=null;
@@ -150,6 +166,21 @@ export function initProviderStrip(route,{chats=()=>[],current=()=>null}={}) {
       toggle.dataset.chatAccount=a.id
       toggle.setAttribute('aria-pressed',String(!disabled))
       toggle.title=tr('Applies to new turns','Діє з наступного запиту')
+      if(route.setPriority){
+        for(const [i,id] of a.ids.entries()){
+          const priority=route.priority(id)
+          const controls=node('div',null,'row')
+          const less=action('−',()=>route.setPriority(id,priority-1))
+          less.disabled=priority===0
+          const more=action('+',()=>route.setPriority(id,priority+1))
+          const title=a.models[i]+' · '+tr('Backup priority','Пріоритет резерву')+' '+priority
+          less.setAttribute('aria-label',title+' −')
+          more.setAttribute('aria-label',title+' +')
+          controls.append(node('small',title),less,more)
+          row.append(controls)
+        }
+        row.append(node('small',tr('Higher goes first among approved backups on the next turn.','Вищий пріоритет діє серед дозволених резервів з наступного запиту.')))
+      }
       const stats=usageDetails(a.ids,chats())
       const all=node('details'), summary=node('summary',tr('Chats used','Використано в чатах')+' · '+stats.used.length)
       all.append(summary)
@@ -198,6 +229,7 @@ export function initProviderStrip(route,{chats=()=>[],current=()=>null}={}) {
         const text=s.windows?.map(w=>w.compact).filter(Boolean).join(' · ');
         const indicator=node('span',null,'providerIndicator');
         indicator.append(dot);
+        indicator.dataset.state=s.state;
         if(a.ids.some(id=>route.excluded?.(id))){
           indicator.classList.add('excluded')
           indicator.append(tr('Off','Вимк.'))

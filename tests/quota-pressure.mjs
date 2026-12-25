@@ -70,3 +70,20 @@ test('Parallel tasks retain their own successful successor for follow-ups',async
     }})
   assert.equal(seen.at(-1),'backup')
 })
+
+test('reviewed web routes retain the original owner, share handoffs and isolate account details',async()=>{
+  const {interactive}=await import('../apps/web/questions.js')
+  const events=[],seen=[]
+  const invoke=interactive(async({accounts,messages})=>{
+    seen.push(accounts.map(a=>a.id))
+    if(seen.length===1)return {accountId:backup.id,text:'MYGENT_HANDOFF {"to":1,"task":"Check text","resume":true}'}
+    assert.match(messages[0].content,/routing changes/)
+    assert.doesNotMatch(messages[0].content,/secret-profile/)
+    return {accountId:accounts[0].id,text:'complete'}
+  },()=>assert.fail(),()=>assert.fail(),(slot,from,to,restored)=>events.push([slot,from.id,to.id,restored]))
+  await coordinate({signal:new AbortController().signal,accounts:[{...lead,label:'secret-profile'},backup],
+    peers:[{account:other}],workerFallback:true,messages,authorize:()=>true,
+    onExchange(){},onAssignment(){},onWorker(){},onToken(){},invoke})
+  assert.deepEqual(seen,[['lead','backup'],['other','backup'],['lead','backup']])
+  assert.deepEqual(events,[[0,'lead','backup',false],[0,'backup','lead',true]])
+})

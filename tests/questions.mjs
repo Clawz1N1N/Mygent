@@ -107,3 +107,21 @@ test('Chat resumes the same provider exactly once after a reviewed answer',{skip
   assert.match(calls[1].text,/"answer":"B"/)
   assert.equal(await page.locator('.clarification b').textContent(),'B')
 })
+
+test('a pending question releases the shared local model until its answer arrives',{timeout:3000},async()=>{
+  const {turnInvoker}=await import('../apps/web/agent-queue.js')
+  const seen=[]
+  let answer,started
+  const waiting=new Promise(resolve=>{started=resolve})
+  const invoke=turnInvoker(interactive(async({worker})=>{
+    seen.push(worker.number)
+    return {accountId:'a',text:seen.length===1?question:'done'}
+  },()=>new Promise(resolve=>{answer=resolve;started()}),()=>{}))
+  const req=number=>({...args(),accounts:[{id:'a',provider:'local-hf',model:'tiny'}],worker:{number}})
+  const one=invoke(req(1))
+  await waiting
+  await invoke(req(2))
+  answer('B')
+  await one
+  assert.deepEqual(seen,[1,2,1])
+})
