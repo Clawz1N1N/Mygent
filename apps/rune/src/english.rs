@@ -77,6 +77,9 @@ fn looks_untranslated(text: &str) -> bool {
     })
 }
 fn control(s: &str) -> bool {
+    if super::team::questions::parse(s).is_some() {
+        return true;
+    }
     s.lines()
         .any(|line| line.trim_start().starts_with("MYGENT_") && line.trim() != "MYGENT_KEEP_ROLES")
 }

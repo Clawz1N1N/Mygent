@@ -87,6 +87,7 @@
       </section>
       <small id="execution" aria-live="polite" hidden></small>
       <div id="notice" role="status" hidden></div>
+      <section id="questions" hidden aria-label="Questions" aria-live="polite"></section>
       <form id="composer">
         <div id="contextChips" class="row">
           <button type="button" id="folderChip" data-icon="folder" hidden></button>
@@ -241,6 +242,7 @@
       <section data-screen="general" hidden>
         <label><span data-t="language">Language</span><select id="language"></select></label>
         <label class="row"><input type="checkbox" id="motion"><span data-t="motion">Animate the start screen</span></label>
+        <label class="row"><input id="muteChat" type="checkbox">Mute this chat</label>
         <div id="draftSettings">
           <label class="row"><input id="keepDrafts" type="checkbox" checked><span>Save unsent messages on this device</span></label>
           <small id="draftNote">Drafts use unencrypted local storage. Only text and mode are retained.</small>

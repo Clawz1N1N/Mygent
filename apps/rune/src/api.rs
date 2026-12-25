@@ -254,7 +254,26 @@ export async function providerRequest(base,key,body){
  if(key)headers.Authorization='Bearer '+key
  if(body)headers['Content-Type']='application/json'
  const result=await fetch(url,{headers,method:body?'POST':'GET',body:body||undefined,signal:AbortSignal.timeout(body?120000:35000),credentials:'omit',referrerPolicy:'no-referrer',cache:'no-store',redirect:'error'})
- if(result.status===402||result.status===429)throw result.status
+ if([400,403,429].includes(result.status)&&result.body){
+   const reader=result.body.getReader(), decoder=new TextDecoder()
+   let raw='',size=0,paid=false
+   const timer=setTimeout(()=>reader.cancel().catch(()=>{}),2000)
+   try{
+     for(;;){
+       const {done,value}=await reader.read()
+       if(done)break
+       if((size+=value.length)>16384)break
+       raw+=decoder.decode(value,{stream:true})
+     }
+     if(size<=16384){
+       const {error}=JSON.parse(raw+decoder.decode())
+       paid=[error?.code,error?.type].some(c=>['insufficient_quota','insufficient_balance','insufficient_credits','billing_hard_limit_reached','credit_balance_exhausted'].includes(c))
+     }
+   }catch{}finally{clearTimeout(timer);reader.cancel().catch(()=>{});reader.releaseLock()}
+   if(paid)throw 402
+ }
+ if(result.status===429 && /^\d+$/.test(result.headers.get('Retry-After')||''))throw 'retry '+result.headers.get('Retry-After')
+ if([402,429,502,503].includes(result.status))throw result.status
  if(!result.ok||!result.body)throw Error()
  const reader=result.body.getReader(),dec=new TextDecoder()
  let size=0,out=''
@@ -273,13 +292,21 @@ export async function providerRequest(base,key,body){
     }
     pub async fn request(base: &str, key: &str, body: &str) -> Result<Value, String> {
         validate(base)?;
-        let data = raw(base, key, body)
-            .await
-            .map_err(|err| match err.as_f64() {
+        let data = raw(base, key, body).await.map_err(|err| {
+            if let Some(s) = err.as_string()
+                && let Some(secs) = s.strip_prefix("retry ").and_then(|n| n.parse::<u64>().ok())
+            {
+                return format!("Provider returned HTTP 429 retry {secs}");
+            }
+            match err.as_f64() {
                 Some(402.) => "Provider returned HTTP 402",
                 Some(429.) => "Provider returned HTTP 429",
+                Some(502.) => "Provider returned HTTP 502",
+                Some(503.) => "Provider returned HTTP 503",
                 _ => "API request failed. Check the endpoint, key and browser CORS policy.",
-            })?;
+            }
+            .to_string()
+        })?;
         serde_json::from_str(&data).map_err(|_| "Invalid provider JSON.".into())
     }
     pub async fn reply(

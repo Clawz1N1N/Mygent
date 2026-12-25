@@ -25,6 +25,8 @@ pub struct Route {
 pub(super) struct Pin {
     #[serde(default)]
     backup: bool,
+    #[serde(default)]
+    pub(crate) priority: u16,
     provider: Provider,
     profile: String,
     model: String,
@@ -47,6 +49,7 @@ impl Pin {
         }
         Some(Self {
             backup: false,
+            priority: 0,
             provider: p,
             profile: s.accounts.id(p),
             model: model.into(),
@@ -241,6 +244,8 @@ impl Route {
 #[path = "team_quota.rs"]
 mod quota;
 use quota::Chain;
+#[path = "questions.rs"]
+pub(crate) mod questions;
 
 impl Chain {
     async fn ask(
@@ -370,9 +375,10 @@ pub(super) fn add_roster(system: &mut String, helper: Provider, pins: &Pinned) {
         serde_json::json!({"id":1,"provider":name}),
     ];
     for (i, (pin, _)) in pins.members.iter().enumerate() {
-        rows.push(serde_json::json!({"id":i+2,"provider":pin.provider.name(),"model":pin.model,"effort":pin.effort}))
+        rows.push(serde_json::json!({"id":i+2,"provider":pin.provider.name(),"model":pin.model,"effort":pin.effort,"backup":pin.backup,"priority":pin.priority}))
     }
-    system.push_str(&serde_json::Value::Array(rows).to_string())
+    system.push_str(&serde_json::Value::Array(rows).to_string());
+    system.push_str("\nChoose a task owner for each assignment. Mygent controls retries and temporary reassignment. Only approved backups may substitute, higher priority first, then pin order. The assigned owner gets first refusal again on recovery at the next request boundary. Do not duplicate in-flight work or claim an account recovered without evidence.")
 }
 
 #[derive(Clone, Copy)]
@@ -435,7 +441,7 @@ impl Offer {
             Message {
                 role: "system".into(),
                 content: format!(
-                    "{}\n{}You are an independent Mygent worker. The lead supplies the user-role assignment. Your text report goes to the lead for review or directly to the user for a single delegated answer. Respond only to this assignment. No tools, delegation, control directives or access to other messages. State evidence, uncertainty and what remains unverified.",
+                    "{}\n{}You are an independent Mygent worker. The lead supplies the user-role assignment. Your text report goes to the lead for review or directly to the user for a single delegated answer. Respond only to this assignment. No tools, delegation or other control directives except clarification questions. State evidence, uncertainty and what remains unverified.",
                     super::session::guidance(self.slow),
                     if self.locale.is_empty() {
                         ""
@@ -449,6 +455,7 @@ impl Offer {
                 content: self.tasks[id].task.clone(),
             },
         ];
+        messages[0].content.push_str(questions::RULE);
         super::session::adapt_prompt(model, &mut messages);
         messages
     }
@@ -460,12 +467,14 @@ pub struct Batch {
     active: usize,
     reports: Vec<Option<String>>,
     stopped: bool,
+    retry: std::collections::VecDeque<usize>,
+    authors: std::collections::HashMap<usize, String>,
 }
 impl Batch {
     pub(super) fn progress(&self) -> (usize, usize, usize) {
         (
             self.active,
-            self.next.saturating_sub(self.active),
+            self.reports.iter().flatten().count(),
             self.reports.len(),
         )
     }
@@ -476,12 +485,18 @@ impl Batch {
             next: 0,
             active: 0,
             stopped: false,
+            retry: Default::default(),
+            authors: Default::default(),
         }
     }
     fn ready(&self) -> bool {
-        !self.stopped && self.next < self.reports.len()
+        !self.stopped && (!self.retry.is_empty() || self.next < self.reports.len())
     }
     fn take(&mut self) -> usize {
+        if let Some(id) = self.retry.pop_front() {
+            self.active += 1;
+            return id;
+        }
         let id = self.next;
         self.next += 1;
         self.active += 1;
@@ -585,7 +600,7 @@ impl State {
         c.pause = Default::default();
         c.offer = None;
         c.batch = None;
-        self.receive(i, Ok(format!("{reason} In-flight provider requests may still be billed. Late results will be discarded.")));
+        self.end_turn(i, Ok(format!("{reason} In-flight provider requests may still be billed. Late results will be discarded.")),true);
         self.pump(i + 1);
     }
 
@@ -630,31 +645,78 @@ impl State {
                     self.accounts.name(helper.provider, &helper.profile)
                 )
             };
+        self.run_lead(
+            i,
+            lead,
+            lead_name,
+            helper,
+            helper_name,
+            pins,
+            slow,
+            english,
+            enabled,
+            messages,
+            vec![],
+            1,
+            turn,
+            handle,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn run_lead(
+        &mut self,
+        i: usize,
+        lead: Route,
+        lead_name: String,
+        helper: Route,
+        helper_name: String,
+        pins: Pinned,
+        slow: bool,
+        english: bool,
+        enabled: bool,
+        messages: Vec<Message>,
+        prior: Vec<Message>,
+        round: usize,
+        turn: super::budget::Pause,
+        handle: rune::AppHandle<State>,
+    ) {
         if !background(move || async move {
             let mut stage = super::english::Stage::default();
             let chain = Chain::new(&lead, &pins);
-            let result = chain.ask(&mut stage, english, messages, vec![]).await;
+            let result = chain
+                .ask(&mut stage, english, messages, prior.clone())
+                .await;
             let promoted = chain.successor();
             handle.update(move |s, _| {
                 if !s.current_turn(i, &turn) {
                     return;
                 }
                 let c = &mut s.chats[i];
-                let (lead, lead_name, helper, helper_name) =
-                    if let Some((_, route, name)) = promoted {
-                        if let Some(a) = c.authors.last_mut() {
-                            *a = name.clone();
-                        }
-                        if helper == lead {
-                            (route.clone(), name.clone(), route, name)
-                        } else {
-                            (route, name, helper, helper_name)
-                        }
-                    } else {
-                        (lead, lead_name, helper, helper_name)
-                    };
+                if let Some(a) = c.authors.last_mut() {
+                    *a = promoted.map_or_else(|| lead_name.clone(), |(_, _, name)| name);
+                }
                 let locale = stage.locale.clone();
                 stage.record(c);
+                if let Ok(answer) = &result
+                    && let Some(q) = questions::parse(answer)
+                {
+                    let label = c.authors.last().cloned().unwrap_or_default();
+                    s.ask_user(
+                        i,
+                        label,
+                        q,
+                        questions::Owner::Lead(Box::new(questions::Lead {
+                            lead,
+                            lead_name,
+                            helper,
+                            helper_name,
+                            pins,
+                            prior,
+                            round,
+                        })),
+                    );
+                    return;
+                }
                 if enabled
                     && !c.disable_workers
                     && let Ok(answer) = &result
@@ -665,8 +727,8 @@ impl State {
                     }
                     c.offer = Some(Offer {
                         slow,
-                        round: 1,
-                        prior: vec![],
+                        round,
+                        prior,
                         locale,
                         lead,
                         helper,
@@ -738,8 +800,10 @@ impl State {
                 batch.offer.author(id)
             );
             let route = batch.offer.route(id);
-            let request = batch.offer.worker(id, &route.model);
-            let chain = Chain::new(&route, &batch.offer.pins);
+            let mut request = batch.offer.worker(id, &route.model);
+            questions::append(&mut request[1].content, &c.exchanges, c.messages.len() - 1);
+            let mut chain = Chain::new(&route, &batch.offer.pins);
+            chain.lane = format!("Round {} · task {}", batch.offer.round, id + 1);
             let outgoing = request.clone();
             if !background(move || async move {
                 let result = chain.invoke(&outgoing).await;
@@ -748,10 +812,10 @@ impl State {
                     if !s.current_turn(i, &turn) {
                         return;
                     }
-                    if let Some((to, _, _)) = promoted
+                    if let Some((_, _, name)) = promoted
                         && let Some(batch) = s.chats[i].batch.as_mut()
                     {
-                        batch.offer.tasks[id].to = to;
+                        batch.authors.insert(id, name);
                     }
                     s.worker_done(i, id, result)
                 })
@@ -780,7 +844,9 @@ impl State {
         };
         batch.offer.pins.gate.stop();
         batch.stopped = true;
-        if batch.active == 0 {
+        self.chats[i].questions.clear();
+        self.questions_done(i);
+        if self.chats[i].batch.as_ref().unwrap().active == 0 {
             self.chats[i].batch = None;
             self.receive(i, Ok("Queued assignments cancelled.".into()));
         }
@@ -789,6 +855,23 @@ impl State {
         match result {
             Ok(reply) => {
                 let text = reply.record(&mut self.chats[i]);
+                if !self.chats[i].batch.as_ref().unwrap().stopped
+                    && let Some(q) = questions::parse(&text)
+                {
+                    let batch = self.chats[i].batch.as_mut().unwrap();
+                    batch.active -= 1;
+                    let label = format!(
+                        "{} · task {}",
+                        batch
+                            .authors
+                            .remove(&id)
+                            .unwrap_or_else(|| batch.offer.author(id)),
+                        id + 1
+                    );
+                    self.ask_user(i, label, q, questions::Owner::Worker(id));
+                    self.pump(i + 1);
+                    return;
+                }
                 self.record_worker(i, id, text, false)
             }
             Err(err) => self.record_worker(
@@ -803,7 +886,11 @@ impl State {
         let c = &mut self.chats[i];
         let batch = c.batch.as_mut().unwrap();
         batch.active -= 1;
-        let author = batch.offer.author(id);
+        let author = batch
+            .authors
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| batch.offer.author(id));
         if failed
             && (text.contains("quota exhausted")
                 || text.contains("HTTP 429")
@@ -813,7 +900,7 @@ impl State {
         }
         let log = batch.offer.resume || batch.stopped;
         batch.reports[id] = Some(text.clone());
-        let done = batch.active == 0 && !batch.ready();
+        let done = batch.active == 0 && !batch.ready() && (batch.stopped || c.questions.is_empty());
         if log {
             c.log(&author, &text)
         }
@@ -858,23 +945,36 @@ impl State {
                 let english = !stage.locale.is_empty();
                 let chain = Chain::new(&offer.lead, &offer.pins);
                 let result = chain.ask(&mut stage, english, history, extra).await;
-                if let Some((_, route, name)) = chain.successor() {
-                    if offer.helper == offer.lead {
-                        offer.helper = route.clone();
-                        offer.helper_name = name.clone();
-                    }
-                    offer.lead = route;
-                    offer.lead_name = name;
-                }
+                let promoted = chain.successor();
                 handle.update(move |s, _| {
                     if !s.current_turn(i, &turn) {
                         return;
                     }
                     let c = &mut s.chats[i];
                     if let Some(a) = c.authors.last_mut() {
-                        *a = offer.lead_name.clone();
+                        *a = promoted.map_or_else(|| offer.lead_name.clone(), |(_, _, name)| name);
                     }
                     stage.record(c);
+                    if let Ok(answer) = &result
+                        && let Some(q) = questions::parse(answer)
+                    {
+                        let label = c.authors.last().cloned().unwrap_or_default();
+                        s.ask_user(
+                            i,
+                            label,
+                            q,
+                            questions::Owner::Lead(Box::new(questions::Lead {
+                                lead: offer.lead,
+                                lead_name: offer.lead_name,
+                                helper: offer.helper,
+                                helper_name: offer.helper_name,
+                                pins: offer.pins,
+                                prior: offer.prior,
+                                round: offer.round + 1,
+                            })),
+                        );
+                        return;
+                    }
                     // Only the pinned lead's own output is eligible. Worker text
                     // and reports are never parsed here as delegation requests.
                     if enabled
@@ -902,7 +1002,10 @@ impl State {
             })
         } else {
             if let Some(author) = self.chats[i].authors.last_mut() {
-                *author = batch.offer.label(0).to_owned()
+                *author = batch
+                    .authors
+                    .remove(&0)
+                    .unwrap_or_else(|| batch.offer.label(0).to_owned())
             }
             let answer = batch.reports[0].take().unwrap();
             if batch.offer.locale.is_empty() {
@@ -933,7 +1036,7 @@ impl State {
     }
 }
 impl Chat {
-    fn log(&mut self, author: &str, content: &str) {
+    pub(crate) fn log(&mut self, author: &str, content: &str) {
         self.exchanges.push(Exchange {
             turn: self.messages.len() - 1,
             author: author.into(),
@@ -1044,8 +1147,26 @@ pub fn controls(s: &State) -> El {
             State::pin_model,
         ));
     }
+    if let Some(pin) = Pin::current(s) {
+        let route = pin.route("");
+        if let Some(status) = super::budget::route_status(&s.budgets, &route) {
+            out = out
+                .child(
+                    text(format!("{} · {status}", pin.label(s)))
+                        .wrap()
+                        .color(crate::oklch(0.68, 0.17, 36.)),
+                )
+                .child(button(
+                    "reset-primary",
+                    "Recheck selected model after recovery",
+                    false,
+                    s.dark,
+                    move |s| super::budget::reset_route(&s.budgets, &route),
+                ));
+        }
+    }
     if !chat.pins.is_empty() {
-        out=out.child(text("Additional models for this chat · select your lead before sending. Account names stay private. Quota backups can receive full chat history, attachments and worker requests in pin order when quota runs low or credit runs out.").wrap().color(tok::theme(s.dark).text_secondary));
+        out=out.child(text("Additional models for this chat · select your lead before sending. Account names stay private. Quota backups can receive full chat history, attachments and worker requests by priority, then pin order when quota runs low or credit runs out.").wrap().color(tok::theme(s.dark).text_secondary));
         for (idx, pin) in chat.pins.iter().enumerate() {
             let mut label = pin.label(s);
             if !pin.available(s) {
@@ -1057,7 +1178,61 @@ pub fn controls(s: &State) -> El {
             if pin.disabled(s, s.active) {
                 label.push_str(" · disabled in this chat")
             }
-            out = out.child(text(label).wrap().color(tok::theme(s.dark).text));
+            let route = pin.route("");
+            let status = super::budget::route_status(&s.budgets, &route);
+            let disabled = pin.disabled(s, s.active) || !pin.available(s);
+            let color = if disabled {
+                tok::theme(s.dark).text_secondary
+            } else if status.is_some() {
+                crate::oklch(0.68, 0.17, 36.)
+            } else {
+                crate::oklch(0.68, 0.14, 152.)
+            };
+            let state = if disabled {
+                "Unavailable"
+            } else {
+                status.as_deref().unwrap_or(if pin.backup {
+                    "Ready · standby"
+                } else {
+                    "Ready"
+                })
+            };
+            out = out.child(
+                text(format!("{label} · {state} · priority {}", pin.priority))
+                    .wrap()
+                    .color(color),
+            );
+            if status.is_some() {
+                out = out.child(button(
+                    &format!("clear-{idx}"),
+                    "Recheck after recovery",
+                    false,
+                    s.dark,
+                    move |s| super::budget::reset_route(&s.budgets, &route),
+                ))
+            }
+            if !chat.pending && pin.backup {
+                for (suffix, label, delta) in [
+                    ("up", "Raise priority", 1i16),
+                    ("down", "Lower priority", -1),
+                ] {
+                    out = out.child(button(
+                        &format!("priority-{idx}-{suffix}"),
+                        label,
+                        false,
+                        s.dark,
+                        move |s| {
+                            let c = &mut s.chats[s.active];
+                            if !c.pending
+                                && let Some(pin) = c.pins.get_mut(idx)
+                            {
+                                pin.priority = pin.priority.saturating_add_signed(delta);
+                                s.save()
+                            }
+                        },
+                    ))
+                }
+            }
             if !chat.pending {
                 if idx > 0 {
                     out = out.child(button(
@@ -1105,18 +1280,158 @@ pub fn controls(s: &State) -> El {
     }
     out
 }
+fn tone(s: &State, status: &str) -> rune::Color {
+    if status.starts_with("Error") {
+        crate::oklch(0.66, 0.18, 25.)
+    } else if status.starts_with("Quota")
+        || status.starts_with("Local limit")
+        || status.starts_with("Balance")
+        || status.starts_with("Waiting")
+    {
+        crate::oklch(0.73, 0.14, 75.)
+    } else if status == "Running" {
+        crate::oklch(0.69, 0.14, 250.)
+    } else if status == "Ready" || status.starts_with("Ready ·") {
+        crate::oklch(0.68, 0.14, 152.)
+    } else {
+        tok::theme(s.dark).text_secondary
+    }
+}
+pub(crate) fn capsule(s: &State) -> El {
+    let chat = &s.chats[s.active];
+    let p = s.provider;
+    let model = s.model.text.trim();
+    let route = Route {
+        provider: p,
+        profile: s.accounts.id(p),
+        model: model.into(),
+        effort: String::new(),
+        base: if p == Provider::Api {
+            s.endpoint.clone()
+        } else {
+            String::new()
+        },
+        api_key: String::new(),
+    };
+    let name = if p != Provider::Api {
+        format!(
+            "{} · {}",
+            s.accounts.name(p, &route.profile),
+            if model.is_empty() { "Default" } else { model }
+        )
+    } else if model.is_empty() {
+        "Choose a model".into()
+    } else {
+        model.into()
+    };
+    let status = if s.blocked(s.active, p, &route.profile) {
+        "Disabled".into()
+    } else if let Some(v) = super::budget::route_status(&s.budgets, &route) {
+        v
+    } else if p == Provider::Api && model.is_empty() {
+        String::new()
+    } else {
+        "Ready".into()
+    };
+    let title = if status.is_empty() {
+        name
+    } else {
+        format!("{name} · {status}")
+    };
+    let mut body = col().grow(1.).min_w(0.).child(
+        text(title)
+            .wrap()
+            .font(type_::LABEL)
+            .color(tone(s, &status)),
+    );
+    if chat.pending
+        && let Some(label) = chat.pause.running_label("Lead")
+    {
+        let state = if chat.batch.is_some() {
+            "Lead · waiting for team"
+        } else if chat.offer.is_some() || !chat.questions.is_empty() {
+            "Waiting for you"
+        } else {
+            "Lead"
+        };
+        body = body.child(
+            text(format!("{state} · {label}"))
+                .wrap()
+                .font(type_::LABEL)
+                .color(tok::theme(s.dark).text_secondary),
+        )
+    }
+    body
+}
 pub fn progress(s: &State, b: &Batch) -> El {
     let mut out = col().w_full().gap(4.).child(
         text(format!(
             "Agents · {} done · {} running · {} {}",
-            b.next - b.active,
+            b.reports.iter().flatten().count(),
             b.active,
-            b.reports.len() - b.next,
+            b.reports.len() - b.next + b.retry.len(),
             if b.stopped { "cancelled" } else { "queued" }
         ))
         .wrap()
         .color(tok::theme(s.dark).text),
     );
+    let chat = &s.chats[s.active];
+    let waiting = chat
+        .questions
+        .iter()
+        .filter_map(questions::Pending::task)
+        .collect::<std::collections::HashSet<_>>();
+    let mut tasks = col()
+        .gap(5.)
+        .w_full()
+        .h(90.)
+        .scroll(crate::ScrollSpec::default());
+    for (id, t) in b.offer.tasks.iter().enumerate() {
+        let lane = format!("Round {} · task {}", b.offer.round, id + 1);
+        let actual = chat.pause.running_label(&lane);
+        let status = if b.reports[id].is_some() {
+            "Finished".into()
+        } else if waiting.contains(&id) {
+            "Waiting for you".into()
+        } else if id >= b.next || b.retry.contains(&id) {
+            "Queued".into()
+        } else if actual.is_none() {
+            super::budget::route_status(&s.budgets, &b.offer.route(id))
+                .unwrap_or_else(|| "Starting".into())
+        } else {
+            "Running".into()
+        };
+        let name = actual.unwrap_or_else(|| b.offer.label(id).to_owned());
+        tasks = tasks.child(
+            text(format!(
+                "#{} · {name} · {status} · {}",
+                id + 1,
+                t.task.chars().take(100).collect::<String>()
+            ))
+            .wrap()
+            .font(type_::LABEL)
+            .color(tone(s, &status)),
+        );
+    }
+    let mut reserves = b
+        .offer
+        .pins
+        .members
+        .iter()
+        .filter(|(pin, _)| pin.backup)
+        .collect::<Vec<_>>();
+    reserves.sort_by_key(|(pin, _)| std::cmp::Reverse(pin.priority));
+    for (pin, name) in reserves {
+        let status = super::budget::route_status(&s.budgets, &pin.route(""))
+            .unwrap_or_else(|| "Ready · standby".into());
+        tasks = tasks.child(
+            text(format!("{name} · P{} · {status}", pin.priority))
+                .wrap()
+                .font(type_::LABEL)
+                .color(tone(s, &status)),
+        );
+    }
+    out = out.child(tasks);
     if b.stopped {
         out = out.child(
             text("Waiting for requests already sent.")

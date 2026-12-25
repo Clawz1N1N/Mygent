@@ -62,6 +62,12 @@ test('Rune in Chromium sends API requests only to the approved base, without coo
    if(req.url==='/'){res.writeHead(200,{'Set-Cookie':'local=private','Content-Type':'text/html'}).end('ready');return}
    if(req.url==='/escape'){escaped++;res.end();return}
    if(req.url==='/redirect/models'){res.writeHead(302,{location:'/escape'}).end();return}
+   if(req.url==='/billing/chat/completions'||req.url==='/quota/chat/completions'){
+     req.resume()
+     res.writeHead(429,{'retry-after':'37','content-type':'application/json'})
+     res.end(JSON.stringify({error:{code:req.url.startsWith('/billing')?'insufficient_credits':'rate_limit'}}))
+     return
+   }
    if(req.url==='/huge/models'){res.end('a'.repeat(4194305));return}
    let data=''
    for await(const chunk of req)data+=chunk
@@ -83,9 +89,10 @@ test('Rune in Chromium sends API requests only to the approved base, without coo
    const models=JSON.parse(await send(url+'/v1','dummy',''))
    const chat=JSON.parse(await send(url+'/v1','dummy','{}'))
    const errors=await Promise.all(['http://example.invalid',url+'/redirect',url+'/huge'].map(v=>send(v,'dummy','').then(()=>false,()=>true)))
-   return [models.data[0].id,chat.choices[0].message.content,errors]
+   const retries=await Promise.all(['billing','quota'].map(k=>send(url+'/'+k,'dummy','{}').catch(e=>e)))
+   return [models.data[0].id,chat.choices[0].message.content,errors,retries]
  },{code,url})
- assert.deepEqual(result,['test','перевірено',[true,true,true]])
+ assert.deepEqual(result,['test','перевірено',[true,true,true],[402,'retry 37']])
  assert.deepEqual(seen,[['GET','/v1/models','Bearer dummy',undefined,''],['POST','/v1/chat/completions','Bearer dummy',undefined,'{}']])
  assert.equal(escaped,0)
 })

@@ -4,7 +4,7 @@
 
 Apply an API URL and key, select its model, then use **Add selected model to team** in the chat. Choose **Keep API for team & add another** before switching to a second endpoint. Repeat for additional connections. Keys stay in memory for this session and apply only to the exact configured base URL. Reapplying a URL replaces its key. **Forget** removes a secondary connection for future turns. A pending turn keeps its reviewed connection snapshot.
 
-Each chat has its own team and exclusions. **Move up** changes priority. Only pins marked **Allow quota backup** can receive automatic retries with the original context. Review the destination addresses before delegating. The model receives roster IDs and model information, without the connection URLs or keys.
+Each chat has its own team and exclusions. **Raise priority** and **Lower priority** rank approved backups. Equal priorities follow the order set with **Move up**. Only pins marked **Allow quota backup** can receive automatic retries with the original context. Review the destination addresses before delegating. The model receives roster IDs and model information, without the connection URLs or keys.
 
 An independent Rust GUI with a pinned [Rune](https://github.com/anomalyco/rune) revision. Run from the repository root with Rust 1.99.1.
 
@@ -22,6 +22,12 @@ In Rune, open **Limits** in the composer. Choose the account or selected model, 
 
 Lead, worker, translation and synthesis calls reserve request capacity and estimated input before sending. On a successful response the reservation is reconciled with reported input plus output, or an estimate if usage was omitted. Failed attempts retain their reservation. The budget gates new calls. It cannot interrupt a response already streaming or guarantee an exact spend ceiling. Native browser and desktop vision requests share these limits. Image tokens are only known if reported after inference. A blocked private observation requires fresh review and is never queued or transferred to a backup.
 
+In Rune, use **Model → Sounds** for separate question, completion, error and switch tones. **Mute chat** overrides the device settings. The question reminder defaults to 10 seconds. System audio settings and browser autoplay rules still apply.
+
+Leads and workers can ask a clarification with optional choices. Pick an answer or type your own. Answers are shared with the approved team, so keep passwords and keys out of replies. Only the asking task waits. Waiting sends no inference requests. Stop drops outstanding questions and cancels retries. Keep the session open while questions are pending. The official CLIs receive a text protocol through the normal model call. This does not forward interactive CLI permission prompts.
+
+A confirmed payment rejection blocks that route in this session. Use **Recheck after recovery** after topping up. Confirmed gateway failures (502/503) wait 5, 10, 15, then 30 minutes between attempts when no eligible replacement is ready. HTTP 429 uses a numeric Retry-After when available, otherwise a five-minute fallback. An ambiguous network interruption is surfaced to avoid replaying a request that might have been processed.
+
 When a route is at a local limit, approved backups are checked in order. If none is ready, the chat waits for the earliest available window. **Stop waiting** cancels pending attempts for that turn. If the prompt exceeds every eligible route’s entire token allowance, reduce the prompt or edit the limits.
 
 ## Conversations and model selection
@@ -34,7 +40,7 @@ The composer **+** opens agent mentions, files, plugins and MCP. **Compact conte
 
 In Rune Web, **Voice input** checks the current site's Whisper models. Download the verified starter model on demand or reuse the model selected in the web workspace. Select **Dictate into draft**, speak for up to 30 seconds, then stop to transcribe. The microphone recording stays on device and the text is editable before sending.
 
-Pin an additional model in a conversation and select **Allow quota backup** to let it receive that task's prompts, history, attachments and worker results. Backups are tried in pin order and stay scoped to that task. For a subscription with a backup, reported usage of 95% requests a concise checkpoint. At 98% the next call moves to the backup. Explicit HTTP 402/429 responses also trigger handover. Unknown balances, timeouts and ambiguous transport errors do not authorize a replay.
+Pin an additional model in a conversation and select **Allow quota backup** to let it receive that task's prompts, history, attachments and worker results. The assigned owner has first choice at each request boundary. Temporary replacements follow descending priority and then pin order. A running request is never restarted just to restore the owner. For a subscription with a backup, reported usage of 95% requests a concise checkpoint. At 98% the next call moves to the backup. Explicit HTTP 402/429 responses also trigger handover. Unknown balances, timeouts and ambiguous transport errors do not authorize a replay.
 
 Open **Model** to choose the main provider. A request keeps its original account while it runs. The next request sends the conversation to your new selection.
 
@@ -72,7 +78,7 @@ Use **+** in the composer or **Agents & project rules** in Settings. Give a role
 
 Project rules stay with the conversation. Scan a project folder with an optional working subdirectory, or choose individual files. Mygent checks supported names such as `AGENTS.md`, `CLAUDE.md`, `CODEX.md` and `OPENCODE.md` from the selected root down to that directory. It skips sibling directories. `AGENTS.override.md` replaces the same directory's `AGENTS.md`. Re-scan after external changes. Reviewed snapshots are local and included in the selected chat’s requests. A role or a file cannot grant extra permissions.
 
-Mygent composes the initial request and rebuilds the lead’s instructions after a worker report. The worker gets only its approved assignment. Codex receives Mygent’s base instructions in an ephemeral session in an empty working directory. Antigravity receives a transcript with strict tool permissions in a temporary directory. Provider-side rules can still affect inference. Mygent does not give either CLI a project directory or approve independent tool use.
+Mygent composes the initial request and rebuilds the lead’s instructions after a worker report. The worker gets its approved assignment, routing information and the current turn’s shared clarifications. Codex receives Mygent’s base instructions in an ephemeral session in an empty working directory. Antigravity receives a transcript with strict tool permissions in a temporary directory. Provider-side rules can still affect inference. Mygent does not give either CLI a project directory or approve independent tool use.
 
 Memory starts off for each conversation. When enabled, Mygent sends up to six notes as reference data in the current user message. Distinct matching words rank first, then scope and recency. The stored transcript stays intact. A model may quote notes in its reply. [Prompt design and context limits](../../docs/prompt-design.md)
 

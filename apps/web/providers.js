@@ -66,7 +66,7 @@ function httpError(status) {
     403: 'The provider denied access.',
     429: 'Rate limit or quota reached.',
   }[status] || 'Check the model, endpoint and API access.';
-  return new ProviderError('HTTP ' + status + '. ' + detail, temporary, status === 429 ? 'rate-limit' : 'provider');
+  return Object.assign(new ProviderError('HTTP ' + status + '. ' + detail, temporary, status === 429 ? 'rate-limit' : 'provider'),{status});
 }
 
 const depleted=code=>['insufficient_quota','insufficient_balance','insufficient_credits','billing_hard_limit_reached','credit_balance_exhausted'].includes(code);
@@ -449,7 +449,7 @@ export function setHistoryTransform(signal, transform) {
   else historyHooks.delete(signal);
 }
 
-export async function generate({accounts, worker, messages, image, media = [], mediaConfirmed = false, translation = false,
+export async function generate({accounts, worker, messages, recovery, image, media = [], mediaConfirmed = false, translation = false,
   signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Choose an enabled primary profile.');
@@ -489,7 +489,27 @@ export async function generate({accounts, worker, messages, image, media = [], m
   });
 
   let waited = false;
+  // An interactive turn shares cooldowns between its workers. Only retry
+  // confirmed rejections, never a lost response or an interrupted stream.
+  const keyOf=a=>JSON.stringify([a.id,a.model])
   const blocked=new Map();
+  const savedOrder=route.slice()
+  const retryState=signal&&recovery instanceof Map?recovery:null
+  function remember(account,error){
+    if(!retryState)return
+    const key=keyOf(account)
+    const old=retryState.get(key)
+    if(old?.until===Infinity)return
+    if(error.category==='payment'){
+      retryState.set(key,{until:Infinity})
+    }else if(error.category==='rate-limit'||error.category==='budget'&&error.until>Date.now()){
+      retryState.set(key,{until:error.until>Date.now()?error.until:Date.now()+300000})
+    }else if([502,503].includes(error.status)){
+      const attempt=old?.attempt||0
+      const delay=[5,10,15,30][Math.min(attempt,3)]*60000
+      retryState.set(key,{attempt:attempt+1,until:Math.max(Date.now()+delay,error.until||0)})
+    }
+  }
   async function pause(account,until){
     const id=Symbol('wait')
     const label=account.label||account.provider
@@ -497,11 +517,22 @@ export async function generate({accounts, worker, messages, image, media = [], m
     broadcast(until)
     try{
       onStatus?.(label+' · Paused until '+new Date(until).toLocaleTimeString('en-US')+' · The request will resume automatically.')
-      await waitForReset(Math.max(0,until-Date.now()),signal)
+      while(until>Date.now())await waitForReset(Math.min(2147483647,until-Date.now()),signal)
     }finally{broadcast(0)}
   }
   for (let index = 0; index < route.length;) {
     signal?.throwIfAborted();
+    if(retryState && index===0){
+      const now=Date.now()
+      const ready=savedOrder.filter(a=>!(retryState.get(keyOf(a))?.until>now))
+      if(!ready.length){
+        const [next,until]=savedOrder.map(a=>[a,retryState.get(keyOf(a)).until]).sort((a,b)=>a[1]-b[1])[0]
+        if(!Number.isFinite(until))throw httpError(402)
+        await pause(next,until)
+        continue
+      }
+      route.splice(0,route.length,...ready)
+    }
     const pending=checking.get(profileKey(route[index].provider,route[index].cliProfile));
     if(pending)await pending.catch(()=>{});
     const hints=await quotaPlan(route.slice(index),signal);
@@ -541,10 +572,13 @@ export async function generate({accounts, worker, messages, image, media = [], m
       const prepared=translation?history:withPressure(history,hint);
       const input = prepared.reduce((n, m) => n + estimate(m.content), extraInput);
       trackPrompt(signal,prepared);
-      return await attempt({account, worker, history:prepared, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
+      const result=await attempt({account, worker, history:prepared, image, media, extraInput, input, signal, onStatus, onToken, onUsage, onLimits});
+      if(retryState && !(retryState.get(keyOf(account))?.until>Date.now()))retryState.delete(keyOf(account))
+      return result
     } catch (error) {
       signal?.throwIfAborted();
       if (!(error instanceof ProviderError) || !error.retryable) throw error;
+      remember(account,error)
       onStatus?.(label + ' · ' + error.message);
       const waitMs = Math.max(0, (error.until || 0) - Date.now());
       const canWait = !waited && !!error.until && error.waitMs > 0 && waitMs <= error.waitMs;
@@ -560,7 +594,9 @@ export async function generate({accounts, worker, messages, image, media = [], m
         await pause(account,error.until);
       } else if (canSwitch) {
         index++;
-      } else if(signal && blocked.size && typeof window!=='undefined') {
+      } else if(retryState && savedOrder.every(a=>retryState.get(keyOf(a))?.until>Date.now())){
+        index=0
+      } else if(signal && blocked.size && typeof window!=='undefined' && !retryState) {
         const [next,until]=[...blocked].sort((a,b)=>a[1]-b[1])[0]
         index=route.indexOf(next)
         await pause(next,until)

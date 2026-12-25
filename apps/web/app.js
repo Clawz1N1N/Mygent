@@ -1,3 +1,4 @@
+import {questionPanel,interactive,transcript,showClarification} from './questions.js'
 import {initProfiles,profileInstructions,agentTurn} from './profiles.js'
 import {mountMenus} from './menus.js'
 import {mountDownloads} from './downloads.js'
@@ -65,6 +66,10 @@ const chats=entries.filter(e=>e.messages);
 const config=id=>entries.find(e=>e.id===id);
 let context=config("context")??{id:"context",instructions:"",memory:"",skills:[],skill:""};
 initLanguage()
+const questions=questionPanel($("questions"));
+$("muteChat").onchange=()=>{
+  if(current){current.muted=$("muteChat").checked;persist(current)}
+}
 const suggestions=initSuggestions(prompt,$("acceptSuggestion"),()=>current,()=>t("placeholder"));
 window.addEventListener("mygent:language",suggestions.refresh);
 initSpeech()
@@ -323,6 +328,7 @@ function message(m,index) {
   const body=node("div",m.displayText??m.content,"content");
   if(m.role==="user"&&m.mentions)profileUI.highlight(body,body.textContent);
   el.append(body);
+  if(m.role==="user")for(const entry of m.answers||[])showClarification(el,entry);
   if(m.content&&m.role==="assistant")renderReply(body,m);
   if(m.content){
     el.append(metadata(m,route.accounts()));
@@ -365,6 +371,7 @@ function openChat(chat,draft) {
   board.reset();
   projects.setDraft(draft);
   current=chat;
+  $("muteChat").checked=!!chat?.muted;
   route.refreshChat();
   showEfficient(!!chat?.efficient);
   profileUI.refresh();
@@ -547,6 +554,7 @@ function appendUser(m) {
     permissions.save(id);
     tokenade.save(id);
     current={id,projectId:projects.draft(),title:m.content.slice(0,68),messages:[],englishWork:englishMode(),efficient:efficientMode()};
+    current.muted=$("muteChat").checked;
     route.adoptChat(current);
     profileUI.moveTo(current);
     chats.push(current);
@@ -753,7 +761,17 @@ $("composer").onsubmit=async e=>{
         if(!reply.exchanges?.length)body.append(delta);
         if(pinned) feed.scrollTop=feed.scrollHeight;
       };
-      const execute=isParallel?parallel:isTeam?team:isAgent?agent:automatic?coordinate:generate;
+      const original=user.content;
+      const invoke=interactive(generate,questions.ask,(entry,answers)=>{
+        user.displayText??=original;
+        user.answers=answers.slice();
+        user.content=original+transcript(answers);
+        const article=body.closest("article")?.previousElementSibling;
+        if(article)showClarification(article,entry);
+        persist(current);
+        feed.scrollTop=feed.scrollHeight;
+      });
+      const execute=isParallel?parallel:isTeam?team:isAgent?agent:automatic?coordinate:invoke;
       const reportExchange=item=>{
         if(suggest&&!item.to)item={...item,content:splitSuggestion(item.content)[0]};
         checkpoint?.log('exchange',{stage:item.stage,content:item.content})
@@ -804,7 +822,7 @@ $("composer").onsubmit=async e=>{
         dialog.showModal()
         signal.addEventListener('abort',close,{once:true})
       })
-      const result=await execute({accounts,messages,signal,routes,goals:proposed?.goals,onWorker:board.update,workspace,mcp,plugin,projectSearch:isAgent?projects.searchAccess():null,
+      const result=await execute({invoke,accounts,messages,signal,routes,goals:proposed?.goals,onWorker:board.update,workspace,mcp,plugin,projectSearch:isAgent?projects.searchAccess():null,
         workerPrompt:target=>compose({model:target.model,harness:true,efficient:current.efficient||target.provider==="local-hf"})+"\n",workerFallback:true,
         peers,authorize,authorizeBatch,onAssignment:board.assign,onExchange:reportExchange,onCompact:n=>{reply.compressed+=n},
         onStatus:(status,worker=0)=>{checkpoint?.log('status',status);if(!isTeam)board.update(worker,status,"Running");notify(status);taskStatus(status)},
@@ -854,6 +872,8 @@ $("composer").onsubmit=async e=>{
     if(!reply.content) body.parentNode.remove();
   } finally {
     const pinned=feed.scrollHeight-feed.scrollTop-feed.clientHeight<90;
+    questions.clear();
+    if(!local&&(succeeded||!signal.aborted))window.dispatchEvent(new CustomEvent("mygent:tone",{detail:succeeded?"final":"error"}));
     setPromptRefresh(signal);
     clearEnglish(signal);
     const saved=tokenade.finish(signal);

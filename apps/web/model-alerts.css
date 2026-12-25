@@ -17,3 +17,12 @@
   #modelAlerts>div {animation:modelAppear .16s ease-out}
 }
 @keyframes modelAppear {from{opacity:0;transform:translateY(6px)}}
+
+#questions {max-height:34dvh;overflow:auto;overscroll-behavior:contain}
+#questions form,.clarification {padding:12px;background:var(--card);border:1px solid var(--border);border-radius:14px;margin:5px 0;overflow-wrap:anywhere}
+#questions form {display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
+#questions form p {margin:0;white-space:pre-wrap}
+#questions form button {white-space:normal;max-width:100%;overflow-wrap:anywhere;padding:6px 10px}
+#questions textarea {width:100%;resize:vertical;padding:8px;font:inherit;color:var(--text);background:transparent;border:1px solid var(--border);border-radius:9px}
+#questions small,.clarification strong {color:var(--muted)}
+.clarification b {display:block;white-space:pre-wrap}

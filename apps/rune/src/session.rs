@@ -293,7 +293,15 @@ pub fn with_tools(
 ) -> Result<Vec<Message>, String> {
     let mut system = guidance(chat.slow);
     system.push_str("\nThis conversation has text input and output. No file, browser or device actions are exposed here.");
-    let Some(current) = chat.messages.last() else {
+    let mut context = std::borrow::Cow::Borrowed(chat.messages.as_slice());
+    if !chat.exchanges.is_empty() {
+        for (idx, m) in context.to_mut().iter_mut().enumerate() {
+            if m.role == "user" {
+                super::team::questions::append(&mut m.content, &chat.exchanges, idx)
+            }
+        }
+    }
+    let Some(current) = context.last() else {
         return Err("Empty request".into());
     };
     #[cfg(target_os = "ios")]
@@ -316,7 +324,7 @@ pub fn with_tools(
     }
     // Reserve space for the opening exchange only if the full request would
     // overflow. Never move old user text or tool results to the system role.
-    let history = &chat.messages[..chat.messages.len() - 1];
+    let history = &context[..context.len() - 1];
     let cost = |m: &Message| m.content.len() + 40;
     // Optional rolling context keeps the opening exchange and two most recent
     // completed turns. Only the request changes. Stored transcripts stay intact.
@@ -362,11 +370,7 @@ pub fn with_tools(
         content: system,
     }];
     let mut seen = std::collections::HashMap::new();
-    for (i, msg) in opening
-        .iter()
-        .chain(chat.messages[first..].iter())
-        .enumerate()
-    {
+    for (i, msg) in opening.iter().chain(context[first..].iter()).enumerate() {
         if (chat.savings || chat.slow) && msg.role == "assistant" && msg.content.len() >= 256 {
             if let Some(n) = seen.get(&msg.content) {
                 out.push(Message {

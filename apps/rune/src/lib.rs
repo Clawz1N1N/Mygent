@@ -26,6 +26,7 @@ mod review_result;
 mod sandbox;
 mod scripts;
 mod session;
+mod sounds;
 mod suggestions;
 mod team;
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -43,6 +44,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Chat {
+    muted: bool,
+    #[serde(skip)]
+    ringing: bool,
+    #[serde(skip)]
+    questions: Vec<team::questions::Pending>,
     #[serde(skip)]
     pause: budget::Pause,
     #[serde(skip)]
@@ -88,6 +94,7 @@ struct Message {
     content: String,
 }
 struct State {
+    sounds: sounds::Panel,
     #[cfg(any(test, target_arch = "wasm32"))]
     toolbar: Option<toolbar::Review>,
     budgets: budget::Book,
@@ -182,7 +189,12 @@ impl State {
         self.save();
     }
     fn receive(&mut self, i: usize, result: Result<String, String>) {
+        self.end_turn(i, result, false)
+    }
+    fn end_turn(&mut self, i: usize, result: Result<String, String>, chat_cancelled: bool) {
         let chat = &mut self.chats[i];
+        let failed = result.is_err();
+        chat.questions.clear();
         chat.pending = false;
         if result.is_err() {
             chat.authors.pop();
@@ -199,7 +211,13 @@ impl State {
             }
             Err(err) => {
                 chat.error = err;
-                if let Some(message) = chat.messages.pop() {
+                if let Some(mut message) = chat.messages.pop() {
+                    // A failed turn returns to the editable draft. Never attach its
+                    // questions or accounting to a different message at this index.
+                    let index = chat.messages.len();
+                    team::questions::append(&mut message.content, &chat.exchanges, index);
+                    chat.exchanges.retain(|e| e.turn < index);
+                    chat.calls.retain(|u| u.turn < index / 2);
                     let draft = if i == self.active {
                         &self.edit.text
                     } else {
@@ -215,6 +233,17 @@ impl State {
                     }
                 }
             }
+        }
+        self.questions_done(i);
+        if !chat_cancelled {
+            self.sound(
+                i,
+                if failed {
+                    sounds::Event::Error
+                } else {
+                    sounds::Event::Done
+                },
+            );
         }
         self.save();
     }
@@ -259,6 +288,7 @@ impl State {
                 team::add_roster(&mut rules, helper, &self.roster(i))
             }
         }
+        rules.push_str(team::questions::RULE);
         rules.push_str(suggestions::RULE);
         if resume.map_or(chat.english_work, |r| r.english) {
             rules.push_str(english::BOUNDARY)
@@ -272,6 +302,7 @@ impl State {
         )
     }
     fn submit(&mut self) {
+        sounds::unlock();
         self.nav.tools = false;
         self.apply_fields();
         let i = self.active;
@@ -436,11 +467,28 @@ fn complete(
     let data = api_response(base, key, model, messages)?;
     parse_reply(data, model, messages)
 }
+fn depleted(data: &serde_json::Value) -> bool {
+    ["code", "type"].iter().any(|k| {
+        matches!(
+            data["error"][*k].as_str(),
+            Some(
+                "insufficient_quota"
+                    | "insufficient_balance"
+                    | "insufficient_credits"
+                    | "billing_hard_limit_reached"
+                    | "credit_balance_exhausted"
+            )
+        )
+    })
+}
 fn parse_reply(
     data: serde_json::Value,
     model: &str,
     messages: &[Message],
 ) -> Result<usage::Reply, String> {
+    if data.get("choices").is_none() && depleted(&data) {
+        return Err("Provider returned HTTP 402".into());
+    }
     data.pointer("/choices/0/message/content")
         .and_then(|v| v.as_str())
         .filter(|v| !v.is_empty())
@@ -458,6 +506,7 @@ fn api_response(
     let url = format!("{base}/chat/completions");
     api::validate(base)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
+        .http_status_as_error(false)
         .max_redirects(0)
         .timeout_global(Some(std::time::Duration::from_secs(120)))
         .build()
@@ -469,9 +518,35 @@ fn api_response(
     let mut result = req
         .send_json(serde_json::json!({"model":model,"stream":false,"messages":messages}))
         .map_err(|e| match e {
-            ureq::Error::StatusCode(c) => format!("Provider returned HTTP {c}"),
+            ureq::Error::HostNotFound => "Provider connection unavailable.".to_string(),
+            ureq::Error::Io(err) if err.kind() == std::io::ErrorKind::ConnectionRefused => {
+                "Provider connection unavailable.".into()
+            }
             _ => "Check your endpoint and connection.".into(),
         })?;
+    if !result.status().is_success() {
+        let status = result.status().as_u16();
+        if matches!(status, 400 | 403 | 429)
+            && result
+                .body_mut()
+                .with_config()
+                .limit(16384)
+                .read_json::<serde_json::Value>()
+                .is_ok_and(|v| depleted(&v))
+        {
+            return Err("Provider returned HTTP 402".into());
+        }
+        if status == 429
+            && let Some(sec) = result
+                .headers()
+                .get("retry-after")
+                .and_then(|h| h.to_str().ok())
+                .and_then(|s| s.trim().parse::<u32>().ok())
+        {
+            return Err(format!("Provider returned HTTP 429 retry {sec}"));
+        }
+        return Err(format!("Provider returned HTTP {status}"));
+    }
     let data: serde_json::Value = result
         .body_mut()
         .with_config()
@@ -914,6 +989,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
         panel = panel
             .child(budget::panel(s))
             .child(team::controls(s))
+            .child(sounds::view(s))
             .child(catalog::panel(s))
             .child(text("Project").font(type_::LABEL).color(t.text))
             .child(
@@ -1039,6 +1115,9 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 )),
         );
     }
+    if !chat.questions.is_empty() {
+        body = body.child(team::questions::view(s));
+    }
     if let Some(batch) = &chat.batch {
         body = body.child(team::progress(s, batch))
     }
@@ -1138,26 +1217,7 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                             s.dark,
                             |s| s.nav.tools ^= true,
                         ))
-                        .child(
-                            text(if s.provider != Provider::Api {
-                                format!(
-                                    "{} · {}",
-                                    s.accounts.name(s.provider, &s.accounts.id(s.provider)),
-                                    if s.model.text.is_empty() {
-                                        "Default"
-                                    } else {
-                                        &s.model.text
-                                    }
-                                )
-                            } else if s.model.text.is_empty() {
-                                "Choose a model".into()
-                            } else {
-                                s.model.text.clone()
-                            })
-                            .grow(1.)
-                            .font(type_::LABEL)
-                            .color(t.text_secondary),
-                        )
+                        .child(team::capsule(s))
                         .child(button(
                             "tokenade",
                             if small { "T" } else { "Tokenade" },
@@ -1212,6 +1272,7 @@ fn app() -> App<State> {
             });
         }
         State {
+            sounds: sounds::Panel::new(),
             #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
             control: Default::default(),
             #[cfg(any(test, target_arch = "wasm32"))]
@@ -1371,6 +1432,44 @@ mod tests {
         rt.invalidate();
         rt.frame(0.6);
         assert!(rt.find("release-open").is_some());
+    }
+    #[test]
+    fn billing_codes_override_retry_headers_without_matching_prose() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let endpoint = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            for code in ["insufficient_quota", "rate_limit_exceeded"] {
+                let (mut sock, _) = listener.accept().unwrap();
+                use std::io::{BufRead, BufReader};
+                let mut r = BufReader::new(&mut sock);
+                let mut len = None;
+                for line in r.by_ref().lines() {
+                    let line = line.unwrap().to_ascii_lowercase();
+                    if line.is_empty() {
+                        break;
+                    }
+                    if let Some(size) = line.strip_prefix("content-length:") {
+                        len = Some(size.trim().parse::<usize>().unwrap())
+                    }
+                }
+                r.read_exact(&mut vec![0; len.unwrap()]).unwrap();
+                let json =
+                    serde_json::json!({"error":{"code":code,"message":"insufficient_balance"}})
+                        .to_string();
+                write!(sock,"HTTP/1.1 429 Limited\r\nContent-Type: application/json\r\nRetry-After: 60\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{json}",json.len()).unwrap();
+            }
+        });
+        for expected in [
+            "Provider returned HTTP 402",
+            "Provider returned HTTP 429 retry 60",
+        ] {
+            assert_eq!(
+                complete(&endpoint, "", "demo", &[]).err().unwrap(),
+                expected
+            );
+        }
+        server.join().unwrap();
     }
     #[test]
     fn loopback_inference_and_plaintext_remote_rejection() {

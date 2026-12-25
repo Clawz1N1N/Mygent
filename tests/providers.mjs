@@ -169,3 +169,47 @@ test('browser AI runs locally and releases its session', async t => {
   await assert.rejects(run([account('b', 'browser')]));
   assert.equal(fetch.mock.callCount(), 0);
 });
+
+test('interactive 503s suspend on a clock, hand back, and never poll exhausted credit',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1800000000000})
+  const recovery=new Map(),signal=new AbortController().signal
+  const calls=[],pauses=[]
+  t.mock.method(globalThis,'fetch',async (_,{body})=>{
+    const {model}=JSON.parse(body)
+    calls.push([model,Date.now()])
+    if(model==='paid')return new Response('',{status:402})
+    return calls.length<=6?new Response('',{status:503}):ok()
+  })
+  const accounts=[account('paid','openai',{model:'paid'}),account('standby','openai',{model:'standby',fallback:true})]
+  const waits=[5,10,15,30,30]
+  const onStatus=s=>{
+    if(!s.includes('Paused'))return
+    const ms=waits[pauses.length]*60000
+    assert.ok(ms)
+    pauses.push(ms)
+    queueMicrotask(()=>t.mock.timers.tick(ms))
+  }
+  const result=await run(accounts,{recovery,signal,onStatus})
+  assert.equal(result.accountId,'standby')
+  assert.deepEqual(calls.map(([model])=>model),['paid',...Array(6).fill('standby')])
+  assert.deepEqual(calls.slice(2).map(([,at],i)=>at-calls[i+1][1]),pauses)
+  assert.equal((await run(accounts,{recovery,signal})).accountId,'standby')
+  assert.equal(calls.filter(([id])=>id==='paid').length,1)
+})
+test('interactive preflight skips failed lead until recovered, cancel never retries',async t=>{
+  t.mock.timers.enable({apis:['Date','setTimeout'],now:1800000000000})
+  const recovery=new Map(),controller=new AbortController(),signal=controller.signal
+  const calls=[]
+  t.mock.method(globalThis,'fetch',async (_,{body})=>{
+    const {model}=JSON.parse(body)
+    calls.push(model)
+    return calls.length===1||calls.length===5?new Response('',{status:502}):ok()
+  })
+  const accounts=[account('one','openai',{model:'one'}),account('two','openai',{model:'two',fallback:true})]
+  await run(accounts,{signal,recovery})
+  await run(accounts,{signal,recovery})
+  t.mock.timers.tick(300000)
+  await run(accounts,{signal,recovery})
+  await assert.rejects(run(accounts.slice(0,1),{signal,recovery,onStatus:s=>{if(s.includes('Paused'))controller.abort()}}),{name:'AbortError'})
+  assert.deepEqual(calls,['one','two','two','one','one'])
+})

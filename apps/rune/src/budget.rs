@@ -1,5 +1,8 @@
 //! Rolling limits for Rune chat routes. All workers share one ledger per client.
 use super::*;
+#[path = "recovery.rs"]
+mod recovery;
+pub(crate) use recovery::{Failure, reset_route, route_status};
 use std::collections::VecDeque;
 use std::sync::{
     Arc, Mutex,
@@ -38,6 +41,8 @@ fn now() -> u64 {
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Ledger {
     rules: Vec<Rule>,
+    #[serde(skip)]
+    recovery: std::collections::HashMap<String, recovery::Cooldown>,
     serial: u64,
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -184,8 +189,16 @@ impl Book {
 pub(super) struct Pause {
     stop: Arc<AtomicBool>,
     waiting: Arc<std::sync::atomic::AtomicU64>,
+    roles: Arc<Mutex<std::collections::BTreeMap<String, (String, String)>>>,
 }
 impl Pause {
+    pub(crate) fn running_label(&self, lane: &str) -> Option<String> {
+        self.roles
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(lane)
+            .map(|(_, name)| name.clone())
+    }
     pub(super) fn same_turn(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.stop, &other.stop)
     }
@@ -197,6 +210,7 @@ impl Pause {
 pub(super) struct Gate {
     book: Book,
     pause: Pause,
+    chat: usize,
     handle: Option<AppHandle<State>>,
 }
 fn estimate(m: &[Message]) -> u64 {
@@ -207,6 +221,7 @@ fn estimate(m: &[Message]) -> u64 {
 impl Gate {
     pub(super) fn new(s: &State, i: usize) -> Self {
         Self {
+            chat: i,
             book: s.budgets.clone(),
             pause: s.chats[i].pause.clone(),
             handle: Some(s.handle.clone()),
@@ -334,10 +349,14 @@ pub(super) fn paused(s: &State) -> Option<El> {
     }
     Some(button(
         "budget-cancel",
-        &format!(
-            "Quota wait · {}s · Stop waiting",
-            until.saturating_sub(now()).div_ceil(1000)
-        ),
+        &if until == u64::MAX {
+            "Waiting for balance · Stop waiting".to_string()
+        } else {
+            format!(
+                "Waiting · {}s · Stop waiting",
+                until.saturating_sub(now()).div_ceil(1000)
+            )
+        },
         false,
         s.dark,
         State::cancel_turn,

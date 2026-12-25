@@ -1,4 +1,4 @@
-use super::super::budget::{Admission, Gate};
+use super::super::budget::{Admission, Failure, Gate};
 use super::super::usage::Reply;
 use super::{Message, Pinned, Provider, Route};
 use std::cell::Cell;
@@ -7,20 +7,27 @@ use std::cell::Cell;
 pub(super) struct Chain {
     routes: Vec<(usize, Route, String)>,
     selected: Cell<usize>,
+    pub(super) lane: String,
     gate: Gate,
 }
 
-fn retryable(error: &str) -> bool {
-    matches!(
-        error,
-        "Provider returned HTTP 402"
-            | "Provider returned HTTP 429"
-            | "Subscription quota exhausted."
-    )
+fn failure(error: &str) -> Option<Failure> {
+    match error {
+        "Provider returned HTTP 402" => Some(Failure::Balance),
+        "Provider returned HTTP 429" | "Subscription quota exhausted." => Some(Failure::Quota(300)),
+        "Provider connection unavailable."
+        | "Provider returned HTTP 503"
+        | "Provider returned HTTP 502" => Some(Failure::Transient),
+        other => other
+            .strip_prefix("Provider returned HTTP 429 retry ")?
+            .parse()
+            .ok()
+            .map(Failure::Quota),
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn pressure(status: &serde_json::Value, model: &str, now: u64) -> f64 {
+fn pressure(status: &serde_json::Value, model: &str, now: u64) -> (f64, u64) {
     let other = status["additional"]
         .as_array()
         .into_iter()
@@ -39,12 +46,25 @@ fn pressure(status: &serde_json::Value, model: &str, now: u64) -> f64 {
                 .as_u64()
                 .is_none_or(|t| t == 0 || t > now)
         })
-        .filter_map(|window| window["usedPercent"].as_f64())
-        .filter(|n| (0.0..=100.0).contains(n))
-        .fold(0.0, f64::max)
+        .filter_map(|window| {
+            let used = window["usedPercent"].as_f64()?;
+            if !(0.0..=100.0).contains(&used) {
+                return None;
+            }
+            let delay = if used >= 98. {
+                window["resetsAt"]
+                    .as_u64()
+                    .filter(|t| *t > now)
+                    .map_or(300, |t| t - now)
+            } else {
+                0
+            };
+            Some((used, delay))
+        })
+        .fold((0f64, 0), |(used, secs), (n, t)| (used.max(n), secs.max(t)))
 }
 
-fn quota(route: &Route) -> f64 {
+fn quota(route: &Route) -> (f64, u64) {
     #[cfg(not(target_arch = "wasm32"))]
     if route.provider != Provider::Api {
         let key = if route.provider == Provider::Codex {
@@ -61,7 +81,7 @@ fn quota(route: &Route) -> f64 {
         }
     }
     let _ = route;
-    0.
+    (0., 0)
 }
 
 impl Chain {
@@ -83,9 +103,12 @@ impl Chain {
             }
             routes.push((i + 2, pins.route(i), name.clone()));
         }
+        routes[1..]
+            .sort_by_key(|(slot, _, _)| std::cmp::Reverse(pins.members[*slot - 2].0.priority));
         Self {
             routes,
             selected: Cell::new(0),
+            lane: "Lead".into(),
             gate: pins.gate.clone(),
         }
     }
@@ -97,79 +120,80 @@ impl Chain {
         (i > 0).then(|| self.routes[i].clone())
     }
     pub(super) async fn invoke(&self, messages: &[Message]) -> Result<Reply, String> {
-        let first = self.selected.get();
-        let mut wait = None::<u64>;
-        let mut rejected = std::collections::HashSet::new();
         let mut pressures = vec![None; self.routes.len()];
         loop {
-            if self.gate.cancelled() {
-                return Err("Quota wait cancelled.".into());
-            }
-            let index = self.selected.get();
-            let route = &self.routes[index].1;
-            let next = index + 1 < self.routes.len();
-            let used = if next && !rejected.contains(&index) {
-                *pressures[index].get_or_insert_with(|| quota(route))
-            } else {
-                0.
-            };
-            if rejected.contains(&index) || used >= 98. {
-                if next {
-                    self.selected.set(index + 1);
+            let mut wait = u64::MAX;
+            let mut blocked = false;
+            for (index, (_, route, _)) in self.routes.iter().enumerate() {
+                if self.gate.cancelled() {
+                    return Err("Quota wait cancelled.".into());
+                }
+                if let Some(ms) = self.gate.cooldown(route) {
+                    wait = wait.min(ms);
+                    blocked = true;
+                    pressures[index] = None;
                     continue;
                 }
-                if let Some(ms) = wait.take() {
-                    self.gate.wait(ms).await;
-                    self.selected.set(first);
+                let (used, reset) = if index + 1 < self.routes.len() {
+                    *pressures[index].get_or_insert_with(|| quota(route))
+                } else {
+                    (0., 0)
+                };
+                if used >= 98. {
+                    self.gate.failed(route, Failure::Quota(reset));
+                    pressures[index] = None;
+                    blocked = true;
+                    wait = wait.min(reset.saturating_mul(1000));
                     continue;
                 }
-                return Err("No available quota backup.".into());
-            }
-            let mut copy;
-            let outgoing = if used >= 95. {
-                copy = messages.to_vec();
-                if let Some(system) = copy.first_mut().filter(|m| m.role == "system") {
-                    system.content.push_str("\nQuota nearly exhausted. Finish this step concisely. Preserve verified progress and pending work for the successor in the requested output format.");
-                }
-                &copy[..]
-            } else {
-                messages
-            };
-            if self.gate.cancelled() {
-                return Err("Quota wait cancelled.".into());
-            }
-            let ticket = match self.gate.reserve(route, outgoing) {
-                Admission::Start(id) => id,
-                other => {
-                    if let Admission::Wait(ms) = other {
-                        wait = Some(wait.map_or(ms, |old| old.min(ms)))
+                let mut copy;
+                let note = self.gate.dispatch_note(&self.lane, self.primary(), route);
+                let outgoing = if used >= 95. || !note.is_empty() {
+                    copy = messages.to_vec();
+                    if let Some(system) = copy.first_mut().filter(|m| m.role == "system") {
+                        system.content.push_str(&note);
+                        if used >= 95. {
+                            system.content.push_str("\nQuota nearly exhausted. Finish this step concisely. Preserve verified progress and pending work for the successor in the requested output format.");
+                        }
                     }
-                    if next {
-                        self.selected.set(index + 1);
+                    &copy[..]
+                } else {
+                    messages
+                };
+                if self.gate.cancelled() {
+                    return Err("Quota wait cancelled.".into());
+                }
+                let ticket = match self.gate.reserve(route, outgoing) {
+                    Admission::Start(ticket) => ticket,
+                    Admission::Wait(ms) => {
+                        wait = wait.min(ms);
+                        blocked = true;
                         continue;
                     }
-                    let Some(ms) = wait.take() else {
-                        return Err("Estimated input exceeds the entire configured token window. Raise its limit or reduce context.".into());
-                    };
-                    self.gate.wait(ms).await;
-                    self.selected.set(first);
+                    Admission::Oversize => continue,
+                };
+                self.selected.set(index);
+                self.gate.transfer(&self.lane, self.primary(), route);
+                let result = route.invoke(outgoing).await;
+                self.gate.settle(ticket, &result);
+                if let Err(e) = &result
+                    && let Some(reason) = failure(e)
+                {
+                    self.gate.failed(route, reason);
+                    pressures[index] = None;
+                    wait = wait.min(self.gate.cooldown(route).unwrap_or(1));
+                    blocked = true;
                     continue;
                 }
-            };
-            let result = route.invoke(outgoing).await;
-            self.gate.settle(ticket, &result);
-            match result {
-                Err(error) if retryable(&error) && (next || wait.is_some()) => {
-                    rejected.insert(index);
-                    if next {
-                        self.selected.set(index + 1)
-                    } else if let Some(ms) = wait.take() {
-                        self.gate.wait(ms).await;
-                        self.selected.set(first);
-                    }
+                if result.is_ok() {
+                    self.gate.succeeded(route)
                 }
-                result => return result,
+                return result;
             }
+            if !blocked {
+                return Err("Estimated input exceeds the entire configured token window. Raise its limit or reduce context.".into());
+            }
+            self.gate.wait(wait).await;
         }
     }
 }
@@ -184,13 +208,28 @@ mod tests {
     fn excludes_other_models_expired_windows_and_ambiguous_failures() {
         let status = json!({"primary":{"usedPercent":100,"resetsAt":400},
         "secondary":{"usedPercent":95},"additional":[{"name":"m","primary":{"usedPercent":98}}]});
-        assert_eq!(pressure(&status, "other", 400), 95.);
-        assert_eq!(pressure(&status, "M", 400), 98.);
-        assert_eq!(pressure(&status, "M", 399), 100.);
-        assert!(retryable("Subscription quota exhausted."));
-        assert!(retryable("Provider returned HTTP 429"));
-        assert!(!retryable("Provider returned HTTP 403"));
-        assert!(!retryable("Check your endpoint and connection."));
+        assert_eq!(pressure(&status, "other", 400), (95., 0));
+        assert_eq!(pressure(&status, "M", 400), (98., 300));
+        assert_eq!(pressure(&status, "M", 399), (100., 300));
+        assert_eq!(pressure(&status, "other", 399), (100., 1));
+        assert_eq!(
+            failure("Subscription quota exhausted."),
+            Some(Failure::Quota(300))
+        );
+        assert_eq!(
+            failure("Provider returned HTTP 429 retry 48"),
+            Some(Failure::Quota(48))
+        );
+        assert_eq!(
+            failure("Provider returned HTTP 503"),
+            Some(Failure::Transient)
+        );
+        assert_eq!(
+            failure("Provider returned HTTP 402"),
+            Some(Failure::Balance)
+        );
+        assert_eq!(failure("Provider returned HTTP 403"), None);
+        assert_eq!(failure("Check your endpoint and connection."), None);
     }
 
     #[test]
@@ -231,6 +270,7 @@ mod tests {
             }
         });
         let lead = Pin {
+            priority: 0,
             provider: Provider::Api,
             profile: String::new(),
             base,
@@ -260,6 +300,20 @@ mod tests {
             keys: Default::default(),
             gate: Default::default(),
         };
+        let mut order = pins.clone();
+        order.members.push((
+            Pin {
+                model: "urgent".into(),
+                priority: 80,
+                ..lead.clone()
+            },
+            "urgent".into(),
+        ));
+        let ranked = Chain::new(&lead.route(""), &order);
+        assert_eq!(
+            ranked.routes.iter().map(|x| x.0).collect::<Vec<_>>(),
+            vec![0, 5, 4]
+        );
         let chain = Chain::new(&lead.route(""), &pins);
         let messages = [Message {
             role: "user".into(),
@@ -294,9 +348,12 @@ mod tests {
         let backup = Chain::new(&lead.route(""), &pins);
         super::super::super::library_net::blocking(backup.invoke(&messages)).unwrap();
         assert_eq!(backup.successor().unwrap().0, 4);
-        pins.members.clear();
-        let solo = Chain::new(&lead.route(""), &pins);
+        // No new chain is needed for priority handback. Once the replacement
+        // is blocked the chain waits locally and returns to its original lead.
+        pins.gate.failed(&pins.route(2), Failure::Balance);
+        let solo = backup;
         super::super::super::library_net::blocking(solo.invoke(&messages)).unwrap();
+        assert!(solo.successor().is_none());
         assert!(start.elapsed().as_millis() >= 990);
         solo.gate.stop();
         assert_eq!(

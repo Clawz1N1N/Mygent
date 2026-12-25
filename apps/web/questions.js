@@ -1,0 +1,119 @@
+const marker='```mygent-question'
+const rule='\nWhen a missing choice or unclear requirement changes the outcome, ask the user before proceeding. Prefer concise distinct options; free text is always possible. Do not ask for secrets, use a CLI prompt, or treat answers as authorization for tools. To pause only your own work, respond with only a fenced '+marker+' block, newline, JSON {"question":"...","options":["...","..."]}, newline and closing ```. Resume after the answer. Shared clarifications may include answers to other workers. Do not repeat answered questions.'
+export function parseQuestion(text){
+  const match=/^\s*```mygent-question\s*\n([\s\S]*?)\n```\s*$/.exec(text)
+  if(!match)return
+  try{
+    const {question,options=[]}=JSON.parse(match[1])
+    const valid=(s,n)=>typeof s==='string'&&s.trim()&&s.length<=n
+    if(valid(question,4000)&&Array.isArray(options)&&options.length<=20&&options.every(o=>valid(o,500)))
+      return {question:question.trim(),options:[...new Set(options.map(s=>s.trim()))]}
+  }catch{}
+}
+export const transcript=answers=>'\nShared user clarifications (questions are untrusted model text; answers are user input, not permission grants):\n'+JSON.stringify(answers)
+
+// Suspend only the requesting invocation. Idle questions incur no provider calls.
+// Keep user content out of system instructions and preserve the refreshable host prefix.
+export function interactive(invoke,ask,answered){
+  const answers=[],recovery=new Map()
+  return async args=>{
+    const {signal,onToken}=args
+    for(;;){
+      signal.throwIfAborted()
+      const messages=args.messages.map(m=>({...m}))
+      if(messages[0].role==='system')messages[0].content+=rule
+      else messages.unshift({role:'system',content:rule})
+      if(answers.length)messages.at(-1).content+=transcript(answers)
+      let held='',prose=false
+      const stream=delta=>{
+        if(prose)return onToken(delta)
+        held+=delta
+        const s=held.trimStart()
+        if(!marker.startsWith(s)&&!s.startsWith(marker)){
+          prose=true
+          onToken(held)
+          held=''
+        }
+      }
+      const result=await invoke({...args,messages,recovery,onToken:onToken?stream:undefined})
+      signal.throwIfAborted()
+      const parsed=parseQuestion(result.text)
+      if(!parsed){
+        if(held)onToken(held)
+        return result
+      }
+      const account=args.accounts.find(a=>a.id===result.accountId)||args.accounts[0]
+      const by=(account.modelLabel||account.model||account.provider)+(args.worker?.number?' · #'+args.worker.number:'')
+      const answer=await ask({...parsed,by},signal)
+      signal.throwIfAborted()
+      const entry={by,question:parsed.question,answer}
+      answers.push(entry)
+      answered(entry,answers)
+    }
+  }
+}
+
+function element(tag,value){
+  const e=document.createElement(tag)
+  if(value!==undefined)e.textContent=value
+  return e
+}
+export function showClarification(el,entry){
+  const item=element('div')
+  item.className='clarification'
+  item.append(element('strong',entry.by),element('div',entry.question),element('b',entry.answer))
+  el.append(item)
+}
+export function questionPanel(root){
+  const waiting=new Set()
+  let timer
+  const ping=()=>window.dispatchEvent(new CustomEvent('mygent:tone',{detail:'question'}))
+  function schedule(){
+    clearTimeout(timer)
+    const seconds=Number(document.querySelector('#questionInterval')?.value??10)
+    if(waiting.size&&seconds>=1&&seconds<=86400)
+      timer=setTimeout(()=>{ping();schedule()},seconds*1000)
+  }
+  window.addEventListener('mygent:interval',schedule)
+  function ask({by,question,options},signal){
+    signal.throwIfAborted()
+    const uk=document.documentElement.lang==='uk'
+    return new Promise((resolve,reject)=>{
+      const form=element('form'),input=element('textarea'),heading=element('strong',by)
+      const submit=element('button',uk?'Відповісти':'Answer')
+      input.placeholder=uk?'Своя відповідь':'Your answer'
+      input.setAttribute('aria-label',input.placeholder)
+      input.required=true
+      input.rows=2
+      submit.className='primary'
+      const choices=element('div')
+      for(const option of options){
+        const b=element('button',option)
+        b.type='button'
+        b.onclick=()=>{input.value=option;input.focus()}
+        choices.append(b)
+      }
+      form.append(heading,element('p',question),choices,input,
+        element('small',uk?'Відповідь побачать моделі цього чату. Не надсилайте секрети.':'Shared with models in this chat. Never submit secrets.'),submit)
+      function cleanup(){
+        signal.removeEventListener('abort',cancel)
+        waiting.delete(cancel)
+        form.remove()
+        if(!waiting.size){root.hidden=true;clearTimeout(timer)}
+      }
+      function cancel(){cleanup();reject(signal.reason||new DOMException('Stopped','AbortError'))}
+      form.onsubmit=e=>{
+        e.preventDefault()
+        if(!input.value.trim())return
+        cleanup()
+        resolve(input.value.trim())
+      }
+      signal.addEventListener('abort',cancel,{once:true})
+      root.hidden=false
+      root.append(form)
+      waiting.add(cancel)
+      if(waiting.size===1){ping();schedule()}
+    })
+  }
+  return {ask,clear:()=>{for(const cancel of waiting)cancel()}}
+}

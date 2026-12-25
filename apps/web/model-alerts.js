@@ -32,15 +32,54 @@ const labels={
 const strings=()=>labels[document.documentElement.lang]||labels.en
 const soundKey='mygent.modelSound'
 
+function soundSettings(toggle){
+  const panel=document.createElement('details'),summary=document.createElement('summary')
+  const uk=document.documentElement.lang==='uk'
+  summary.textContent=uk?'Звуки чату':'Chat sounds'
+  panel.append(summary)
+  const controls={}
+  function field(row,key,type,label,min,max,value){
+    const wrap=document.createElement('label'),input=document.createElement('input')
+    wrap.className='row'
+    Object.assign(input,{type,min,max,value,checked:true,id:key})
+    try{
+      const v=localStorage.getItem('mygent.'+key)
+      if(type==='checkbox')input.checked=v!=='off'
+      else if(v!==null&&Number(v)>=min&&Number(v)<=max)input.value=v
+    }catch{}
+    wrap.append(input,label)
+    input.onchange=()=>{
+      if(type!=='checkbox'&&!input.checkValidity())input.value=value
+      try{localStorage.setItem('mygent.'+key,type==='checkbox'?input.checked?'on':'off':input.value)}catch{}
+      window.dispatchEvent(new Event('mygent:interval'))
+    }
+    row.append(wrap)
+    return input
+  }
+  for(const [kind,name,ua] of [['question','Question','Запитання'],['final','Completed','Завершено'],['error','Error','Помилка'],['switch','Model change','Зміна моделі']]){
+    const row=document.createElement('div')
+    const enabled=kind==='switch'?toggle:field(row,kind+'Sound','checkbox',uk?ua:name)
+    if(kind==='switch')row.append(toggle.parentElement)
+    const volume=field(row,kind+'Volume','range',uk?'Гучність':'Volume',0,100,55)
+    const interval=field(row,kind+'Interval','number',kind==='question'?(uk?'Повтор, сек (0 — один раз)':'Repeat seconds (0 once)'):(uk?'Мін. пауза, сек':'Min. gap in seconds'),0,86400,kind==='question'?10:0)
+    panel.append(row)
+    controls[kind]={enabled,volume,interval}
+  }
+  document.getElementById('draftSettings')?.before(panel)
+  return controls
+}
+
 function chime(toggle){
-  let context,idle,last=-Infinity
+  const settings=soundSettings(toggle)
+  const last={}
+  let context,idle
   function release(){
     clearTimeout(idle)
     context?.close().catch(()=>{})
     context=undefined
   }
   function activate(){
-    if(!toggle.checked)return
+    if(document.getElementById("muteChat")?.checked)return
     try{
       const Audio=window.AudioContext||window.webkitAudioContext
       if(!Audio)return
@@ -63,18 +102,23 @@ function chime(toggle){
     try{localStorage.setItem(soundKey,toggle.checked?'on':'off')}catch{}
     if(!toggle.checked)release()
   }
-  return ()=>{
+  return (kind='switch')=>{
+    if(!Object.hasOwn(settings,kind))return
+    const {enabled,volume,interval}=settings[kind]
+    if(!enabled.checked||!Number(volume.value))return
     const now=performance.now()
-    if(now-last<350)return // Overlapping failovers share one chime.
+    if(now-last[kind]<Math.max(350,kind==='question'?0:Number(interval.value)*1000))return
     const audio=activate()
     if(!audio||audio.state==='closed')return
-    last=now
+    last[kind]=now
     const start=audio.currentTime
-    for(const [frequency,offset] of [[587.33,0],[880,.075]]){
+    const tones={switch:[587.33,880],question:[523.25,659.25],error:[392,293.66],final:[523.25,659.25,783.99]}
+    for(const [i,frequency] of tones[kind].entries()){
+      const offset=i*.085
       const tone=audio.createOscillator(),gain=audio.createGain(),at=start+offset
       tone.frequency.value=frequency
       gain.gain.setValueAtTime(0,at)
-      gain.gain.linearRampToValueAtTime(.045,at+.012)
+      gain.gain.linearRampToValueAtTime(.0008*volume.value,at+.012)
       gain.gain.exponentialRampToValueAtTime(.0001,at+.19)
       tone.connect(gain).connect(audio.destination)
       tone.start(at)
@@ -100,6 +144,7 @@ export function mountModelAlerts(profiles){
   label.append(toggle,caption)
   document.getElementById('draftSettings')?.before(label)
   const play=chime(toggle)
+  window.addEventListener("mygent:tone",e=>play(e.detail))
   const list=document.createElement('div')
   list.id='modelAlerts'
   list.setAttribute('role','status')
