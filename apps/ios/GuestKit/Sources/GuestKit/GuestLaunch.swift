@@ -180,32 +180,45 @@ public struct GuestRunnerTarget: Sendable {
 public struct GuestTestHistory {
     private var targets = [URL: GuestRunnerTarget]()
     private var plans = [URL: String]()
+    private var measurements = [URL: GuestRunReport]()
+
+    public func ambiguousMarker(for target: GuestRunnerTarget) -> Bool {
+        targets.values.contains {
+            $0.host == target.host && $0.marker == target.marker && $0.launchURL != target.launchURL
+        }
+    }
 
     public init() {}
 
     public mutating func record(_ target: GuestRunnerTarget) {
         if let old = targets[target.launchURL], old.host != target.host || old.marker != target.marker {
             plans[target.launchURL] = nil
+            measurements[target.launchURL] = nil
         }
         targets[target.launchURL] = target
     }
 
     /// Retain only a reviewed, fully successful sequence. No permissions or
     /// screenshots are carried forward. A retry always requires a fresh review.
+    /// Return a timing baseline only for consecutive passes of the same plan and target.
+    @discardableResult
     public mutating func remember(_ steps: [(element: String, expect: String)], for target: GuestRunnerTarget,
-                                  report: GuestRunReport, sessionClosed: Bool) {
-        guard sessionClosed, report.outcome == .passed, steps.count == Int(report.total) else { return }
+                                  report: GuestRunReport, sessionClosed: Bool) -> GuestRunReport? {
+        guard sessionClosed, report.outcome == .passed, steps.count == Int(report.total) else { return nil }
         var lines = [String]()
         for (i, step) in steps.enumerated() {
             let next = i + 1 < steps.count ? steps[i + 1].expect : nil
             guard RunnerGesture.allowed(step.expect, next: next, batch: true, element: step.element, nextElement: i + 1 < steps.count ? steps[i+1].element : nil),
-                  step.element.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil else { return }
+                  step.element.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil else { return nil }
             lines.append(step.expect + " " + step.element)
         }
         let plan = lines.joined(separator: "\n")
-        guard plan.utf8.count <= 16 * 1024 else { return }
+        guard plan.utf8.count <= 16 * 1024 else { return nil }
         record(target)
+        let previous = plans[target.launchURL] == plan ? measurements[target.launchURL] : nil
         plans[target.launchURL] = plan
+        measurements[target.launchURL] = report
+        return previous
     }
 
     public func plan(for guest: GuestLaunch, host: String, marker: String) -> String? {
@@ -217,6 +230,7 @@ public struct GuestTestHistory {
         guard let url = guest.url else { return }
         targets[url] = nil
         plans[url] = nil
+        measurements[url] = nil
     }
 
     public func target(for guest: GuestLaunch) -> GuestRunnerTarget? {

@@ -208,6 +208,8 @@ pub struct Library {
     repo: TextEdit,
     topic: Option<net::Topic>,
     catalog: Option<net::Catalog>,
+    show_scripts: bool,
+    script_filter: TextEdit,
     offset: usize,
     review: bool,
     preview: Option<Skill>,
@@ -289,6 +291,8 @@ impl State {
                         l.catalog = None;
                     }
                     Ok(Load::List(catalog)) => {
+                        l.show_scripts = catalog.paths.is_empty();
+                        l.script_filter = TextEdit::default();
                         l.catalog = Some(catalog);
                         l.offset = 0;
                     }
@@ -728,41 +732,106 @@ pub fn view(s: &State) -> El {
             ))
             .child(title(&catalog.repo))
             .child(note(&format!(
-                "{} components · commit {}",
+                "{} instructions and manifests · {} script candidates · commit {}",
                 catalog.paths.len(),
+                catalog.scripts.len(),
                 catalog.revision
             )));
-        content=content.child(note("Review a package to inspect its portable texts together, or choose one component. Scripts and external dependencies are excluded."));
-        for (k, path) in catalog.paths.iter().enumerate().skip(l.offset).take(LIMIT) {
-            content = content.child(note(path)).child(button(
-                &format!("skill-preview-{k}"),
-                &format!(
-                    "Review {}",
-                    portable::kind(path).map(Kind::label).unwrap_or("file")
-                ),
+        if !catalog.scripts.is_empty() && !catalog.paths.is_empty() {
+            content = content.child(button(
+                "switch-catalog",
+                if l.show_scripts {
+                    "View instructions"
+                } else {
+                    "Browse script tools"
+                },
                 false,
                 s.dark,
-                move |s| {
-                    let Some(catalog) = &s.library.catalog else {
-                        return;
-                    };
-                    let Some(path) = catalog.paths.get(k) else {
-                        return;
-                    };
-                    s.fetch_skill(
-                        catalog.repo.clone(),
-                        path.clone(),
-                        Some(catalog.revision.clone()),
-                    )
+                |s| {
+                    s.library.show_scripts ^= true;
+                    s.library.offset = 0;
+                    s.library.script_filter = TextEdit::default();
                 },
             ));
+        }
+        let more;
+        if l.show_scripts {
+            content=content
+                .child(note("Only standalone functions can run. Check a file in isolation, review its source, then install it disabled. Dependencies and server processes stay off."))
+                .child(text_input(&l.script_filter,type_::BODY).key("catalog-script-filter")
+                    .w_full().h(40.).label("Search script paths").placeholder("Search script paths",t.text_secondary)
+                    .color(t.text).on_edit(|s:&mut State| {
+                        s.library.offset=0;
+                        &mut s.library.script_filter
+                    }));
+            let query = l.script_filter.text.trim().to_ascii_lowercase();
+            let mut matching = catalog
+                .scripts
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| query.is_empty() || p.to_ascii_lowercase().contains(&query))
+                .skip(l.offset)
+                .peekable();
+            if matching.peek().is_none() {
+                content = content.child(note("No matching scripts."));
+            }
+            for (i, path) in matching.by_ref().take(LIMIT) {
+                let Some(url) = catalog.script_url(i) else {
+                    continue;
+                };
+                content = content.child(note(path)).child(button(
+                    &format!("catalog-script-{i}"),
+                    "Check and review",
+                    false,
+                    s.dark,
+                    move |s| {
+                        if s.library
+                            .catalog
+                            .as_ref()
+                            .and_then(|c| c.script_url(i))
+                            .as_ref()
+                            == Some(&url)
+                        {
+                            s.review_catalog_tool(url.clone());
+                        }
+                    },
+                ));
+            }
+            more = matching.next().is_some();
+        } else {
+            content=content.child(note("Review portable texts together or choose one component. Install script tools separately."));
+            more = l.offset + LIMIT < catalog.paths.len();
+            for (k, path) in catalog.paths.iter().enumerate().skip(l.offset).take(LIMIT) {
+                content = content.child(note(path)).child(button(
+                    &format!("skill-preview-{k}"),
+                    &format!(
+                        "Review {}",
+                        portable::kind(path).map(Kind::label).unwrap_or("file")
+                    ),
+                    false,
+                    s.dark,
+                    move |s| {
+                        let Some(catalog) = &s.library.catalog else {
+                            return;
+                        };
+                        let Some(path) = catalog.paths.get(k) else {
+                            return;
+                        };
+                        s.fetch_skill(
+                            catalog.repo.clone(),
+                            path.clone(),
+                            Some(catalog.revision.clone()),
+                        )
+                    },
+                ));
+            }
         }
         if l.offset > 0 {
             content = content.child(button("skills-prev", "Previous page", false, s.dark, |s| {
                 s.library.offset = s.library.offset.saturating_sub(LIMIT)
             }));
         }
-        if l.offset + LIMIT < catalog.paths.len() {
+        if more {
             content = content.child(button("skills-next", "Next page", false, s.dark, |s| {
                 s.library.offset += LIMIT
             }));
@@ -1211,11 +1280,30 @@ mod tests {
             repo: "example/project".into(),
             revision: "b".repeat(40),
             paths: vec!["SKILL.md".into()],
+            scripts: vec!["tools/calc.py".into(), "examples/other.js".into()],
         });
         rt.invalidate();
         rt.frame(0.1);
         assert!(rt.find("skill-preview-0").is_some());
         assert!(rt.find("skill-install").is_none());
+        assert!(rt.find("switch-catalog").is_some());
+        let catalog = rt.state.library.catalog.as_ref().unwrap();
+        assert_eq!(
+            catalog.script_url(0).unwrap(),
+            format!(
+                "https://github.com/example/project/blob/{}/tools/calc.py",
+                "b".repeat(40)
+            )
+        );
+        assert!(catalog.script_url(2).is_none());
+        rt.state.library.show_scripts = true;
+        rt.state.library.script_filter = TextEdit::new("CALC");
+        rt.invalidate();
+        rt.frame(0.2);
+        assert!(rt.find("catalog-script-0").is_some());
+        assert!(rt.find("catalog-script-1").is_none());
+        assert!(rt.find("skill-preview-0").is_none());
+        assert!(rt.state.scripts.rules().is_empty());
     }
 
     #[test]

@@ -55,6 +55,24 @@ impl Tool {
         });
         Ok(t)
     }
+    fn same_source(&self, other: &Self) -> bool {
+        if self.name != other.name {
+            return false;
+        }
+        match (&self.origin, &other.origin) {
+            (None, None) => true,
+            (Some(a), Some(b)) => match (
+                library_net::script_path(&a.url),
+                library_net::script_path(&b.url),
+            ) {
+                (Ok((repo, _, path)), Ok((repo2, _, path2))) => {
+                    repo.eq_ignore_ascii_case(&repo2) && path == path2
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
     fn tracking(&self) -> Option<&str> {
         let origin = self.origin.as_ref()?;
         let (_, reference, path) = library_net::script_path(&origin.url).ok()?;
@@ -331,7 +349,16 @@ impl Scripts {
         }
     }
     fn reviewed(&mut self, t: Tool, runtime: String) {
-        if let Some(old) = self.tools.iter().find(|old| old.name == t.name) {
+        self.candidate = None;
+        if self
+            .tools
+            .iter()
+            .any(|old| old.alias() == t.alias() && !old.same_source(&t))
+        {
+            self.note = format!("Already installed from another source · {}", t.alias());
+            return;
+        }
+        if let Some(old) = self.tools.iter().find(|old| old.same_source(&t)) {
             if let (Some(before), Some(after)) = (&old.origin, &t.origin)
                 && before.url == after.url
                 && old.digest == t.digest
@@ -355,7 +382,7 @@ impl Scripts {
             return;
         };
         let mut next = self.tools.clone();
-        if let Some(i) = next.iter().position(|t| t.name == tool.name) {
+        if let Some(i) = next.iter().position(|t| t.same_source(&tool)) {
             next[i] = tool
         } else {
             next.push(tool)
@@ -383,15 +410,7 @@ impl Scripts {
         )
     }
     fn proposal(&self, chat: &Chat) -> Option<(usize, String)> {
-        if chat.pending
-            || chat
-                .authors
-                .last()
-                .is_none_or(|v| matches!(v.as_str(), "Imported" | "Synced"))
-        {
-            return None;
-        }
-        let last = chat.messages.last().filter(|m| m.role == "assistant")?;
+        let last = chat.local_tool_reply()?;
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Call {
@@ -419,6 +438,12 @@ impl State {
         self.scripts.open = true;
         self.history = false
     }
+    pub(super) fn review_catalog_tool(&mut self, url: String) {
+        self.scripts.open = true;
+        self.history = false;
+        self.scripts.url = TextEdit::new(&url);
+        self.check_tool(Source::Public(url));
+    }
     fn check_tool(&mut self, file: Source) {
         self.scripts.reset();
         self.scripts.busy = true;
@@ -430,13 +455,11 @@ impl State {
             None
         };
         let work = async move {
-            let mut origin = String::new();
             let t = match file {
                 Source::Verify(t) => t,
                 Source::Peer(item) => item.checked().map_err(|_| "Invalid shared tool")?,
                 Source::Public(url) => {
                     let (name, body, pin) = library_net::script(&url).await?;
-                    origin = format!("\n{pin}");
                     Tool::public(name, &body, &url, pin)?
                 }
                 Source::File(file) => {
@@ -449,7 +472,7 @@ impl State {
                 }
             };
             let runtime = t.run("", true).await?;
-            Ok((t, format!("{runtime}{origin}")))
+            Ok((t, runtime))
         };
         let finish = move |out: Result<(Tool, String), String>| {
             handle.update(move |s, _| {
@@ -566,7 +589,10 @@ pub fn view(s: &State) -> El {
             |s| s.scripts.reset(),
         ))
     } else if let Some(tool) = &p.candidate {
-        let update = p.tools.iter().any(|v| v.name == tool.name);
+        let update = p.tools.iter().any(|v| v.same_source(tool));
+        if let Some(origin) = &tool.origin {
+            page = page.child(label(&origin.pin));
+        }
         page=page.child(label(&tool.name)).child(label(&format!("SHA-256 · {}",tool.digest)))
             .child(label("Stored on this device. New and replaced tools start disabled. No access to files, accounts or the network."))
             .child(row().gap(8.)
@@ -947,6 +973,52 @@ mod tests {
                 .is_none()
         );
         assert!(Tool::public("another.js".into(), code, url, "x".into()).is_err());
+    }
+    #[test]
+    fn source_scoped_install_and_replace() {
+        let mut p = Scripts::new();
+        let from = |repo: &str, dir: &str, rev: &str, code: &str| {
+            let url = format!("https://github.com/{repo}/blob/{rev}/{dir}/index.py");
+            Tool::public("index.py".into(), code, &url, rev.into()).unwrap()
+        };
+        for tool in [
+            from("org/a", "one", "main", "a"),
+            from("org/a", "two", "main", "b"),
+            from("org/b", "one", "main", "c"),
+            Tool::new("index.py".into(), b"d").unwrap(),
+        ] {
+            p.reviewed(tool, "ok".into());
+            p.install();
+            p.toggle(p.tools.len() - 1);
+        }
+        assert_eq!(p.tools.len(), 4);
+        p.reviewed(from("ORG/A", "two", &"e".repeat(40), "e"), "ok".into());
+        p.install();
+        assert_eq!(
+            p.tools.iter().map(|t| t.enabled).collect::<Vec<_>>(),
+            [true, false, true, true]
+        );
+        assert_eq!(p.tools[1].bytes().unwrap(), b"e");
+        p.reviewed(from("org/b", "one", "main", "e"), "ok".into());
+        assert!(p.candidate.is_none() && p.tools[2].enabled);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "Read a public GitHub catalog and review source without executing it"]
+    fn live_market_script_review() {
+        let catalog =
+            library_net::blocking(library_net::browse("PrefectHQ/fastmcp".into())).unwrap();
+        let i = catalog
+            .scripts
+            .iter()
+            .position(|path| path == "examples/filesystem-provider/components/tools/greeting.py")
+            .unwrap();
+        let url = catalog.script_url(i).unwrap();
+        let (name, body, pin) = library_net::blocking(library_net::script(&url)).unwrap();
+        assert!(pin.contains(&catalog.revision));
+        let t = Tool::public(name, &body, &url, pin).unwrap();
+        assert!(!t.enabled && t.tracking().is_none());
+        assert_eq!(t.bytes().unwrap(), body.as_bytes());
     }
     #[test]
     fn review_is_required_and_updates_revoke_enablement() {

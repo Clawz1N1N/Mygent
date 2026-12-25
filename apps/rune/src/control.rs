@@ -310,10 +310,7 @@ fn local_batch(raw: &str, w: u32, h: u32) -> Outcome<Vec<Value>> {
 pub(super) const GUIDE: &str = "\nDesktop Computer Use is a local review panel. Only when asked for an action sequence with known controls, propose one fenced mygent-window block with up to eight lines. For menus that appear on pointer movement, use hover X Y as the only line. It moves without clicking. Inspect the new frame before continuing. Other commands are click X Y, doubleclick X Y, rightclick X Y, scroll X Y DY (nonzero signed steps from -10 to 10), key NAME (enter, escape, tab, shift+tab, home, end, pageup, pagedown, backspace, space or arrow direction), text VALUE. Coordinates must be known pixels in the current preview, origin top left. Never guess coordinates, include credentials or grant permissions. Stop at navigation. If the frame is unknown, ask the user to choose the window and request visual planning there. No action runs until reviewed locally. A changed preview alone does not establish success.";
 
 fn proposed(chat: &Chat, w: u32, h: u32) -> Option<Vec<Value>> {
-    let m = chat.messages.last()?;
-    if chat.pending || m.role != "assistant" {
-        return None;
-    }
+    let m = chat.local_tool_reply()?;
     let (prefix, body) = m.content.split_once("```mygent-window")?;
     if (!prefix.is_empty() && !prefix.ends_with('\n')) || body.contains("```mygent-window") {
         return None;
@@ -844,10 +841,16 @@ mod tests {
     #[test]
     fn chat_proposals_require_one_assistant_plan_and_fitting_preview() {
         let mut c = Chat::default();
+        c.authors.push("Local".into());
         c.messages.push(Message {
             role: "assistant".into(),
             content: "Review\n```mygent-window\nclick 10 20\n```".into(),
         });
+        for source in ["Imported", "Synced", ""] {
+            c.authors[0] = source.into();
+            assert!(proposed(&c, 11, 21).is_none());
+        }
+        c.authors[0] = "Local".into();
         assert!(proposed(&c, 11, 21).is_some());
         assert!(proposed(&c, 10, 21).is_none());
         c.messages[0].role = "user".into();

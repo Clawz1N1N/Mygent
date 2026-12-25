@@ -97,6 +97,28 @@ final class GuestKitTests: XCTestCase {
         XCTAssertNil(GuestTestHistory().target(for: guest))
     }
 
+    func testTimingBaselineRequiresSameHostProfileMarkerAndPlan() throws {
+        let a = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Work"))
+        let b = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Home"))
+        let one = try XCTUnwrap(GuestRunnerTarget(guest: a, host: "org.example.Host", marker: "ready"))
+        let two = try XCTUnwrap(GuestRunnerTarget(guest: b, host: one.host, marker: one.marker))
+        let alternate = try XCTUnwrap(GuestRunnerTarget(guest: a, host: one.host, marker: "other"))
+        let steps = [(element: "open", expect: "tap"), (element: "next", expect: "visible")]
+        let edited = [(element: "exit", expect: "tap"), (element: "next", expect: "gone")]
+        let pass = try XCTUnwrap(GuestRunReport(planned: 2, passed: [true, true], times: [3, 12], interrupted: false))
+        var history = GuestTestHistory()
+        XCTAssertNil(history.remember(steps, for: one, report: pass, sessionClosed: true))
+        XCTAssertTrue(history.ambiguousMarker(for: two))
+        XCTAssertFalse(history.ambiguousMarker(for: one))
+        XCTAssertNil(history.remember(steps, for: two, report: pass, sessionClosed: true))
+        XCTAssertNil(history.remember(edited, for: one, report: pass, sessionClosed: false))
+        XCTAssertEqual(history.remember(steps, for: one, report: pass, sessionClosed: true)?.elapsed, 15)
+        XCTAssertNil(history.remember(edited, for: one, report: pass, sessionClosed: true))
+        XCTAssertNil(history.remember(edited, for: alternate, report: pass, sessionClosed: true))
+        history.forget(a)
+        XCTAssertNil(history.remember(edited, for: alternate, report: pass, sessionClosed: true))
+    }
+
     func testPassingSequenceIsScopedToVerifiedGuestAndClosedRunner() throws {
         let guest = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Work"))
         let other = try XCTUnwrap(GuestLaunch(name: "Demo.app", container: "Home"))

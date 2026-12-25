@@ -59,8 +59,12 @@ final class WebDriverAgentPlugin {
         let step: WDAStep
         do { step = try WDAStep(fields, linkedGuest: linkedGuest) }
         catch { reply(["error": error.localizedDescription], nil); return }
+        var review = step.review
+        if let target = step.guestTest, guestHistory.ambiguousMarker(for: target) {
+            review = "This host and marker also matched a different guest or data folder. A shared marker cannot prove the active profile. Verify the profile or use a unique marker before testing.\n\n" + review
+        }
         let confirm = UIAlertController(title: "WebDriverAgent · local test",
-            message: step.review + "\nUse only your own build and trusted runner on this device. Never enter secrets.",
+            message: review + "\nUse only your own build and trusted runner on this device. Never enter secrets.",
             preferredStyle: .alert)
         busy = true
         checkID = step.checkID
@@ -102,7 +106,7 @@ final class WebDriverAgentPlugin {
                     return
                 }
                 do {
-                    let result = try await step.execute(lease: self.lease, nativeReport: nativeReport)
+                    var result = try await step.execute(lease: self.lease, nativeReport: nativeReport)
                     if result["verifiedGuest"] as? Bool == true, let target = step.guestTest {
                         self.guestHistory.record(target)
                     }
@@ -110,8 +114,10 @@ final class WebDriverAgentPlugin {
                        let passed = result["passed"] as? [Bool], let times = result["times"] as? [Int],
                        let report = GuestRunReport(planned: step.checks.count, passed: passed, times: times,
                                                    interrupted: result["interrupted"] as? Bool == true) {
-                        self.guestHistory.remember(step.checks, for: target, report: report,
-                                                   sessionClosed: result["canRecover"] == nil && !Task.isCancelled)
+                        if let previous = self.guestHistory.remember(step.checks, for: target, report: report,
+                                sessionClosed: result["canRecover"] == nil && !Task.isCancelled) {
+                            result["previousElapsed"] = previous.elapsed
+                        }
                     }
                     reply(result, nil)
                 }

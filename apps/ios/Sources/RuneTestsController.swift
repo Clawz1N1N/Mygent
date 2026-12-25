@@ -103,7 +103,7 @@ final class RuneTestsController: UIViewController {
                 element.text = previous.marker
                 result.text = "Loaded the last verified host and marker for this guest and data folder. Review both before testing."
             }
-            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to your guest, visible throughout the test, including after navigation. Mygent keeps the last passing sequence for this guest and data folder in memory only.\n" + (help.text ?? "")
+            help.text = "\(target.name) · \(target.container.isEmpty ? "Default container" : target.container)\nUse a marker unique to this guest and data folder, visible throughout the test, including after navigation. Mygent keeps the last passing sequence for this guest and data folder in memory only.\n" + (help.text ?? "")
         }
         if !script.text.isEmpty {
             chatNotice.numberOfLines = 0
@@ -265,7 +265,7 @@ final class RuneTestsController: UIViewController {
                     "\(index + 1) \u{00b7} \(pair.0 ? "PASS" : "FAIL") \u{00b7} \(pair.1) ms"
                 }
                 result.text = ([result.text].compactMap { $0 } + steps).joined(separator: "\n")
-                addReport(report, changed: changed)
+                addReport(report, changed: changed, previous: data?["previousElapsed"] as? UInt64)
             }
             if let jpeg = data?["jpeg"] as? String, let bytes = Data(base64Encoded: jpeg),
                let image = UIImage(data: bytes) {
@@ -278,7 +278,7 @@ final class RuneTestsController: UIViewController {
         }
     }
 
-    private func addReport(_ report: GuestRunReport, changed: Bool) {
+    private func addReport(_ report: GuestRunReport, changed: Bool, previous: UInt64?) {
         let card = UIStackView()
         card.axis = .vertical
         card.spacing = 6
@@ -294,6 +294,11 @@ final class RuneTestsController: UIViewController {
         case .interrupted: verdict = "INTERRUPTED. Step \(report.completed + 1) is unconfirmed."
         }
         label.text = "\(Date().formatted(date: .omitted, time: .standard)) \u{00b7} \(guest ? "LiveContainer" : "Installed app") \u{00b7} \(changed ? "manual or edited" : "chat plan")\n\(verdict) \(report.completed)/\(report.total) steps recorded, \(report.elapsed) ms."
+        if guest, report.outcome == .passed, let previous {
+            let now = report.elapsed
+            let delta = now >= previous ? "+\(now - previous)" : "−\(previous - now)"
+            label.text = (label.text ?? "") + "\nSame plan and profile · previous pass \(previous) ms · \(delta) ms"
+        }
         if report.slowestStep > 0 {
             label.text = (label.text ?? "") + "\nLongest measured step: \(report.slowestStep) (\(report.peakMilliseconds) ms)"
         }

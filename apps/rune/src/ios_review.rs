@@ -4,10 +4,7 @@ use super::*;
 pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, unselected, absent, hidden, gone, ready. Hidden requires a single non-displayed match. Gone permits either hidden or absent. Use ready immediately before a gesture on the same ID to wait up to six seconds for a visible, enabled target with stable bounds. Gestures tap, doubleTap, twoFingerTap, longPress (fixed 0.8 second hold), swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. Use doubleTap as one native gesture. Never emulate it with repeated taps. For known selectable controls only, use select then selected, or deselect then unselected on the same ID. This avoids a redundant tap. A native iOS switch is distinct from selection. Read with on or off. To change it, pair turnOn with on or turnOff with off on the same ID. All state changes must verify the same control. Inspect any replacement before retrying. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. For a linked guest, the user can load the last passing sequence in memory for the same data folder, host and marker. Loading only edits the draft and requires fresh review. You cannot read the saved sequence. Only user-approved run summaries return as editable drafts. The longest measured step excludes interrupted steps that have no result. Match step numbers to the proposal only for an unchanged plan. A failed step stops the batch. An interruption can leave a gesture applied without confirmation. Inspect state before suggesting a retry. Never infer a pass or replay an uncertain action.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
-    let msg = chat.messages.last()?;
-    if chat.pending || msg.role != "assistant" {
-        return None;
-    }
+    let msg = chat.local_tool_reply()?;
     let mut blocks = msg.content.match_indices("```mygent-wda");
     let (pos, tag) = blocks.next()?;
     if blocks.next().is_some() || (pos != 0 && !msg.content[..pos].ends_with('\n')) {
@@ -231,6 +228,7 @@ fn only_offer_a_single_reviewable_sequence_from_the_latest_answer() {
     let rt = app().headless_runtime((390., 840.), rune::Env::default());
     let _controls = buttons(&rt.state, |_, _, _| panic!("render must not launch a test"));
     let mut c = Chat::default();
+    c.authors.push("Local".into());
     let plan = "doubleTap Photo\nvisible Zoom\ntwoFingerTap Photo\nvisible Gallery\nlongPress Photo\nvisible Menu\nturnOn Flag\non Flag\nturnOff Flag\noff Flag\nselect Tab\nselected Tab\ndeselect Tab\nunselected Tab\nready Feed\nswipeLeft Feed\nvisible Details\ntap Back\nunselected Details\nhidden Overlay\ngone Spinner\nunique Feed";
     for bad in [
         "tap x",
@@ -256,6 +254,11 @@ fn only_offer_a_single_reviewable_sequence_from_the_latest_answer() {
         assert!(proposal(&c).is_none());
     }
     c.messages[0].content = format!("Review\n```mygent-wda\n{plan}\n```\nDone");
+    for source in ["Imported", "Synced", ""] {
+        c.authors[0] = source.into();
+        assert!(proposal(&c).is_none());
+    }
+    c.authors[0] = "Local".into();
     assert_eq!(proposal(&c), Some(plan));
     c.pending = true;
     assert!(proposal(&c).is_none());

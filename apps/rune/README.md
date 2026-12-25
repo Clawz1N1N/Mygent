@@ -101,7 +101,9 @@ The shared Python adapter also accepts standalone FastMCP tools using `@tool`, `
 
 Open **Plugins & MCP** from the chat list. Search GitHub repositories tagged Mygent, browse a supported source at a pinned revision or open a local text file. Inspect the instructions before installing. There is no fixed item count. Active instructions share the prompt budget. A package can contain multiple text components. Enable the entries you trust. Skills and rules supply persistent guidance. Start a request with /name to invoke a command or @name for an agent role on that turn. Manifests do not activate their hooks, servers or dependencies.
 
-**Scripts** installs a single local JavaScript, Python or Wasm file directly into Mygent. Each tool can be up to 128 KiB. Peer sync batches by remaining packet space. The inbox holds up to 16 MiB of unreviewed data. Installation and replacement leave the tool disabled. Enable it, inspect the input, run once and decide whether to add the result to the draft. A model can suggest a call to an enabled tool. Imported and synchronized responses cannot request one.
+In the GitHub catalog, choose **Browse script tools** if the repository includes instructions, then filter by filename or directory. **Check and review** downloads one candidate from the exact commit shown, validates it in isolation and displays its source before installation. Repository discovery alone runs no code. Files with the same name in different repositories or directories stay separate. To update a pinned copy, reopen the repository and review the newer revision of that path.
+
+**Scripts** installs a single local JavaScript, TypeScript, Python or Wasm file directly into Mygent. Each tool can be up to 128 KiB. Peer sync batches by remaining packet space. The inbox holds up to 16 MiB of unreviewed data. Installation and replacement leave the tool disabled. Enable it, inspect the input, run once and decide whether to add the result to the draft. A model can suggest a call to an enabled tool. Imported and synchronized responses cannot request one.
 
 Haystack functions support standalone `@tool`, `create_tool_from_function` and stateless `Tool` with simple typed JSON parameters. Pipelines, external dependencies and custom schema keywords are outside the adapter.
 
@@ -201,7 +203,7 @@ For selectable iOS controls, pair **select** with **selected** or **deselect** w
 
 If LiveContainer is already in front and ignores the launch URL, use **Restart host and verify guest**. Confirm only after saving guest work. This one-time restart verifies the expected marker before any test actions.
 
-Use **Load last passing sequence** to review a successful LiveContainer test again for the same guest, data folder, host and marker. This in-memory history is cleared by **Forget guest test history** or on exit.
+Use **Load last passing sequence** to review a successful LiveContainer test again for the same guest, data folder, host and marker. The local report compares measured step time with the previous successful run only when the plan, guest, folder, host and marker match and the runner session closed. A warning flags a marker also used by another profile on the same host. Use a distinct visible marker per test profile. This in-memory history is cleared by **Forget guest test history** or on exit.
 
 From the IPA library, choose **Test guest in LiveContainer** and **Launch and verify guest**. The loopback WDA session verifies a unique visible guest marker before interaction. Successful host and marker choices are held in memory per guest and data folder. If ending the runner session fails, recover that session before retrying any gestures.
 

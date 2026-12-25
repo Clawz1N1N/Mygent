@@ -93,6 +93,16 @@ struct Message {
     role: String,
     content: String,
 }
+impl Chat {
+    // Keep restored history readable, but never treat imported text as a local action proposal.
+    fn local_tool_reply(&self) -> Option<&Message> {
+        let author = self.authors.last()?.trim();
+        if self.pending || matches!(author, "" | "Imported" | "Synced") {
+            return None;
+        }
+        self.messages.last().filter(|m| m.role == "assistant")
+    }
+}
 struct State {
     sounds: sounds::Panel,
     #[cfg(any(test, target_arch = "wasm32"))]

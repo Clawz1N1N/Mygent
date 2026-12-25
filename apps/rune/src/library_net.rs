@@ -63,7 +63,7 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
     }
     .map_err(|err| match err {
         ureq::Error::StatusCode(code) => format!("HTTP {code}"),
-        _ => "Request failed. Check your connection.".into(),
+        _ => NATIVE_UNAVAILABLE.into(),
     })?;
     if response.status().is_redirection() && url.starts_with("https://api.github.com/repos/") {
         return Err("GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged.".into());
@@ -197,7 +197,7 @@ async fn request(url: &str, body: Option<Value>, sid: &str, version: &str) -> Re
             "GitHub redirected this repository. Verify its current owner and submit the new URL for review. The installed copy is unchanged.".into()
         }else if let Ok((code,retry,reset,left,now)) = serde_json::from_str::<(u16,String,String,String,u64)>(&e.as_string().unwrap_or_default()) {
             http_error(code,&retry,&reset,&left,now)
-        }else{"Request blocked or unavailable. Check CORS and connection.".into()})?;
+        }else{WEB_UNAVAILABLE.into()})?;
     serde_json::from_str(&response).map_err(|_| "Invalid response.".into())
 }
 
@@ -303,32 +303,65 @@ pub struct Catalog {
     pub repo: String,
     pub revision: String,
     pub paths: Vec<String>,
+    pub scripts: Vec<String>,
 }
-fn paths(tree: &Value) -> Result<Vec<String>> {
+impl Catalog {
+    pub fn script_url(&self, i: usize) -> Option<String> {
+        let path = self.scripts.get(i)?;
+        if !sha_ok(&self.revision) || !repo_ok(&self.repo) || !script_file(path) {
+            return None;
+        }
+        Some(format!(
+            "https://github.com/{}/blob/{}/{path}",
+            self.repo, self.revision
+        ))
+    }
+}
+fn script_file(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    path.len() <= 512
+        && name.len() <= 100
+        && !name.starts_with('.')
+        && path
+            .split('/')
+            .all(|v| valid(v) && !matches!(v, ".git" | "node_modules" | "vendor"))
+        && !name.ends_with(".d.ts")
+        && matches!(
+            name.rsplit_once('.'),
+            Some((_, "js" | "ts" | "mjs" | "cjs" | "py"))
+        )
+}
+fn paths(tree: &Value) -> Result<(Vec<String>, Vec<String>)> {
     if tree["truncated"] != false {
         return Err("GitHub returned an incomplete repository tree.".into());
     }
-    let mut files: Vec<_> = tree["tree"]
+    let mut files = Vec::new();
+    let mut scripts = Vec::new();
+    for entry in tree["tree"]
         .as_array()
         .ok_or("Invalid repository tree.")?
         .iter()
         .filter(|v| v["type"] == "blob" && (v["mode"] == "100644" || v["mode"] == "100755"))
-        .filter(|v| v["size"].as_u64().is_some_and(|n| (1..=65536).contains(&n)))
-        .filter_map(|v| {
-            v["path"]
-                .as_str()
-                .filter(|p| kind(p).is_some())
-                .map(str::to_owned)
-        })
-        .collect();
+    {
+        let (Some(size), Some(path)) = (entry["size"].as_u64(), entry["path"].as_str()) else {
+            continue;
+        };
+        if (1..=65536).contains(&size) && kind(path).is_some() {
+            files.push(path.to_owned());
+        } else if (1..=131072).contains(&size) && script_file(path) {
+            scripts.push(path.to_owned());
+        }
+    }
     files.sort();
     files.dedup();
-    if files.is_empty() {
+    scripts.sort();
+    scripts.dedup();
+    if files.is_empty() && scripts.is_empty() {
         return Err(
-            "No portable instructions or manifests up to 64 KiB in this repository.".into(),
+            "No instructions or manifests up to 64 KiB, or script candidates up to 128 KiB.".into(),
         );
     }
-    Ok(files)
+    Ok((files, scripts))
 }
 pub async fn browse(repo: String) -> Result<Catalog> {
     if !repo_ok(&repo) {
@@ -346,10 +379,12 @@ pub async fn browse(repo: String) -> Result<Catalog> {
         .filter(|s| sha_ok(s))
         .ok_or("Missing tree ID.")?;
     let files = get_json(&format!("{api}/git/trees/{tree}?recursive=1")).await?;
+    let (paths, scripts) = paths(&files)?;
     Ok(Catalog {
         repo,
         revision: revision.into(),
-        paths: paths(&files)?,
+        paths,
+        scripts,
     })
 }
 pub(super) fn script_path(raw: &str) -> Result<(String, String, String)> {
@@ -366,20 +401,76 @@ pub(super) fn script_path(raw: &str) -> Result<(String, String, String)> {
     }
     let reference = parts.next().ok_or(bad)?;
     let path = parts.collect::<Vec<_>>().join("/");
-    if !repo_ok(&repo)
-        || !valid(reference)
-        || path.len() > 512
-        || !path
-            .split('/')
-            .all(|v| valid(v) && !matches!(v, ".git" | "node_modules" | "vendor"))
-        || !matches!(
-            path.rsplit_once('.'),
-            Some((_, "js" | "ts" | "mjs" | "cjs" | "py"))
-        )
-    {
+    if !repo_ok(&repo) || !valid(reference) || !script_file(&path) {
         return Err(bad.into());
     }
     Ok((repo, reference.into(), path))
+}
+const NATIVE_UNAVAILABLE: &str = "Request failed. Check your connection.";
+const WEB_UNAVAILABLE: &str = "Request blocked or unavailable. Check CORS and connection.";
+
+fn decode_contents(value: &Value, path: &str) -> Result<String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let invalid = "Invalid GitHub file response.";
+    if value["type"] != "file"
+        || value["encoding"] != "base64"
+        || value["path"] != path
+        || !value["target"].is_null()
+        || !value["submodule_git_url"].is_null()
+        || !matches!(value["size"].as_u64(), Some(1..=131072))
+    {
+        return Err(invalid.into());
+    }
+    let data = value["content"]
+        .as_str()
+        .ok_or(invalid)?
+        .replace(['\r', '\n'], "");
+    let bytes = STANDARD.decode(data).map_err(|_| invalid)?;
+    if value["size"] != bytes.len() as u64 {
+        return Err(invalid.into());
+    }
+    String::from_utf8(bytes).map_err(|_| invalid.into())
+}
+async fn read_pinned(repo: &str, rev: &str, path: &str) -> Result<String> {
+    let raw = format!("https://raw.githubusercontent.com/{repo}/{rev}/{path}");
+    match github(&raw).await {
+        Err(e)
+            if matches!(
+                e.as_str(),
+                NATIVE_UNAVAILABLE
+                    | WEB_UNAVAILABLE
+                    | "HTTP 500"
+                    | "HTTP 502"
+                    | "HTTP 503"
+                    | "HTTP 504"
+            ) =>
+        {
+            // Only retry an idempotent public read at the very same revision.
+            let api = format!("https://api.github.com/repos/{repo}/contents/{path}?ref={rev}");
+            decode_contents(&get_json(&api).await?, path)
+        }
+        response => response,
+    }
+}
+#[test]
+fn fallback_requires_the_same_file_and_exact_size() {
+    let path = "a/tool.py";
+    let sample =
+        json!({"type":"file","encoding":"base64","path":path,"size":3,"content":"YW\nJj\n"});
+    assert_eq!(decode_contents(&sample, path).unwrap(), "abc");
+    for (k, v) in [
+        ("path", json!("b/tool.py")),
+        ("size", json!(4)),
+        ("size", json!(131073)),
+        ("type", json!("symlink")),
+        ("content", json!("abc!")),
+        ("target", json!("other")),
+        ("encoding", json!("none")),
+    ] {
+        let mut value = sample.clone();
+        value[k] = v;
+        assert!(decode_contents(&value, path).is_err());
+    }
 }
 pub async fn script(raw: &str) -> Result<(String, String, String)> {
     let (repo, mut rev, path) = script_path(raw)?;
@@ -394,10 +485,7 @@ pub async fn script(raw: &str) -> Result<(String, String, String)> {
             .ok_or("Missing commit ID.")?
             .to_owned();
     }
-    let content = github(&format!(
-        "https://raw.githubusercontent.com/{repo}/{rev}/{path}"
-    ))
-    .await?;
+    let content = read_pinned(&repo, &rev, &path).await?;
     Ok((
         path.rsplit('/').next().unwrap().into(),
         content,
@@ -422,10 +510,7 @@ pub async fn preview(repo: &str, rev: &str, path: &str) -> Result<String> {
     if !repo_ok(repo) || kind(path).is_none() || !sha_ok(rev) {
         return Err("Invalid source.".into());
     }
-    let text = github(&format!(
-        "https://raw.githubusercontent.com/{repo}/{rev}/{path}"
-    ))
-    .await?;
+    let text = read_pinned(repo, rev, path).await?;
     if text.trim().is_empty() || text.len() > 65536 || text.contains('\0') {
         return Err("Expected a text file up to 64 KiB.".into());
     }
@@ -679,10 +764,19 @@ mod tests {
         let item = |path: &str, mode: &str, size: u64| json!({"type":"blob","mode":mode,"path":path,"size":size});
         let tree = json!({"truncated":false,"tree":[item("SKILL.md","100644",1),item("plugins/deep/skills/review/SKILL.md","100644",65536),item("skills/run/SKILL.md","120000",1),item("tools/index.js","100644",100),item("../SKILL.md","100644",1),item("big/SKILL.md","100644",65537)]});
         assert_eq!(
-            paths(&tree).unwrap(),
+            paths(&tree).unwrap().0,
             ["SKILL.md", "plugins/deep/skills/review/SKILL.md"]
         );
         assert!(paths(&json!({"truncated":true,"tree":tree["tree"]})).is_err());
+        assert_eq!(paths(&tree).unwrap().1, ["tools/index.js"]);
+        let only = json!({"truncated":false,"tree":[
+            item("lib/calc.py","100755",131072),item("lib/link.js","120000",4),
+            item("lib/big.ts","100644",131073),item("../escape.py","100644",4),
+            item("node_modules/pkg/index.js","100644",4),item("index.d.ts","100644",4)
+        ]});
+        let (docs, scripts) = paths(&only).unwrap();
+        assert!(docs.is_empty());
+        assert_eq!(scripts, ["lib/calc.py"]);
         assert!(blocking(preview("example/skill", "HEAD", "SKILL.md")).is_err());
     }
     #[test]
