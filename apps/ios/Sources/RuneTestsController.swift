@@ -294,12 +294,16 @@ final class RuneTestsController: UIViewController {
         case .interrupted: verdict = "INTERRUPTED. Step \(report.completed + 1) is unconfirmed."
         }
         label.text = "\(Date().formatted(date: .omitted, time: .standard)) \u{00b7} \(guest ? "LiveContainer" : "Installed app") \u{00b7} \(changed ? "manual or edited" : "chat plan")\n\(verdict) \(report.completed)/\(report.total) steps recorded, \(report.elapsed) ms."
+        if report.slowestStep > 0 {
+            label.text = (label.text ?? "") + "\nLongest measured step: \(report.slowestStep) (\(report.peakMilliseconds) ms)"
+        }
         card.addArrangedSubview(label)
         if reviewToken != 0 {
             let share = UIButton(configuration: .bordered())
             command(share, "Add numeric summary to chat draft") { [weak card] screen in
-                let queued = mygent_wda_result(screen.reviewToken, report.total, report.completed, report.outcome.rawValue,
-                                                report.elapsed, guest ? 1 : 0, changed ? 1 : 0) == 1
+                let queued = mygent_wda_result_v2(screen.reviewToken, report.total, report.completed, report.outcome.rawValue,
+                                                report.elapsed, guest ? 1 : 0, changed ? 1 : 0,
+                                                report.slowestStep, report.peakMilliseconds) == 1
                 if queued { screen.removeReport(card) }
                 screen.result.text = queued ? "Summary queued for the original draft. Review before sending."
                                             : "The original review is no longer available."

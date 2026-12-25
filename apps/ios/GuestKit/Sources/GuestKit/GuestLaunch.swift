@@ -221,6 +221,8 @@ public struct GuestRunReport: Sendable {
     public let total: UInt32
     public let completed: UInt32
     public let elapsed: UInt64
+    public let slowestStep: UInt32
+    public let peakMilliseconds: UInt32
 
     public init?(planned: Int, passed: [Bool], times: [Int], interrupted: Bool) {
         guard let total = UInt32(exactly: planned), total >= 2,
@@ -237,5 +239,9 @@ public struct GuestRunReport: Sendable {
         self.total = total
         completed = UInt32(passed.count)
         elapsed = times.reduce(UInt64(0)) { $0 + UInt64($1) }
+        // One-based like the review UI. A stop before any result has no step.
+        let peak = times.max() ?? 0
+        peakMilliseconds = UInt32(peak)
+        slowestStep = times.firstIndex(of: peak).map { UInt32($0 + 1) } ?? 0
     }
 }

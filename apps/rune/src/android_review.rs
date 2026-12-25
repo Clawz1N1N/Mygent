@@ -168,14 +168,12 @@ fn diagnostics(
     peak: i64,
     elapsed: i64,
 ) -> Option<String> {
-    if slowest < 0
-        || slowest > measured
-        || peak < 0
-        || peak > elapsed
-        || (slowest == 0 && (measured != 0 || peak != 0))
-    {
-        return None;
-    }
+    let timing = super::review_result::timing(
+        measured.try_into().ok()?,
+        slowest.try_into().ok()?,
+        peak.try_into().ok()?,
+        elapsed.try_into().ok()?,
+    )?;
     let reason = match failure {
         0 => "",
         1 => "\nExpected state timed out.",
@@ -190,12 +188,7 @@ fn diagnostics(
         10 => "\nControl replaced during a state change. Inspect before retrying.",
         _ => return None,
     };
-    if slowest == 0 {
-        return Some(String::new());
-    }
-    Some(format!(
-        "{reason}\nLongest measured step: {slowest} ({peak} ms)"
-    ))
+    Some(format!("{reason}{timing}"))
 }
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]

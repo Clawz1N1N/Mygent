@@ -3,6 +3,18 @@ use super::*;
 // An active review is scoped to one originating chat even if chat indices change.
 static REVIEW: std::sync::Mutex<Option<(u64, AppHandle<State>)>> = std::sync::Mutex::new(None);
 
+// Android reports wall time, iOS reports the sum of measured steps.
+// On both platforms a zero duration is a real observation.
+pub(super) fn timing(measured: u32, slowest: u32, peak: u64, elapsed: u64) -> Option<String> {
+    if measured == 0 {
+        return (slowest == 0 && peak == 0).then(String::new);
+    }
+    if slowest == 0 || slowest > measured || peak > elapsed {
+        return None;
+    }
+    Some(format!("\nLongest measured step: {slowest} ({peak} ms)"))
+}
+
 pub(super) fn register(s: &mut State) -> u64 {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(1);
