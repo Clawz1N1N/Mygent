@@ -28,6 +28,8 @@ The default draft is a single action targeting one of the exact IDs you supplied
 
 Enable **Draft a Freefall sequence** for a reviewed script of at least two steps. You can also enter a local script directly under **Freefall · Run a sequence**. Inspect all steps and choose **Review sequence in Android**. Each tap, long press or scroll requires an observation afterwards. The service reports per-step elapsed times and stops on the first failure.
 
+Rune device tests support revealing and expanding controls by resource ID. Pair **showOnScreen** with **stable** on the same ID to reveal an enabled control already exposed in the accessibility tree. The service waits for the bounds to settle before another action. Use **expand** then **expanded** or **collapse** then **collapsed** with the same ID. Android 16 can report expansion state directly. When that state is unavailable, the service recognizes only an unambiguous inverse action. Unknown or partial state never passes the final check. An already satisfied control requires no input. A missing control, replacement or unsupported action stops the sequence without tapping a fallback location.
+
 ## Other device controls
 
 - [Background device connections](../../docs/android-presence.md)

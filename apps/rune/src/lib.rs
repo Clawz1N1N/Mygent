@@ -157,6 +157,8 @@ enum Provider {
     Api,
     Codex,
     Antigravity,
+    Copilot,
+    PeerApi,
 }
 impl Provider {
     fn name(self) -> &'static str {
@@ -164,6 +166,8 @@ impl Provider {
             Self::Api => "API",
             Self::Codex => "ChatGPT",
             Self::Antigravity => "Antigravity",
+            Self::Copilot => "GitHub Copilot",
+            Self::PeerApi => "Shared API",
         }
     }
 }
@@ -318,6 +322,21 @@ impl State {
         self.nav.tools = false;
         self.apply_fields();
         let i = self.active;
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.provider != Provider::Api
+            && (cfg!(any(target_os = "android", target_os = "ios"))
+                || self.accounts.id(self.provider).starts_with('@'))
+            && self
+                .devices
+                .loans
+                .client(&self.accounts.id(self.provider))
+                .is_none()
+        {
+            self.chats[i].error =
+                "Choose a connected shared model in Devices. Your draft is unchanged.".into();
+            self.settings = true;
+            return;
+        }
         let blocked = self.blocked(i, self.provider, &self.accounts.id(self.provider));
         let chat = &mut self.chats[i];
         let body = self.edit.text.trim();
@@ -370,6 +389,8 @@ impl State {
         self.dispatch(
             i,
             team::Route {
+                #[cfg(not(target_arch = "wasm32"))]
+                peer: self.devices.loans.client(&self.accounts.id(provider)),
                 provider,
                 profile: self.accounts.id(provider),
                 model,
@@ -407,6 +428,8 @@ fn subscription_input(
     let route = match provider {
         Provider::Codex => "codex",
         Provider::Antigravity => "agy-chat",
+        Provider::Copilot => "copilot-chat",
+        Provider::PeerApi => return Err("Select a live model in Devices.".into()),
         Provider::Api => return Err("Choose a subscription".into()),
     };
     let mut request = accounts::host::request(route, profile, 190)?;
@@ -515,7 +538,7 @@ fn api_response(
     messages: &(impl Serialize + ?Sized),
 ) -> Result<serde_json::Value, String> {
     let base = base.trim_end_matches('/');
-    let url = format!("{base}/chat/completions");
+    let url = format!("{}/chat/completions", api::chat_base(base));
     api::validate(base)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
@@ -523,7 +546,13 @@ fn api_response(
         .timeout_global(Some(std::time::Duration::from_secs(120)))
         .build()
         .into();
-    let mut req = agent.post(&url);
+    let mut req = agent.post(&url).header("User-Agent", "Mygent-Rune");
+    if base == api::CLINE {
+        req = req.header("X-Response-Format", "openai");
+    }
+    if base == api::ANTHROPIC {
+        req = req.header("anthropic-version", "2023-06-01");
+    }
     if !key.is_empty() {
         req = req.header("Authorization", format!("Bearer {key}"));
     }
@@ -945,8 +974,13 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
             |s| s.open_profiles(),
         ));
         if !cfg!(target_arch = "wasm32") {
-            let mut options = if width < 440. { col() } else { row() };
-            for p in [Provider::Api, Provider::Codex, Provider::Antigravity] {
+            let mut options = if width < 570. { col() } else { row() };
+            for p in [
+                Provider::Api,
+                Provider::Codex,
+                Provider::Antigravity,
+                Provider::Copilot,
+            ] {
                 options = options.child(button(
                     p.name(),
                     p.name(),
@@ -970,6 +1004,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 ));
             }
             panel = panel.child(options.gap(6.));
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                panel = panel.child(devices::models::choices(s, Some(Provider::PeerApi)));
+            }
         }
         let mut model_card = col().w_full().gap(8.).radius(14.).fill(t.card).padding(14.);
         if s.provider == Provider::Api {

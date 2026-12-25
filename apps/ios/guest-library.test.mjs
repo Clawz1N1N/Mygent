@@ -102,10 +102,14 @@ test('local WDA batch needs trusted approval, validates postconditions and keeps
   const [one,two]=elements.filter(x=>x.tag==='select').slice(-2)
   a.value='go'
   b.value='done'
-  one.value=two.value='tap'
+  one.value='tap'
   const confirm=elements.find(x=>x.textContent==='Run checks')
-  confirm.onclick({isTrusted:true})
-  assert.match(elements.filter(x=>x.tag==='output').at(-1).textContent,/follow every tap/)
+  for(const gesture of ['tap','doubleTap','longPress','twoFingerTap','swipeLeft']){
+    two.value=gesture
+    confirm.onclick({isTrusted:true})
+    assert.match(elements.filter(x=>x.tag==='output').at(-1).textContent,/follow every gesture with a check/)
+    assert.deepEqual(messages,[])
+  }
   two.value='selected'
   confirm.onclick({isTrusted:false})
   assert.deepEqual(messages,[])

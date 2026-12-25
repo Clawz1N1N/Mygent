@@ -5,17 +5,67 @@ from unittest import TestCase
 from zipfile import ZipFile
 from xml.etree.ElementTree import parse
 import runpy
+import hashlib
+import json
+import os
 import shutil
 import subprocess
 import re
 from unittest import skipUnless
 
 android = Path(__file__).resolve().parents[1]
-inputs = runpy.run_path(str(android / "build.py"))["rune_inputs"]
+config = runpy.run_path(str(android / "build.py"))
+inputs = config["rune_inputs"]
 ns = "{http://schemas.android.com/apk/res/android}"
 
 
 class Host(TestCase):
+    @skipUnless(shutil.which("jshell"), "Requires JDK 17 or later")
+    def test_device_tests_typecheck_without_class_output(self):
+        """Resolve real Android APIs and verify control flow. Never call generate()."""
+        try:
+            platform = config["sdk_root"]() / "platforms/android-36/android.jar"
+        except SystemExit:
+            self.skipTest("Android SDK 36 unavailable")
+        if not platform.is_file():
+            self.skipTest("Android SDK 36 unavailable")
+        with TemporaryDirectory() as tmp:
+            jars = [platform]
+            for name, expected in config["SHIZUKU"].items():
+                archive = android / "build" / (name + "-13.1.5.aar")
+                if not archive.is_file():
+                    self.skipTest("Requires the cached Shizuku SDK")
+                self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), expected)
+                jar = Path(tmp) / (name + ".jar")
+                with ZipFile(archive) as aar:
+                    jar.write_bytes(aar.read("classes.jar"))
+                jars.append(jar)
+            source = """
+            import javax.tools.*;
+            import com.sun.source.util.JavacTask;
+            void check() throws Exception {
+                var compiler = ToolProvider.getSystemJavaCompiler();
+                var errors = new DiagnosticCollector<JavaFileObject>();
+                try (var files = compiler.getStandardFileManager(errors, null, null)) {
+                    var units = files.getJavaFileObjects("src/local/mygent/app/FreefallPlan.java",
+                        "src/local/mygent/app/TestActionService.java", "rune/RuneTests.java");
+                    var options = List.of("-proc:none", "-sourcepath", "src", "--release", "17",
+                        "-encoding", "UTF-8", "-classpath", CLASSPATH);
+                    var task = (JavacTask) compiler.getTask(null, files, errors, options, null, units);
+                    task.analyze();
+                    var failures = errors.getDiagnostics().stream()
+                        .filter(d -> d.getKind() == Diagnostic.Kind.ERROR).toList();
+                    if (!failures.isEmpty()) throw new AssertionError(failures);
+                    System.out.println("DEVICE_TYPES_OK");
+                }
+            }
+            check();
+            /exit
+            """.replace("CLASSPATH", json.dumps(os.pathsep.join(map(str, jars))))
+            result = subprocess.run([shutil.which("jshell"), "-s", "-"], input=source,
+                                    cwd=android, text=True, capture_output=True, timeout=90, check=True)
+            self.assertIn("DEVICE_TYPES_OK", result.stdout, result.stderr + result.stdout)
+
     @skipUnless(shutil.which("jshell"), "Requires JDK 17 or later")
     def test_rune_outbound_routes(self):
         sources = android.parent / "rune/src"

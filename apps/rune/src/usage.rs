@@ -22,6 +22,14 @@ pub struct Reply {
 }
 
 impl Reply {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn shared_counts(&self) -> serde_json::Value {
+        if self.count.estimated {
+            return serde_json::Value::Null;
+        }
+        serde_json::json!({"input_tokens":self.count.input,"output_tokens":self.count.output,
+            "input_tokens_details":{"cached_tokens":self.count.cache}})
+    }
     pub(super) fn tokens(&self) -> u64 {
         self.count.input.saturating_add(self.count.output)
     }

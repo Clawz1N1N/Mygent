@@ -304,6 +304,29 @@ final class GuestKitTests: XCTestCase {
         XCTAssertNil(GuestLaunch(name: "Фото\u{202e}.app"))
     }
 
+    func testTemporaryHandoffCreatesNoProfileAndUsesInstalledFilename() async throws {
+        let dir = try scratch()
+        let root = dir.appendingPathComponent("library")
+        let library = GuestLibrary(root: root)
+        let file = try fixture(dir)
+        let original = try Data(contentsOf: file)
+        let inspected = try await library.inspectForHandoff(file)
+        XCTAssertEqual(inspected.appFilename, "Test.app")
+        XCTAssertEqual(inspected.suggestedGuestName, "org.example.tests.app")
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        let alias = dir.appendingPathComponent("alias.ipa")
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: file)
+        let missing = try fixture(dir, executable: false)
+        let multiple = try fixture(dir, extra: "Payload/Second.app/Info.plist")
+        for bad in [alias, missing, multiple, dir] {
+            do { _ = try await library.inspectForHandoff(bad); XCTFail("Unexpected handoff") }
+            catch is GuestError {}
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        let profiles = try await library.profiles()
+        XCTAssertTrue(profiles.isEmpty)
+    }
+
     func testLiveContainerLinkStaysWithItsOwnProfile() async throws {
         let dir = try scratch()
         let root = dir.appendingPathComponent("library")

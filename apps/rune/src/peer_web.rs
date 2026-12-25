@@ -137,6 +137,7 @@ impl State {
                         "in" => Event::Received(value.into_bytes()),
                         "sent" => Event::Sent,
                         "sync-support" => Event::SupportsSync {
+                            subscriptions: false,
                             activity: matches!(value.as_str(), "yes" | "tasks" | "portable"),
                             tasks: matches!(value.as_str(), "tasks" | "portable"),
                             portable: value == "portable",

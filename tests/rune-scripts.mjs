@@ -32,6 +32,21 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
+        if(c.file==='kilo.ts'){
+          for(const pkg of ['@kilocode/plugin','@opencode-ai/plugin']){
+            const src=source.replaceAll('@kilocode/plugin',pkg)
+            assert.equal(await run('js',src,args),c.out)
+            for(const variant of [
+              src.replace("args:{","requiresApproval:true,args:{"),
+              src.replace("output:", "attachments:[{type:'file',url:'file:///private'}],output:"),
+              src.replace("output:", "isError:true,output:"),
+              src.replace("tool:{","event:async()=>{},tool:{"),
+              src.replace('ctx.agent','ctx.directory.toString()'),
+              src.replace('ctx.agent','await ctx.ask({})'),
+              src.replace(pkg+'/tool','./tool.js')
+            ])await assert.rejects(run('js',variant,args))
+          }
+        }
         if(['fastmcp-server.py','fastmcp-tools.py','mcp-register.py'].includes(c.file)){
           const twice='{"name":"twice","arguments":{"n":21}}'
           assert.equal(await run('py',source,twice),'42')

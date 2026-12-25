@@ -17,11 +17,25 @@ final class FreefallPlan {
     }
 
     static final String SAMPLE = "Mygent test";
-    private static final List<String> mutations = List.of("setProgress", "check", "uncheck", "focus", "blur", "select", "deselect", "fillSample", "tap", "forward", "backward", "longPress",
+    private static final List<String> mutations = List.of("showOnScreen", "expand", "collapse", "setProgress", "check", "uncheck", "focus", "blur", "select", "deselect", "fillSample", "tap", "forward", "backward", "longPress",
             "scrollUp", "scrollDown", "scrollLeft", "scrollRight", "scrollTo");
     static final List<String> assertions = List.of("enabled", "disabled", "checked", "unchecked", "selected");
     enum Toggle { SATISFIED, CLICK, UNSUPPORTED }
     enum Transition { SATISFIED, PERFORM, UNSUPPORTED }
+    enum Expansion {
+        FULL, COLLAPSED, PARTIAL, UNKNOWN;
+
+        // Before API 36 only a single, unambiguous inverse action indicates state.
+        static Expansion infer(boolean canExpand, boolean canCollapse) {
+            if (canExpand == canCollapse) return UNKNOWN;
+            return canExpand ? COLLAPSED : FULL;
+        }
+
+        Transition request(boolean expand, boolean available) {
+            if (this == (expand ? FULL : COLLAPSED)) return Transition.SATISFIED;
+            return available ? Transition.PERFORM : Transition.UNSUPPORTED;
+        }
+    }
     record Step(String operation, String id, Integer value, Integer column) {
         Step(String operation, String id) { this(operation, id, null, null); }
         boolean inside(int rows, int columns) {
@@ -49,9 +63,12 @@ final class FreefallPlan {
             return current || canSet || canRequest ? Transition.SATISFIED : Transition.UNSUPPORTED;
         }
         boolean settles() { return operation.equals("ready") || operation.equals("stable"); }
-        boolean observes() { return settles() || List.of("progress", "unfocused", "unselected", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
+        boolean observes() { return settles() || List.of("expanded", "collapsed", "progress", "unfocused", "unselected", "focused", "editable", "empty", "matchesSample").contains(operation) || assertions.contains(operation) || operation.equals("visible") || operation.equals("gone"); }
         String requiredCheck() {
             return switch (operation) {
+                case "showOnScreen" -> "stable";
+                case "expand" -> "expanded";
+                case "collapse" -> "collapsed";
                 case "setProgress" -> "progress";
                 case "check" -> "checked";
                 case "uncheck" -> "unchecked";

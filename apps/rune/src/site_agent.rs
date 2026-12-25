@@ -77,6 +77,8 @@ impl State {
         }
         let handle = self.handle.clone();
         let route = team::Route {
+            #[cfg(not(target_arch = "wasm32"))]
+            peer: self.devices.loans.client(&self.accounts.id(self.provider)),
             provider: self.provider,
             profile: self.accounts.id(self.provider),
             model: self.model.text.clone(),

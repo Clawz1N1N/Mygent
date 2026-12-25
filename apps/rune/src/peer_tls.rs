@@ -25,6 +25,7 @@ const NAME: &str = "peer.mygent.invalid";
 const LIFE: Duration = Duration::from_secs(300);
 const PREFIX: &str = "mygent-tls1.";
 // Older Rune peers do not negotiate ALPN. They continue to receive only chat archives.
+const WITH_MODELS: &[u8] = b"mygent-sync-retry-v5";
 const WITH_PORTABLE: &[u8] = b"mygent-sync-retry-v4";
 const WITH_TASKS: &[u8] = b"mygent-sync-retry-v3";
 const WITH_ACTIVITY: &[u8] = b"mygent-sync-retry-v2";
@@ -78,6 +79,7 @@ fn accept(
         .with_no_client_auth()
         .with_single_cert(vec![cert.clone()], identity.into())?;
     cfg.alpn_protocols = vec![
+        WITH_MODELS.to_vec(),
         WITH_PORTABLE.to_vec(),
         WITH_TASKS.to_vec(),
         WITH_ACTIVITY.to_vec(),
@@ -111,6 +113,7 @@ fn connect(code: &str) -> Result<(TcpStream, Connection)> {
         .with_root_certificates(roots)
         .with_no_client_auth();
     cfg.alpn_protocols = vec![
+        WITH_MODELS.to_vec(),
         WITH_PORTABLE.to_vec(),
         WITH_TASKS.to_vec(),
         WITH_ACTIVITY.to_vec(),
@@ -134,7 +137,8 @@ pub fn run(start: Start, mut commands: Receiver<Command>, report: impl Fn(Event)
         Start::Join(code) => connect(&code)?,
     };
     handshake(&mut socket, &mut tls)?;
-    let portable = tls.alpn_protocol() == Some(WITH_PORTABLE);
+    let subscriptions = tls.alpn_protocol() == Some(WITH_MODELS);
+    let portable = subscriptions || tls.alpn_protocol() == Some(WITH_PORTABLE);
     let tasks = portable || tls.alpn_protocol() == Some(WITH_TASKS);
     let activity = tasks || tls.alpn_protocol() == Some(WITH_ACTIVITY);
     let peer = if activity || tls.alpn_protocol() == Some(reconnect::OFFER) {
@@ -153,6 +157,7 @@ pub fn run(start: Start, mut commands: Receiver<Command>, report: impl Fn(Event)
     report(Event::Compare(code));
     if sync {
         report(Event::SupportsSync {
+            subscriptions,
             activity,
             tasks,
             portable,
@@ -232,6 +237,10 @@ fn pump(
                     if local && remote && data.len() <= MAX && !data.is_empty() =>
                 {
                     (data, true)
+                }
+                Ok(Command::Model(mut data)) if local && remote && rejoin && data.len() < MAX => {
+                    data.insert(0, super::models::TAG);
+                    (data, false)
                 }
                 Ok(Command::Sync(mut data)) if local && remote && sync && data.len() < MAX => {
                     data.insert(0, 2);

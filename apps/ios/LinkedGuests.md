@@ -23,6 +23,21 @@ local lab. This route never connects to a runner.
 
 ## IPA profiles
 
+For a one-time installation, choose **Send IPA without saving a profile**.
+Pick your own IPA in Files, check the bundle ID and version, then select
+**Open temporary IPA in…** and choose LiveContainer. iOS provides a temporary
+copy. Mygent inspects its structure and keeps no permanent package profile.
+If LiveContainer is missing from the menu, import the original in LiveContainer.
+Confirm installation there before linking anything in Mygent.
+
+On return, **Review installed guest** can save a shortcut or open the WDA
+review screen. The suggested name follows [LiveContainer 3.8.0's installation
+logic](https://github.com/LiveContainer/LiveContainer/blob/3.8.0/LiveContainerSwiftUI/Views/AppList/LCAppListView.swift#L628-L679).
+A new installation typically uses the bundle ID followed by `.app`.
+Additional copies can have a suffix. Verify the actual name and data folder
+or paste the launch link. Temporary review ends when you close the library.
+Use **Link guest without IPA** to resume later.
+
 If an imported profile has the bundle ID of a registered scene, its library
 entry offers **Open linked build**. Only the implementation linked with Mygent
 executes. A metadata match cannot verify the version or authorize execution

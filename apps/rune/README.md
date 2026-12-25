@@ -72,6 +72,23 @@ Rune stores chats, project labels, per-chat preferences, model choice, theme and
 
 Open **Memory** in a conversation to save, inspect or forget a chat, project or profile note. Each note holds up to 1,024 UTF-8 bytes. Each chat can hold 16 private notes. Projects and the profile share a pool of 64. Project names must match exactly. **Manage other projects** lets you remove notes even if their last chat was deleted. Notes are stored as plain text. Avoid secrets.
 
+### Using models on a phone
+
+**Direct connection.** In **API**, select a preset or a compatible custom endpoint, enter the provider key and choose **Fetch models**. The phone sends requests directly to that endpoint. A device-local Ollama URL refers to the phone itself. Use HTTPS for a remote server. Keys stay in the current process.
+
+- [OpenCode Go](https://opencode.ai/docs/console/api/inference/) uses the Go subscription endpoint. OpenCode Models uses metered billing with a separate endpoint.
+- Cline's public list shows usage-based models. For an existing [ClinePass](https://docs.cline.bot/getting-started/clinepass) plan, choose **ClinePass · documented IDs**. The list does not check membership. Only the prefixed IDs use that plan. A browser may block requests under CORS.
+- Other presets cover OpenAI, Gemini, Anthropic, DeepSeek, Grok, Kimi, Mistral, Groq, GitHub Models, Hugging Face, OpenRouter and Ollama. API charges can be separate from a consumer subscription.
+
+**Paired connection.** Use the native Rune client on each device. Desktop CLI plugins run on the computer. Keep both clients open and connected.
+
+1. On the computer, select ChatGPT, Antigravity or GitHub Copilot, install the verified plugin if needed, sign in and choose a model. You can also share a configured API model. Claude Code is a desktop companion for sign-in and status only. For Claude inference use the Anthropic API.
+2. In **Devices**, compare the verification codes on both screens and confirm each side. On the computer, choose **Share** for the selected model. Repeat to grant other models.
+3. On the phone, choose **Use** in **Devices**. You can assign different shared models to tasks. Text, history and instructions travel through the computer to its provider. Each request can spend that account’s balance or quota. The grant contains no API key, provider sign-in, local files or executable.
+4. **Stop sharing** revokes one grant. Disconnecting cancels access to all grants. Already submitted requests may finish and incur charges. Reconnect and share again to resume. Check the last response before retrying.
+
+The paired route requires a direct network path. Rune Web uses a different transport. Windows loopback tests exercise real Codex and Antigravity calls. Physical phone sessions and Copilot billing still need verification.
+
 ### Agent profiles and project guidance
 
 Use **+** in the composer or **Agents & project rules** in Settings. Give a role a name and a prompt. Insert it at the cursor with **Mention** or type `@Name` in your message. Names with spaces use `@"Full name"`. Roles appear in blue. A role supplies guidance for this request. The model can retain it for one related follow-up. A fresh mention overrides that continuation. Closing the app ends the continuation.

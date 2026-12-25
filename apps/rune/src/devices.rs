@@ -5,6 +5,9 @@ use rune::prefs::Prefs;
 mod files;
 #[path = "history_import.rs"]
 mod migration;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "peer_models.rs"]
+pub(crate) mod models;
 #[path = "peer_sync.rs"]
 mod sync;
 #[cfg(not(target_arch = "wasm32"))]
@@ -103,6 +106,8 @@ enum Command {
     Confirm,
     Name(String),
     Send(Vec<u8>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Model(Vec<u8>),
     Sync(Vec<u8>),
 }
 enum Event {
@@ -112,6 +117,7 @@ enum Event {
     Restored(std::sync::mpsc::SyncSender<Command>),
     Sync(Vec<u8>),
     SupportsSync {
+        subscriptions: bool,
         activity: bool,
         tasks: bool,
         portable: bool,
@@ -173,6 +179,8 @@ pub struct Devices {
     file: files::Transfer,
     migration: migration::Panel,
     mirror: sync::Mirror,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) loans: models::Panel,
     remote: String,
     names: bool,
     running: bool,
@@ -210,6 +218,7 @@ impl Devices {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.loans = Default::default();
             self.tx = None;
         }
         self.epoch += 1;
@@ -247,6 +256,7 @@ impl Devices {
         match event {
             #[cfg(not(target_arch = "wasm32"))]
             Event::Interrupted => {
+                self.loans.clear();
                 self.ready = false;
                 self.code.clear();
                 self.status =
@@ -261,10 +271,17 @@ impl Devices {
                 }
             }
             Event::SupportsSync {
+                subscriptions,
                 activity,
                 tasks,
                 portable,
             } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.loans.supported = subscriptions;
+                }
+                #[cfg(target_arch = "wasm32")]
+                let _ = subscriptions;
                 self.mirror.can_portable = portable;
                 self.mirror.can_control = tasks;
                 self.mirror.available = true;
@@ -520,6 +537,10 @@ pub fn view(s: &State) -> El {
     }
     if d.ready {
         if d.paired() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if d.loans.supported {
+                content = content.child(models::view(s));
+            }
             content = content.child(files::view(s));
         }
         if d.mirror.available {
@@ -606,7 +627,7 @@ mod tests {
         thread,
         time::Duration,
     };
-    fn link(start: tls::Start) -> (SyncSender<Command>, Receiver<Event>) {
+    pub(super) fn link(start: tls::Start) -> (SyncSender<Command>, Receiver<Event>) {
         let (tx, rx) = mpsc::sync_channel(2);
         let (events, out) = mpsc::channel();
         thread::spawn(move || {
@@ -618,7 +639,7 @@ mod tests {
         });
         (tx, out)
     }
-    fn next(rx: &Receiver<Event>) -> Event {
+    pub(super) fn next(rx: &Receiver<Event>) -> Event {
         rx.recv_timeout(Duration::from_secs(5))
             .expect("expected event")
     }
@@ -637,6 +658,7 @@ mod tests {
             assert!(matches!(
                 next(endpoint),
                 Event::SupportsSync {
+                    subscriptions: true,
                     activity: true,
                     tasks: true,
                     portable: true
@@ -717,6 +739,7 @@ mod tests {
             assert!(matches!(
                 next(events),
                 Event::SupportsSync {
+                    subscriptions: true,
                     activity: true,
                     tasks: true,
                     portable: true

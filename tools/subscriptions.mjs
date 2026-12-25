@@ -85,7 +85,7 @@ export async function serve({port=17349,capacity=hostCapacity,native,rune,provid
         try{return send(200,await native.methods[op](arg))}
         catch{return send(400)}
       }
-      const plugin=rune?.plugins && /^\/bridge\/plugin-(codex|agy)-(install|progress|pause|resume|cancel)$/.exec(req.url)
+      const plugin=rune?.plugins && /^\/bridge\/plugin-(codex|agy|claude|copilot)-(install|progress|pause|resume|cancel)$/.exec(req.url)
       if(plugin){
         const [,id,action]=plugin
         if(!providerAllowed(id)||req.headers['content-length']!=='2')return send(403)
@@ -108,7 +108,8 @@ export async function serve({port=17349,capacity=hostCapacity,native,rune,provid
         if(body!=='{}')return send(400)
         return send(200,{profile:await rune.create(google?'antigravity':'codex')})
       }
-      const match=/^\/bridge\/(profiles|agy-profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-models|agy-login|agy-chat|copilot-login|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
+      const match=/^\/bridge\/(profiles|agy-profiles|profile-login|status|codex-models|copilot-models|claude-status|claude-open|codex|login|agy-status|agy-models|agy-login|agy-chat|copilot-login|copilot-connect|copilot-finish|copilot-status|copilot-chat)(?:\/([a-zA-Z0-9_-]{1,40}))?$/.exec(req.url)
+      if(match?.[1]==='copilot-connect'&&!rune)return send(404)
       const id=match?.[2]||''
       const google=match?.[1].startsWith('agy-')
       const github=match?.[1].startsWith('copilot-')
@@ -181,7 +182,7 @@ export async function serve({port=17349,capacity=hostCapacity,native,rune,provid
           if(!providerAllowed(anthropic?'claude':google?'agy':github?'copilot':'codex'))return send(403)
         }
         if(anthropic)return send(200,await claude({action:match[1].slice(7)}))
-        if(github)return send(200,await copilot({action:match[1].slice(8),prompt,system,ticket:data.ticket,model,signal}))
+        if(github)return send(200,await copilot({action:match[1].slice(8),prompt,system,ticket:data.ticket,model,signal,openGithub:rune?.openGithub}))
         if(google)return send(200,await agy({action:match[1].slice(4),prompt,signal,...(id?{home:agyProfiles.get(id)}:{}),...(model?{model}:{})}))
         const env={...process.env}
         if(id)env.CODEX_HOME=profiles.get(id)

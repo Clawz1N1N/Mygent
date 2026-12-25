@@ -77,7 +77,7 @@ async function __mgInvoke(arg,pi,factories=[]){
       if(!__mgRecord(hooks?.tool)||Object.keys(hooks).some(k=>k!=="tool"))throw Error("Only standalone OpenCode tools are supported")
       for(const [name,spec] of Object.entries(hooks.tool)){
         if(typeof spec?.execute!=="function")throw Error("Invalid OpenCode tool")
-        __mgRegister(name,spec)
+        __mgRegister(name,__mgCodeTool(spec))
       }
     }
     if(!__mgTools.size)throw Error("Missing OpenCode tools")
@@ -93,6 +93,25 @@ async function __mgInvoke(arg,pi,factories=[]){
   const [cmd,args]=__mgSelect(new Map(Object.entries(p)),arg)
   return cmd.execute(args)
 }
+`
+// OpenCode and Kilo Code support an output envelope. Return only its text.
+// Unsupported hooks, access policies and file attachments cannot be ignored.
+export const codeToolAdapter=String.raw`
+function __mgCodeTool(spec){
+  if(!__mgRecord(spec)||typeof spec.execute!=="function"||
+     Object.keys(spec).some(k=>!["execute","description","args"].includes(k)))throw Error("Unsupported code tool")
+  const context=Object.freeze({agent:"mygent",abort:Object.freeze({aborted:false})})
+  return {async execute(args){
+    const out=await spec.execute(__mgArgs(spec.args,args),context)
+    if(typeof out==="string")return out
+    if(!__mgRecord(out)||typeof out.output!=="string"||
+       Object.keys(out).some(k=>!["title","output","metadata","attachments"].includes(k))||
+       ("attachments" in out&&(!Array.isArray(out.attachments)||out.attachments.length)))throw Error("Expected text output")
+    return out.output
+  }}
+}
+__mgCodeTool.schema=__mgTool.schema
+tool=__mgCodeTool
 `
 // Vercel AI SDK declarative JSON Schema subset. Reject unimplemented keywords,
 // callback validators and tools requiring a provider, runtime context or approval.

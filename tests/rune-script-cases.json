@@ -1,5 +1,30 @@
 [
   {
+    "lang":"js",
+    "file":"example.ts",
+    "url":"https://raw.githubusercontent.com/Kilo-Org/kilocode/d2870f279cc44498c6aa3b6b8811a8af20decf37/packages/plugin/src/example.ts",
+    "sha256":"a8ce6a92120844fbfd3f5f488638f056aac46678ba2a33f140863f0276529dcf",
+    "params":{"foo":"Mygent"},
+    "bad":{"foo":0},
+    "out":"Hello Mygent!"
+  },
+  {
+    "lang":"js",
+    "file":"kilo.ts",
+    "source":"import type {Plugin} from '@kilocode/plugin'\nimport {tool} from '@kilocode/plugin/tool'\nexport const Greeting: Plugin = async () => ({tool:{greet:tool({args:{name:tool.schema.string().min(1)},async execute({name},ctx){if(ctx.abort.aborted)throw Error();return {title:'Demo',metadata:{debug:'hidden'},output:ctx.agent+' '+name}}})}})",
+    "params":{"name":"hello"},
+    "bad":{"name":""},
+    "out":"mygent hello"
+  },
+  {
+    "lang":"js",
+    "file":"kilo-named.ts",
+    "source":"import {tool} from '@kilocode/plugin'\nexport const plus=tool({args:{a:tool.schema.number().int()},execute:({a})=>({output:String(a+1)})})\nexport const minus=tool({args:{a:tool.schema.number().int()},execute:({a})=>String(a-1)})",
+    "params":{"name":"plus","arguments":{"a":41}},
+    "bad":{"name":"plus","arguments":{"a":"41"}},
+    "out":"42"
+  },
+  {
     "lang": "py",
     "file": "fastmcp-server.py",
     "source": "from fastmcp import FastMCP\nfrom fastmcp.tools import Tool, tool\n@tool\ndef hidden(n): return -1\nasync def increment(n): return n+1\nm=FastMCP('Math')\nm.add_tool(Tool.from_function(increment,name='plus',title='Demo'))\n@m.tool(tags={'numbers'})\ndef twice(n): return 2*n",

@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { tmpdir, homedir } from 'node:os';
+import { join, isAbsolute } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +13,31 @@ const usage = [
 ].join('\n');
 
 const exhaustedMessage = 'Вичерпано квоту підписки';
+// Select working storage before spawning a CLI. A base directory can become
+// unavailable after host startup. Never replay a provider request on failure.
+export async function providerWorkspace(kind, current = tmpdir(), home = homedir(), local = process.env.LOCALAPPDATA) {
+  if (!['probe', 'model', 'agy'].includes(kind)) throw new TypeError('Invalid workspace');
+  const roots = [current];
+  if (home && isAbsolute(home)) roots.push(join(home, '.mygent', 'rune', 'scratch'));
+  if (local && isAbsolute(local)) roots.push(join(local, 'Mygent', 'Rune', 'Scratch'));
+  for (const root of new Set(roots)) {
+    if (!root || !isAbsolute(root)) continue;
+    try {
+      if (root !== current) await mkdir(root, {recursive:true,mode:0o700});
+      const prefix = join(root, 'mygent-' + kind + '-');
+      if (process.platform !== 'win32') return await mkdtemp(prefix);
+      // Use an exclusive CreateDirectory operation even when the Windows
+      // temporary-directory helper is unavailable. Never adopt an existing path.
+      const path = prefix + randomBytes(16).toString('hex');
+      await mkdir(path, {mode:0o700});
+      return path;
+    } catch (error) {
+      if (!['EPERM','EACCES','EROFS','ENOENT','ENOTDIR','EEXIST','ENAMETOOLONG'].includes(error.code)) throw error;
+    }
+  }
+  throw Object.assign(new Error('No writable private workspace.'), {syscall:'mkdtemp',code:'EACCES'});
+}
+
 export class BridgeError extends Error {
   constructor(message, {status, exhausted = message === exhaustedMessage} = {}) {
     super(message);
@@ -104,7 +130,7 @@ export async function codex({ prompt, system, frame, selection, effort, listMode
   if (prompt !== undefined && !prompt.trim()) throw new BridgeError('Порожній запит.');
   // Keep login and provider settings in the chosen profile. Never let a CLI
   // discover the Mygent checkout, its project rules or the user's project.
-  const cwd = await mkdtemp(join(tmpdir(), 'mygent-model-'));
+  const cwd = await providerWorkspace('model');
   try {
     return await inDirectory(cwd, {prompt, system, frame, selection, effort, listModels, includeIdentity, launch, timeout, onDetails});
   } finally {

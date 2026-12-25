@@ -13,7 +13,42 @@ public final class FreefallPlanTest {
         catch (IllegalStateException expected) {}
     }
     public static void main(String[] args) {
+        for (String bad : new String[]{"showOnScreen x\nstable y", "showOnScreen x\nvisible x",
+                "expand x\nexpanded y", "collapse x\nexpanded x", "collapse x\nvisible x",
+                "tap x\nexpand x\nexpanded x", "expand x\ncollapse x\ncollapsed x"}) invalid(bad);
+        check(FreefallPlan.Expansion.infer(true, true) == FreefallPlan.Expansion.UNKNOWN);
+        check(FreefallPlan.Expansion.infer(false, false) == FreefallPlan.Expansion.UNKNOWN);
+        check(FreefallPlan.Expansion.infer(true, false) == FreefallPlan.Expansion.COLLAPSED);
+        check(FreefallPlan.Expansion.infer(false, true) == FreefallPlan.Expansion.FULL);
+        for (boolean expand : new boolean[]{false, true}) {
+            var desired = expand ? FreefallPlan.Expansion.FULL : FreefallPlan.Expansion.COLLAPSED;
+            for (var state : FreefallPlan.Expansion.values()) {
+                check(state.request(expand, true) == (state == desired ?
+                        FreefallPlan.Transition.SATISFIED : FreefallPlan.Transition.PERFORM));
+                check(state.request(expand, false) == (state == desired ?
+                        FreefallPlan.Transition.SATISFIED : FreefallPlan.Transition.UNSUPPORTED));
+            }
+        }
+        FreefallPlan reveal = new FreefallPlan("showOnScreen item\nstable item\nexpand item\nexpanded item\ncollapse item\ncollapsed item");
+        reveal.begin(0);
+        check(reveal.matchesSource(3, 1) && reveal.observe(true, 1, 3) > 0);
+        check(reveal.matchesSource(3, 1) && reveal.observe(true, 20, 3, "moving") > 0);
+        check(reveal.observe(true, 116, 3, "still") > 0 && reveal.passed() == 1);
+        check(reveal.observe(true, 212, 3, "still") > 0 && reveal.passed() == 2);
+        check(reveal.requiresRecheck() && !reveal.unchanged(3, "moved", true));
+        check(reveal.unchanged(3, "still", false) && reveal.observe(true, 228, 3) > 0);
+        check(reveal.observe(false, 245, 3) > 0 && reveal.step().operation().equals("expanded"));
+        check(reveal.observe(true, 277, 3) > 0 && reveal.observe(true, 293, 3) > 0);
+        check(reveal.observe(true, 309, 3) == 0 && reveal.passed() == 6);
+        for (String op : new String[]{"expand x\nexpanded x", "collapse x\ncollapsed x", "showOnScreen x\nstable x"}) {
+            FreefallPlan unsupported = new FreefallPlan(op);
+            unsupported.begin(0);
+            check(unsupported.observe(false, 3, 1, null, FreefallPlan.UNSUPPORTED) == -1);
+            check(unsupported.failure() == FreefallPlan.UNSUPPORTED);
+            stopped(unsupported);
+        }
         for (String script : new String[]{"select x\nselected x", "deselect x\nunselected x",
+                "expand x\nexpanded x", "collapse x\ncollapsed x", "showOnScreen x\nstable x",
                 "focus x\nfocused x", "blur x\nunfocused x", "check x\nchecked x",
                 "uncheck x\nunchecked x", "setProgress x 40\nprogress x 40",
                 "empty x\nfillSample x\nmatchesSample x"}) {

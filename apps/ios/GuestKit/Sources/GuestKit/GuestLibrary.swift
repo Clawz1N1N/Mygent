@@ -29,6 +29,12 @@ public struct GuestProfile: Codable, Sendable {
     public let hasProvisioningFile: Bool
     public let created: Date
 
+    /// LiveContainer 3.8 names first installs after the bundle identifier.
+    /// Existing guests and additional copies can have a different name.
+    public var suggestedGuestName: String? {
+        GuestLaunch(name: bundle + ".app")?.name
+    }
+
     // No untrusted archive path is ever joined to a filesystem path. Only the root
     // app's metadata is decompressed, with a bound independent of the ZIP headers.
     static func inspect(_ ipa: URL, id: UUID) throws -> Self {
@@ -106,13 +112,26 @@ public actor GuestLibrary {
             }.sorted { $0.created > $1.created }
     }
 
-    private func copy(_ pickerURL: URL, to destination: URL, ipa: Bool) throws {
-        let access = pickerURL.startAccessingSecurityScopedResource()
-        defer { if access { pickerURL.stopAccessingSecurityScopedResource() } }
+    private func validate(_ pickerURL: URL, ipa: Bool) throws {
+        guard pickerURL.isFileURL else { throw GuestError.file }
         let values = try pickerURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true,
               let size = values.fileSize, size <= (ipa ? 2048 : 128) * 1024 * 1024
         else { throw ipa ? GuestError.package : GuestError.file }
+    }
+
+    /// Inspect the document picker's private temporary copy. No persistent
+    /// profile, launch link or file permission is created by this operation.
+    public func inspectForHandoff(_ selected: URL) throws -> GuestProfile {
+        guard selected.pathExtension.lowercased() == "ipa" else { throw GuestError.package }
+        try validate(selected, ipa: true)
+        return try GuestProfile.inspect(selected, id: UUID())
+    }
+
+    private func copy(_ pickerURL: URL, to destination: URL, ipa: Bool) throws {
+        let access = pickerURL.startAccessingSecurityScopedResource()
+        defer { if access { pickerURL.stopAccessingSecurityScopedResource() } }
+        try validate(pickerURL, ipa: ipa)
         try fm.copyItem(at: pickerURL, to: destination)
     }
 

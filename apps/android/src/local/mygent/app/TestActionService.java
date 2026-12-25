@@ -173,6 +173,7 @@ public final class TestActionService extends AccessibilityService {
             return plan;
         } catch (IllegalArgumentException error) {
             result = "Invalid test steps. Follow every action with a check.";
+            return null;
         }
     }
 
@@ -418,6 +419,20 @@ public final class TestActionService extends AccessibilityService {
         return normalText(node) && (node.isShowingHintText() || android.text.TextUtils.isEmpty(node.getText()));
     }
 
+    private static FreefallPlan.Expansion expansion(AccessibilityNodeInfo node) {
+        if (android.os.Build.VERSION.SDK_INT >= 36) {
+            switch (node.getExpandedState()) {
+                case AccessibilityNodeInfo.EXPANDED_STATE_FULL: return FreefallPlan.Expansion.FULL;
+                case AccessibilityNodeInfo.EXPANDED_STATE_COLLAPSED: return FreefallPlan.Expansion.COLLAPSED;
+                case AccessibilityNodeInfo.EXPANDED_STATE_PARTIAL: return FreefallPlan.Expansion.PARTIAL;
+            }
+        }
+        var actions = node.getActionList();
+        return FreefallPlan.Expansion.infer(
+                actions.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND),
+                actions.contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE));
+    }
+
     private boolean unavailable(int reason) {
         failureCode = reason;
         return false;
@@ -448,7 +463,8 @@ public final class TestActionService extends AccessibilityService {
         }
         if (found.size() != 1) return unavailable(FreefallPlan.NOT_FOUND);
         AccessibilityNodeInfo node = found.get(0);
-        if (!node.refresh() || !node.isVisibleToUser()) return unavailable(FreefallPlan.UNAVAILABLE);
+        boolean reveal = plan != null && "showOnScreen".equals(operation) && !plan.requiresRecheck();
+        if (!node.refresh() || (!node.isVisibleToUser() && !reveal)) return unavailable(FreefallPlan.UNAVAILABLE);
         if (!target.equals(node.getPackageName()) || !resource.equals(node.getViewIdResourceName()) ||
                 node.getWindowId() != root.getWindowId() || node.isPassword() || node.isAccessibilityDataSensitive()) {
             if (plan != null) throw new IllegalStateException();
@@ -460,6 +476,8 @@ public final class TestActionService extends AccessibilityService {
                 (plan != null && plan.step().observes())) {
             AccessibilityNodeInfo active = getRootInActiveWindow();
             boolean matches = switch (operation) {
+                case "expanded" -> expansion(node) == FreefallPlan.Expansion.FULL;
+                case "collapsed" -> expansion(node) == FreefallPlan.Expansion.COLLAPSED;
                 case "progress" -> {
                     var range = node.getRangeInfo();
                     yield plan != null && range != null && plan.step().accepts(
@@ -496,6 +514,23 @@ public final class TestActionService extends AccessibilityService {
         boolean alreadySet = false;
         Bundle options = new Bundle();
         switch (operation) {
+            case "showOnScreen" -> {
+                var show = AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN;
+                alreadySet = node.isVisibleToUser() && frame(node) != null;
+                if (plan == null || (!alreadySet && !node.getActionList().contains(show)))
+                    return unavailable(FreefallPlan.UNSUPPORTED);
+                action = show.getId();
+            }
+            case "expand", "collapse" -> {
+                if (plan == null) return false;
+                boolean expand = operation.equals("expand");
+                var change = expand ? AccessibilityNodeInfo.AccessibilityAction.ACTION_EXPAND
+                        : AccessibilityNodeInfo.AccessibilityAction.ACTION_COLLAPSE;
+                var next = expansion(node).request(expand, node.getActionList().contains(change));
+                if (next == FreefallPlan.Transition.UNSUPPORTED) return unavailable(FreefallPlan.UNSUPPORTED);
+                alreadySet = next == FreefallPlan.Transition.SATISFIED;
+                action = change.getId();
+            }
             case "scrollTo" -> {
                 var collection = node.getCollectionInfo();
                 var jump = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_TO_POSITION;

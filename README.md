@@ -70,6 +70,8 @@ Select part of a reply to **Add to chat** or **Ask in side chat**. A side conver
 | OAuth | Choose a provider and configure the model on the connected account. OpenRouter and Hugging Face support browser authorization. API usage can incur charges. ChatGPT uses the official Codex CLI. Antigravity uses the official agy CLI. GitHub Copilot requires the optional local SDK. The Claude Code plugin opens the official CLI for sign-in and reports its status. Consumer Claude chat stays in [Claude Code](https://code.claude.com/docs/en/legal-and-compliance). |
 | Voice | In **Settings → Voice input** download a [Whisper model](docs/speech.md). The microphone transcribes into an editable draft on this device. |
 
+**Android and iOS in Rune** · Use **API** for a direct provider connection. To use a desktop subscription, verify both devices in **Devices**, share a selected model on the computer, then choose **Use** on the phone. The computer processes requests until you revoke access or disconnect. [Routes, costs and limitations](apps/rune/README.md#using-models-on-a-phone).
+
 **Desktop subscriptions** · Open **Settings → Models → OAuth** in the dedicated desktop app. Approve the provider plugin download. The upper-right panel shows transfer progress, verification and installation. Pause, resume or cancel a transfer there. Mygent verifies each package before installing it in your private directory. The app includes a Node runtime.
 
 1. For ChatGPT, choose **Private account** and **Sign in**, or choose **Use this computer’s Codex sign-in** and **Use signed-in account**. For each additional ChatGPT login, select **+ Add account** and complete the official sign-in. Each profile has its own credentials and quota report.

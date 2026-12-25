@@ -149,7 +149,7 @@ test('Mobile provider strip verifies enabled profiles on reload and retries quot
   await page.locator('#accounts strong').filter({hasText:'Antigravity'}).waitFor()
   await page.click('#settings [data-close]')
   const chip=page.locator('.providerChip[data-provider=antigravity]')
-  await chip.locator('[data-state=unknown]').waitFor()
+  await chip.locator('.providerDot[data-state=unknown]').waitFor()
   await chip.tap()
   await page.click('#providerDetails button:has-text("Retry")')
   await chip.filter({hasText:'Week 84% left'}).waitFor()

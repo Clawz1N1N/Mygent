@@ -513,7 +513,7 @@ impl State {
     }
     fn vision_target(&self) -> Option<String> {
         let id = self.accounts.id(self.provider);
-        if self.blocked(self.active, self.provider, &id) {
+        if id.starts_with('@') || self.blocked(self.active, self.provider, &id) {
             return None;
         }
         match self.provider {
@@ -970,6 +970,10 @@ mod tests {
         if std::env::var("MYGENT_RUNE_HOST").as_deref() != Ok("external") {
             assert!(rt.state.vision_target().unwrap().contains("ChatGPT"));
         }
+        let local = rt.state.accounts.id(Provider::Codex);
+        rt.state.select_profile("@text-only".into());
+        assert!(rt.state.vision_target().is_none());
+        rt.state.select_profile(local);
         let key = State::account_key("", Provider::Codex, &rt.state.accounts.id(Provider::Codex));
         rt.state.chats[0].excluded_accounts.push(key);
         rt.state.control_plan();

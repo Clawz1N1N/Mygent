@@ -1,8 +1,6 @@
 // Google's unmodified CLI owns authentication, quota reads and the entire turn.
 import {execFile} from 'node:child_process'
-import {mkdtemp as agyDir, rmdir} from 'node:fs/promises'
-import {tmpdir as agyTmp} from 'node:os'
-import {join as agyJoin} from 'node:path'
+import {rmdir} from 'node:fs/promises'
 
 function run(args,input,cwd,signal,env) {
   const binary=process.env.MYGENT_AGY_BIN || (process.platform==='win32'?'agy.exe':'agy')
@@ -58,7 +56,10 @@ export async function antigravity({action,prompt,model,signal,home,execute=run})
   // profile for every operation. Never import the system profile's files.
   const env=home?{...process.env,HOME:home,USERPROFILE:home,APPDATA:home,LOCALAPPDATA:home,
     XDG_CONFIG_HOME:home,XDG_DATA_HOME:home,XDG_CACHE_HOME:home,XDG_STATE_HOME:home}:process.env
-  const cwd=await agyDir(agyJoin(agyTmp(),'mygent-agy-'))
+  // The standalone file imports the helper. The legacy desktop bridge embeds
+  // both modules in a single program without a filesystem import location.
+  const allocate=typeof providerWorkspace==='function'?providerWorkspace:(await import('./codex.mjs')).providerWorkspace
+  const cwd=await allocate('agy')
   try {
     if(action==='login') {
       await execute(['login'],undefined,cwd,signal,env)

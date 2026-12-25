@@ -10,6 +10,8 @@ pub struct Exchange {
 
 #[derive(Clone, PartialEq)]
 pub struct Route {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub peer: Option<crate::devices::models::Client>,
     pub provider: Provider,
     pub profile: String,
     pub model: String,
@@ -66,13 +68,21 @@ impl Pin {
         })
     }
     fn available(&self, s: &State) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.profile.starts_with('@') {
+            return s.devices.loans.client(&self.profile).is_some();
+        }
         match self.provider {
             Provider::Api => {
                 !self.base.is_empty()
                     && (self.base == s.endpoint || s.api.retained(&self.base))
                     && super::api::validate(&self.base).is_ok()
             }
-            _ => !cfg!(target_arch = "wasm32"),
+            _ => !cfg!(any(
+                target_arch = "wasm32",
+                target_os = "android",
+                target_os = "ios"
+            )),
         }
     }
     fn disabled(&self, s: &State, i: usize) -> bool {
@@ -95,6 +105,8 @@ impl Pin {
     }
     fn route(&self, key: &str) -> Route {
         Route {
+            #[cfg(not(target_arch = "wasm32"))]
+            peer: None,
             provider: self.provider,
             profile: self.profile.clone(),
             model: self.model.clone(),
@@ -110,6 +122,8 @@ impl Pin {
 }
 #[derive(Clone, Default)]
 pub(super) struct Pinned {
+    #[cfg(not(target_arch = "wasm32"))]
+    peers: std::collections::HashMap<String, crate::devices::models::Client>,
     gate: super::budget::Gate,
     members: Vec<(Pin, String)>,
     keys: std::collections::HashMap<String, String>,
@@ -117,7 +131,13 @@ pub(super) struct Pinned {
 impl Pinned {
     pub(super) fn route(&self, index: usize) -> Route {
         let pin = &self.members[index].0;
-        pin.route(self.keys.get(&pin.base).map_or("", String::as_str))
+        let route = pin.route(self.keys.get(&pin.base).map_or("", String::as_str));
+        #[cfg(not(target_arch = "wasm32"))]
+        let route = Route {
+            peer: self.peers.get(&pin.profile).cloned(),
+            ..route
+        };
+        route
     }
 }
 impl State {
@@ -152,9 +172,23 @@ impl State {
         }
         self.save()
     }
+    fn helper_available(&self, i: usize, p: Provider) -> bool {
+        let id = self.accounts.id(p);
+        if cfg!(target_arch = "wasm32") || self.blocked(i, p, &id) {
+            return false;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if cfg!(any(target_os = "android", target_os = "ios"))
+            || id.starts_with('@')
+            || p == Provider::PeerApi
+        {
+            return self.devices.loans.selection(p, &id).is_some();
+        }
+        true
+    }
     pub(super) fn allowed_helper(&self, i: usize) -> Provider {
         let p = self.chats[i].helper.unwrap_or(Provider::Api);
-        if cfg!(target_arch = "wasm32") || self.blocked(i, p, &self.accounts.id(p)) {
+        if !self.helper_available(i, p) {
             Provider::Api
         } else {
             p
@@ -175,6 +209,16 @@ impl State {
             }
         }
         Pinned {
+            #[cfg(not(target_arch = "wasm32"))]
+            peers: members
+                .iter()
+                .filter_map(|(pin, _)| {
+                    self.devices
+                        .loans
+                        .client(&pin.profile)
+                        .map(|c| (pin.profile.clone(), c))
+                })
+                .collect(),
             members,
             keys,
             gate: super::budget::Gate::new(self, i),
@@ -202,6 +246,13 @@ impl State {
 impl Route {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn call(&self, history: &[Message]) -> Result<super::usage::Reply, String> {
+        if self.profile.starts_with('@') {
+            return self
+                .peer
+                .as_ref()
+                .ok_or("Shared model disconnected. Select a live grant in Devices.")?
+                .call(self, history);
+        }
         match self.provider {
             Provider::Api => super::complete(&self.base, &self.api_key, &self.model, history),
             p => super::subscription(p, &self.profile, &self.model, history, &self.effort),
@@ -242,7 +293,7 @@ impl Route {
 }
 
 #[path = "team_quota.rs"]
-mod quota;
+pub(crate) mod quota;
 use quota::Chain;
 #[path = "questions.rs"]
 pub(crate) mod questions;
@@ -619,12 +670,23 @@ impl State {
         };
         let english = chat.english_work;
         let slow = chat.slow;
-        let helper = match self.allowed_helper(i) {
+        let helper_provider = self.allowed_helper(i);
+        #[cfg(not(target_arch = "wasm32"))]
+        let (model, effort) = self
+            .devices
+            .loans
+            .selection(helper_provider, &self.accounts.id(helper_provider))
+            .unwrap_or_default();
+        #[cfg(target_arch = "wasm32")]
+        let (model, effort) = (String::new(), String::new());
+        let helper = match helper_provider {
             provider if provider != Provider::Api => Route {
+                #[cfg(not(target_arch = "wasm32"))]
+                peer: self.devices.loans.client(&self.accounts.id(provider)),
                 provider,
                 profile: self.accounts.id(provider),
-                model: String::new(),
-                effort: String::new(),
+                model,
+                effort,
                 base: String::new(),
                 api_key: String::new(),
             },
@@ -1114,11 +1176,11 @@ pub fn controls(s: &State) -> El {
         choices.extend([
             ("Same model + ChatGPT", Some(Provider::Codex)),
             ("Same model + Antigravity", Some(Provider::Antigravity)),
+            ("Same model + Copilot", Some(Provider::Copilot)),
         ]);
     }
-    choices.retain(|(_, p)| {
-        p.is_none_or(|p| p == Provider::Api || !s.blocked(s.active, p, &s.accounts.id(p)))
-    });
+    choices
+        .retain(|(_, p)| p.is_none_or(|p| p == Provider::Api || s.helper_available(s.active, p)));
     let selected = (!chat.disable_workers).then_some(s.allowed_helper(s.active));
     for (i, (name, provider)) in choices.into_iter().enumerate() {
         out = out.child(button(
@@ -1302,6 +1364,8 @@ pub(crate) fn capsule(s: &State) -> El {
     let p = s.provider;
     let model = s.model.text.trim();
     let route = Route {
+        #[cfg(not(target_arch = "wasm32"))]
+        peer: s.devices.loans.client(&s.accounts.id(p)),
         provider: p,
         profile: s.accounts.id(p),
         model: model.into(),
@@ -1803,6 +1867,8 @@ fn resume_evicts_whole_old_rounds_and_preserves_chat_reports() {
         content: text,
     };
     let route = Route {
+        #[cfg(not(target_arch = "wasm32"))]
+        peer: None,
         provider: Provider::Api,
         profile: String::new(),
         model: "fixture".into(),

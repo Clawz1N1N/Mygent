@@ -8,6 +8,7 @@ import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import {profileStore} from '../apps/desktop/shell/profiles.mjs'
 import {serve} from '../tools/subscriptions.mjs'
+import {createCopilot} from '../tools/copilot/index.mjs'
 import {scratchRoot} from '../tools/rune-subscriptions.mjs'
 
 test('Windows host uses a private scratch path only when TEMP cannot work',async t=>{
@@ -64,6 +65,79 @@ test('Private host binds sign-in and chats to separate home directories for both
  assert.equal((await (await post('plugin-codex-progress')).json()).received,313)
  for(const action of ['pause','resume','cancel'])assert.equal((await (await post('plugin-codex-'+action)).json()).changed,true)
  assert.deepEqual(actions,['agy','pause','resume','cancel'])
+ for(const id of ['claude','copilot']){
+   actions.length=0
+   assert.equal((await post('plugin-'+id+'-install','wrong')).status,403)
+   assert.equal((await (await post('plugin-'+id+'-install')).json()).installed,true)
+   assert.equal((await (await post('plugin-'+id+'-progress')).json()).phase,'idle')
+   for(const action of ['pause','resume','cancel'])assert.equal((await (await post('plugin-'+id+'-'+action)).json()).changed,true)
+   assert.deepEqual(actions,[id,'pause','resume','cancel'])
+ }
+})
+
+test('Only the private Rune session opens verified Copilot login and receives metadata',async t=>{
+ const opened=[],events=[]
+ const ready=Promise.withResolvers(),release=Promise.withResolvers()
+ let url='https://github.com/login/device?code=synthetic&source=test'
+ const copilot=createCopilot(async()=>({
+   start:async()=>{},stop:async()=>events.push('stop'),
+   rpc:{accounts:{login:{
+     begin:async()=>({flowId:'test',step:{kind:'open-url',url}}),
+     cancel:async()=>events.push('cancel'),
+     advance:async({flowId})=>{
+       assert.equal(flowId,'test')
+       ready.resolve()
+       await release.promise
+       return {kind:'completed',result:{status:'completed'}}
+     }
+   }},account:{getQuota:async()=>({})}},
+   getAuthStatus:async()=>({authType:'user',isAuthenticated:true,login:'demo-user',secret:'excluded'})
+ }))
+ const host=await serve({port:0,copilot,rune:{token:'private-test',openGithub:async href=>opened.push(href)}})
+ const local=await serve({port:0,copilot})
+ t.after(()=>{release.resolve();host.close();local.close()})
+ const post=(app=host,op='copilot-connect',body={},token='private-test')=>{
+   const origin='http://127.0.0.1:'+app.address().port
+   return fetch(origin+'/bridge/'+op,{method:'POST',body:JSON.stringify(body),headers:{
+     Origin:origin,'Content-Type':'application/json','X-Mygent-Client':'desktop-v1','X-Mygent-Session':token}})
+ }
+ assert.equal((await post(local)).status,404)
+ assert.equal((await post(host,'copilot-connect',{},'wrong')).status,403)
+ assert.equal((await post(host,'copilot-connect/other')).status,404)
+ assert.equal((await post(host,'copilot-connect',{url})).status,400)
+ assert.deepEqual(opened,[])
+ const request=post()
+ await Promise.race([ready.promise,request.then(()=>{throw Error('Login ended too early')})])
+ assert.deepEqual(opened,[url])
+ assert.equal((await post()).status,409)
+ release.resolve()
+ assert.deepEqual(await (await request).json(),{result:{login:'copilot',username:'demo-user',additional:[]}})
+ assert.deepEqual(events,['stop'])
+ for(url of ['http://github.com/login','https://github.com.invalid','https://demo@github.com/login','blob:https://github.com/uuid']){
+   assert.ok((await (await post()).json()).error)
+   assert.deepEqual(events.slice(-2),['cancel','stop'])
+ }
+ assert.equal(opened.length,1)
+ url='https://github.com/login/device'
+ const old=await (await post(local,'copilot-login')).json()
+ assert.equal(old.authorize,url)
+ assert.equal((await (await post(local,'copilot-finish',{ticket:old.ticket})).json()).result.login,'copilot')
+ assert.equal(opened.length,1)
+})
+
+test('A disconnected Rune login cancels the outstanding SDK flow and stops the client',async()=>{
+ const cancel=new AbortController(),events=[]
+ const copilot=createCopilot(async()=>({
+   start:async()=>{},stop:async()=>events.push('stop'),
+   rpc:{accounts:{login:{
+     begin:async()=>({flowId:'flow',step:{kind:'open-url',url:'https://github.com/login/device'}}),
+     cancel:async({flowId})=>events.push(flowId),
+     advance:()=>{cancel.abort();return new Promise(()=>{})}
+   }}}
+ }))
+ const response=await copilot({action:'connect',signal:cancel.signal,openGithub:async()=>events.push('open')})
+ assert.ok(response.error)
+ assert.deepEqual(events,['open','flow','stop'])
 })
 
 test('Rune in Chromium sends API requests only to the approved base, without cookies or redirects', {timeout:30000},async t=>{
@@ -106,4 +180,49 @@ test('Rune in Chromium sends API requests only to the approved base, without coo
  assert.deepEqual(result,['test','перевірено',[true,true,true],[402,'retry 37']])
  assert.deepEqual(seen,[['GET','/v1/models','Bearer dummy',undefined,''],['POST','/v1/chat/completions','Bearer dummy',undefined,'{}']])
  assert.equal(escaped,0)
+ const format=await page.evaluate(async code=>{
+   const {providerRequest:send}=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+   const original=globalThis.fetch, sent=[]
+   try{
+     globalThis.fetch=async(url,init)=>{
+       sent.push([url.href,init.headers['X-Response-Format']??null,init.redirect])
+       return new Response('{}')
+     }
+     for(const base of ['https://api.cline.bot/api/v1','https://api.cline.bot.example/api/v1',
+                         'https://opencode.ai/inference/go/openai/v1'])await send(base,'dummy','{}')
+     await send('https://api.cline.bot/api/v1','dummy','')
+     return sent
+   }finally{globalThis.fetch=original}
+ },code)
+ assert.deepEqual(format,[
+   ['https://api.cline.bot/api/v1/chat/completions','openai','error'],
+   ['https://api.cline.bot.example/api/v1/chat/completions',null,'error'],
+   ['https://opencode.ai/inference/go/openai/v1/chat/completions',null,'error'],
+   ['https://api.cline.bot/api/v1/models',null,'error']
+ ])
+ const credentials=await page.evaluate(async code=>{
+   const {providerRequest:send}=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+   const original=globalThis.fetch,sent=[]
+   try{
+     globalThis.fetch=async(url,init)=>{
+       const h=init.headers
+       sent.push([url.href,h.Authorization??null,h['x-api-key']??null,h['x-goog-api-key']??null,h['anthropic-version']??null])
+       return new Response('{}')
+     }
+     const google='https://generativelanguage.googleapis.com/v1beta', claude='https://api.anthropic.com/v1'
+     await send(google,'one','')
+     await send(google+'/openai','one','{}')
+     await send(claude,'two','')
+     await send(claude,'two','{}')
+     await send('https://api.anthropic.com.example/v1','three','')
+     return sent
+   }finally{globalThis.fetch=original}
+ },code)
+ assert.deepEqual(credentials,[
+   ['https://generativelanguage.googleapis.com/v1beta/models',null,null,'one',null],
+   ['https://generativelanguage.googleapis.com/v1beta/openai/chat/completions','Bearer one',null,null,null],
+   ['https://api.anthropic.com/v1/models',null,'two',null,'2023-06-01'],
+   ['https://api.anthropic.com/v1/chat/completions','Bearer two',null,null,'2023-06-01'],
+   ['https://api.anthropic.com.example/v1/models','Bearer three',null,null,null]
+ ])
 })

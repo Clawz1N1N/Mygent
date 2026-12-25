@@ -511,6 +511,13 @@ impl State {
             }
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Event::Received(ref bytes) = event
+            && bytes.first() == Some(&super::models::TAG)
+        {
+            self.receive_model(&bytes[1..]);
+            return;
+        }
         let Event::Sync(bytes) = event else {
             self.devices.event(event);
             return;
@@ -819,6 +826,7 @@ mod tests {
         s.devices.ready = true;
         s.devices.mirror.inviter = leader;
         s.peer_event(Event::SupportsSync {
+            subscriptions: false,
             activity: true,
             tasks: true,
             portable: true,
@@ -878,6 +886,7 @@ mod tests {
         let a = &mut x.state;
         let ar = connected(a, true);
         a.peer_event(Event::SupportsSync {
+            subscriptions: false,
             activity: false,
             tasks: false,
             portable: false,

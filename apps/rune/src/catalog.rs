@@ -49,9 +49,11 @@ fn parse(p: Provider, data: &Value) -> Vec<Model> {
         let Some(id) = v.as_str() else { continue };
         if id.is_empty()
             || id.len() > 120
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._:/+-".contains(&b))
+            || !id.bytes().all(|b| {
+                b.is_ascii_alphanumeric()
+                    || b"._:/+-".contains(&b)
+                    || p == Provider::Api && b == b'~'
+            })
         {
             continue;
         }
@@ -109,9 +111,19 @@ fn discover(
     let (status, models) = if p == Provider::Api {
         let base = base.trim_end_matches('/');
         super::api::validate(base)?;
-        let mut req = agent.get(format!("{base}/models"));
+        let mut req = agent
+            .get(format!("{}/models", super::api::catalog_base(base)))
+            .header("User-Agent", "Mygent-Rune")
+            .header("Accept", "application/json");
+        if base == super::api::ANTHROPIC {
+            req = req.header("anthropic-version", "2023-06-01");
+        }
         if !key.is_empty() {
-            req = req.header("Authorization", format!("Bearer {key}"));
+            req = match base {
+                super::api::GEMINI => req.header("x-goog-api-key", key),
+                super::api::ANTHROPIC => req.header("x-api-key", key),
+                _ => req.header("Authorization", format!("Bearer {key}")),
+            };
         }
         let mut res = req
             .call()
@@ -122,15 +134,23 @@ fn discover(
             .limit(4 * 1024 * 1024)
             .read_json()
             .map_err(|_| "Invalid model catalog")?;
-        ("API".into(), super::api::ids(&list))
+        ("API".into(), super::api::ids(base, &list))
     } else {
-        let (who, list) = if p == Provider::Codex {
+        let (who, list) = if p == Provider::Copilot {
+            ("copilot-status", "copilot-models")
+        } else if p == Provider::Codex {
             ("status", "codex-models")
         } else {
             ("agy-status", "agy-models")
         };
         let account = post(who)?;
-        if !matches!(account["login"].as_str(), Some("chatgpt" | "antigravity")) {
+        if account["login"].as_str()
+            != Some(match p {
+                Provider::Codex => "chatgpt",
+                Provider::Copilot => "copilot",
+                _ => "antigravity",
+            })
+        {
             return Err("Sign in with the local Mygent host first.".into());
         }
         identity = super::accounts::host::label(&account);
@@ -172,6 +192,22 @@ fn discover(
 }
 impl State {
     pub fn fetch_models(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((model, effort)) = self
+            .devices
+            .loans
+            .selection(self.provider, &self.accounts.id(self.provider))
+        {
+            self.model = TextEdit::new(&model);
+            self.catalog.effort = effort;
+            return;
+        }
+        if self.provider != Provider::Api
+            && (cfg!(any(target_os = "android", target_os = "ios"))
+                || self.accounts.id(self.provider).starts_with('@'))
+        {
+            return;
+        }
         #[cfg(target_arch = "wasm32")]
         {
             if self.catalog.loading || self.endpoint.is_empty() {
@@ -187,7 +223,7 @@ impl State {
             wasm_bindgen_futures::spawn_local(async move {
                 let data = super::api::request(&base, &key, "")
                     .await
-                    .map(|v| parse(Provider::Api, &super::api::ids(&v)));
+                    .map(|v| parse(Provider::Api, &super::api::ids(&base, &v)));
                 h.update(move |s, _| {
                     if s.catalog.epoch != epoch {
                         return;
@@ -224,7 +260,7 @@ impl State {
             };
             std::thread::spawn(move || {
                 use super::accounts::{host, valid};
-                let available = if provider == Provider::Api {
+                let available = if matches!(provider, Provider::Api | Provider::Copilot) {
                     vec![]
                 } else {
                     host::call(&host::key(provider, "profiles", ""), "")
@@ -271,6 +307,12 @@ impl State {
 pub fn panel(s: &State) -> El {
     let c = &s.catalog;
     let t = tok::theme(s.dark);
+    if s.provider != Provider::Api
+        && (cfg!(any(target_os = "android", target_os = "ios"))
+            || s.accounts.id(s.provider).starts_with('@'))
+    {
+        return col();
+    }
     if cfg!(target_arch = "wasm32") && s.endpoint.is_empty() {
         return col();
     }
@@ -294,6 +336,15 @@ pub fn panel(s: &State) -> El {
                 .font(type_::LABEL)
                 .color(t.text_secondary),
         );
+    if s.provider == Provider::Api && s.endpoint.trim_end_matches('/') == super::api::CLINE {
+        panel = panel.child(button("cline-pass-models", "ClinePass · documented IDs", false, s.dark, |s| {
+            if s.provider != Provider::Api || s.endpoint.trim_end_matches('/') != super::api::CLINE { return }
+            let slugs: Vec<_> = super::api::CLINE_PASS.iter().map(|id| format!("cline-pass/{id}")).collect();
+            s.catalog.reset();
+            s.catalog.models = parse(Provider::Api, &serde_json::json!({"models":slugs}));
+            s.catalog.status = "ClinePass · subscription required. Access is not verified. Fetch models for usage-based billing.".into();
+        }));
+    }
     for (i, m) in c.models.iter().enumerate() {
         let selected = s.model.text == m.id || m.options.iter().any(|(_, id)| id == &s.model.text);
         let id = m
@@ -337,6 +388,21 @@ pub fn panel(s: &State) -> El {
         }
     }
     panel
+}
+#[test]
+#[cfg(not(target_arch = "wasm32"))]
+#[ignore = "GET public OpenCode and Cline model listings without a key"]
+fn live_direct_provider_catalogs() {
+    for base in [
+        "https://opencode.ai/inference/go/openai/v1",
+        "https://opencode.ai/inference/openai/v1",
+        super::api::CLINE,
+    ] {
+        let (_, rows, _) =
+            discover(Provider::Api, base, "", "").unwrap_or_else(|e| panic!("{base}: {e}"));
+        assert!(!rows.is_empty());
+        println!("{base}: {} chat models", rows.len());
+    }
 }
 #[test]
 fn effort_groups_keep_original_ids() {

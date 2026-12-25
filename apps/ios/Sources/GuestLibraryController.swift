@@ -14,6 +14,10 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
     private let inspector = NativeInspector()
     private var handoff: UIDocumentInteractionController?
     private var handoffProfile: UUID?
+    private enum Pick { case temporary, profile, file(UUID) }
+    private weak var activePicker: UIDocumentPickerViewController?
+    private var destination: Pick?
+    private var direct: (profile: GuestProfile, url: URL?)?
     private var pendingHandoffs = Set<UUID>()
     private var selected: UUID?
     private var launchTarget: GuestLaunch?
@@ -23,7 +27,6 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
     var suggestedPlan = ""
     var reviewToken: UInt64 = 0
 #endif
-    private var fileTarget: UUID?
     private var expanded = false
     private var busy = false
     private var job: (id: String, checks: [LibraryAssertion], reply: PluginReply)?
@@ -153,10 +156,10 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
     }
 
     @objc private func resumeLibrary() {
-        guard job == nil, !busy, presentedViewController == nil,
+        guard job == nil, !busy, activePicker == nil, presentedViewController == nil,
               navigationController?.topViewController === self, viewIfLoaded?.window != nil else { return }
         reload(afterSave: { [weak self] in
-            guard let self, let id = selected, pendingHandoffs.contains(id) else { return }
+            guard let self, direct != nil || selected.map({ pendingHandoffs.contains($0) }) == true else { return }
             scroll.setContentOffset(.zero, animated: false)
         }) { _ in nil }
     }
@@ -211,9 +214,32 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
 
     private func draw(_ profiles: [GuestProfile], current: GuestProfile?, ipa: URL?, files: [URL]) {
         content.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        _ = button("Import IPA as a new profile", "library.import") { $0.pick(nil) }
+        _ = button("Import IPA as a new profile", "library.import") { $0.pick(.profile) }
         _ = button("Refresh", "library.refresh", testable: true) { $0.reload() }
         if job == nil {
+            if let direct {
+                let item = direct.profile
+                label("LiveContainer · " + item.title, heading: true)
+                label("\(item.bundle)\nVersion \(item.version) (\(item.build)) · iOS \(item.minimumOS)")
+                if let url = direct.url {
+                    label("Temporary copy from Files. Only send an IPA you trust. Mygent checked package structure, not the signature. Choose LiveContainer in the iOS menu and confirm installation there.")
+                    _ = button("Open temporary IPA in…", "library.directSend") { host in
+                        guard host.direct?.profile.id == item.id else { return }
+                        host.openIn(url, profile: nil)
+                    }
+                } else {
+                    label("Sharing does not prove installation. Confirm the installed guest in LiveContainer, then check its filename and data folder here. Only the shortcut will be saved.")
+                    _ = button("Review installed guest", "library.directLink") { host in
+                        host.editTarget(nil, suggested: item)
+                    }
+                }
+                _ = button("Dismiss temporary review", "library.directCancel") { host in
+                    host.direct = nil
+                    host.reload()
+                }
+            } else {
+                _ = button("Send IPA without saving a profile", "library.direct") { $0.pick(.temporary) }
+            }
             if let item = current, pendingHandoffs.contains(item.id) {
                 label("Continue setup · " + item.title, heading: true)
                 label("You selected a destination for this IPA. Confirm installation in LiveContainer, then check the installed filename and data folder here. Sharing alone does not confirm installation.")
@@ -279,7 +305,7 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
             label("Executable entry · \(item.executable)\nCodeResources · \(item.hasCodeResources ? "present" : "absent")\nProvisioning profile · \(item.hasProvisioningFile ? "present" : "absent")\nMetadata only. Signature validity has not been checked.")
         }
         label("Test files · \(files.count)", heading: true)
-        _ = button("Add a file to this profile", "library.addFile") { $0.pick(item.id) }
+        _ = button("Add a file to this profile", "library.addFile") { $0.pick(.file(item.id)) }
         for (index, file) in files.enumerated() {
             _ = button("Export · " + file.lastPathComponent, "file.\(index)") { $0.export(file) }
         }
@@ -349,17 +375,19 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
-    private func editTarget(_ item: GuestProfile?, shortcut: GuestLibrary.Shortcut? = nil) {
+    private func editTarget(_ item: GuestProfile?, shortcut: GuestLibrary.Shortcut? = nil, suggested: GuestProfile? = nil) {
         guard presentedViewController == nil, job == nil else { return }
         let id = item?.id
         let current = id == nil ? shortcut?.target : launchTarget
-        let hint = shortcut == nil ? "" : "Change the folder and save as a new shortcut to keep both links. This does not copy or modify app data. "
+        let hint = shortcut != nil
+            ? "Change the folder and save as a new shortcut to keep both links. This does not copy or modify app data. "
+            : ((item ?? suggested) == nil ? "" : "Verify the installed filename. A second copy can have a suffix. ")
         let form = UIAlertController(title: shortcut == nil ? "Link LiveContainer guest" : "Edit guest shortcut",
             message: hint + "Paste a launch link or enter the installed .app filename and optional data folder. A pasted link supplies its own data folder.",
             preferredStyle: .alert)
         form.addTextField { field in
             field.placeholder = "Guest.app or launch link"
-            field.text = current?.name ?? item?.appFilename
+            field.text = current?.name ?? (item ?? suggested)?.suggestedGuestName
             field.autocorrectionType = .no
             field.autocapitalizationType = .none
         }
@@ -392,7 +420,10 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
                 reload(afterSave: next) { library in
                     if let id { try await library.setLaunchTarget(guest, for: id) }
                     else if let shortcut, !copy { try await library.updateShortcut(shortcut, to: guest) }
-                    else { try await library.linkInstalled(guest) }
+                    else {
+                        try await library.linkInstalled(guest)
+                        if let suggested, self.direct?.profile.id == suggested.id { self.direct = nil }
+                    }
                     return id
                 }
             }
@@ -417,7 +448,13 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
 
     func documentInteractionController(_ controller: UIDocumentInteractionController,
                                        willBeginSendingToApplication application: String?) {
-        guard controller === handoff, let id = handoffProfile, job == nil else { return }
+        guard controller === handoff, job == nil else { return }
+        guard let id = handoffProfile else {
+            guard let url = direct?.url, controller.url == url else { return }
+            direct?.url = nil
+            reload()
+            return
+        }
         handoffProfile = nil
         reload(afterSave: { [weak self] in
             self?.scroll.setContentOffset(.zero, animated: false)
@@ -427,12 +464,16 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
         }
     }
 
-    private func openIn(_ ipa: URL, profile: UUID) {
+    private func openIn(_ ipa: URL, profile: UUID?) {
+        let anchorID = profile == nil ? "library.directSend" : "library.handoff"
         guard job == nil, !busy, presentedViewController == nil,
               UIApplication.shared.applicationState == .active,
-              let anchor = content.arrangedSubviews.first(where: { $0.accessibilityIdentifier == "library.handoff" }),
-              ipa.isFileURL, ipa.pathExtension.lowercased() == "ipa",
-              FileManager.default.isReadableFile(atPath: ipa.path) else { return }
+              let anchor = content.arrangedSubviews.first(where: { $0.accessibilityIdentifier == anchorID }) else { return }
+        guard ipa.isFileURL, ipa.pathExtension.lowercased() == "ipa",
+              FileManager.default.isReadableFile(atPath: ipa.path) else {
+            status.text = "The IPA is no longer available. Choose it again from Files."
+            return
+        }
         // LiveContainer 3.8 declares public.item. Hand off a copy through the
         // system document picker, never via a network URL or a loopback file server.
         let menu = UIDocumentInteractionController(url: ipa)
@@ -450,22 +491,45 @@ final class GuestLibraryController: UIViewController, UIDocumentPickerDelegate, 
         present(UIDocumentPickerViewController(forExporting: [file], asCopy: true), animated: true)
     }
 
-    private func pick(_ target: UUID?) {
-        fileTarget = target
-        let type = target == nil ? (UTType(filenameExtension: "ipa") ?? .data) : .data
+    private func pick(_ target: Pick) {
+        guard job == nil, presentedViewController == nil else { return }
+        destination = target
+        let type: UTType
+        if case .file = target { type = .data }
+        else { type = UTType(filenameExtension: "ipa") ?? .data }
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [type], asCopy: true)
+        activePicker = picker
         picker.delegate = self
         present(picker, animated: true)
     }
 
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        guard controller === activePicker else { return }
+        activePicker = nil
+        destination = nil
+    }
+
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
-        guard let url = urls.first else { return }
-        if let id = fileTarget {
+        guard controller === activePicker, let target = destination else { return }
+        activePicker = nil
+        destination = nil
+        guard job == nil, urls.count == 1, let url = urls.first else { return }
+        switch target {
+        case .temporary:
+            guard direct == nil else { return }
+            reload(afterSave: { [weak self] in
+                self?.scroll.setContentOffset(.zero, animated: false)
+            }) { library in
+                let item = try await library.inspectForHandoff(url)
+                self.direct = (item, url)
+                return nil
+            }
+        case .file(let id):
             reload { library in
                 try await library.addFile(url, to: id)
                 return id
             }
-        } else {
+        case .profile:
             reload { library in try await library.importPackage(url).id }
         }
     }

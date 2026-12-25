@@ -367,7 +367,13 @@ impl Vm {
         let mut factories = Vec::new();
         let mut adk = false;
         let mut interface = false;
-        for line in src.lines() {
+        // The two relative bindings in Kilo's source example are SDK aliases,
+        // never paths to load in the host.
+        let relative = src.lines().take(2).map(str::trim).eq([
+            r#"import { Plugin } from "./index.js""#,
+            r#"import { tool } from "./tool.js""#,
+        ]);
+        for (index, line) in src.lines().enumerate() {
             let fixed;
             let line = if pi && line.contains("StringEnum([") {
                 fixed = line
@@ -380,17 +386,32 @@ impl Vm {
             let normalized = line.trim_start();
             if normalized.starts_with("import") {
                 let key = line.replace([' ', '\t', ';', '"', '\''], "");
-                match key.as_str() {
-                    "importtype{Plugin}from@opencode-ai/plugin"
-                    | "import{Plugin}from@opencode-ai/plugin"
-                    | "import{typePlugin}from@opencode-ai/plugin"
-                    | "import{typePlugin,tool}from@opencode-ai/plugin"
-                    | "import{Plugin,tool}from@opencode-ai/plugin"
-                    | "import{tool,Plugin}from@opencode-ai/plugin"
-                    | "import{tool,typePlugin}from@opencode-ai/plugin" => {
+                if relative && index < 2
+                    || matches!(
+                        key.split_once("from"),
+                        Some((
+                            "importtype{Plugin}"
+                                | "import{Plugin}"
+                                | "import{typePlugin}"
+                                | "import{typePlugin,tool}"
+                                | "import{Plugin,tool}"
+                                | "import{tool,Plugin}"
+                                | "import{tool,typePlugin}"
+                                | "import{tool}",
+                            "@opencode-ai/plugin" | "@kilocode/plugin"
+                        )) | Some((
+                            "import{tool}",
+                            "@opencode-ai/plugin/tool" | "@kilocode/plugin/tool"
+                        ))
+                    )
+                {
+                    if !opencode {
+                        code.push_str(adapter("codeToolAdapter"));
                         opencode = true;
-                        continue;
                     }
+                    continue;
+                }
+                match key.as_str() {
                     "import{DynamicTool}from@langchain/core/tools"
                     | "import{DynamicStructuredTool}from@langchain/core/tools"
                     | "import{DynamicTool,DynamicStructuredTool}from@langchain/core/tools"
@@ -401,10 +422,9 @@ impl Vm {
                         }
                         continue;
                     }
-                    "import{tool}from@opencode-ai/plugin"
-                    | "import{tool}from@opencode-ai/plugin/tool"
-                    | "import{tool}from@langchain/core/tools"
-                    | "import{tool}fromlangchain" => continue,
+                    "import{tool}from@langchain/core/tools" | "import{tool}fromlangchain" => {
+                        continue;
+                    }
                     "import{tool}fromai"
                     | "import{jsonSchema}fromai"
                     | "import{tool,jsonSchema}fromai"

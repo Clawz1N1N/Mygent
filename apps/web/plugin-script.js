@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,haystackAdapter,hermesAdapter,openaiFunctionAdapter,schemaToolAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter,fastMcpAdapter} from './plugin-adapter.js'
+import {codeToolAdapter,vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,haystackAdapter,hermesAdapter,openaiFunctionAdapter,schemaToolAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter,fastMcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -37,11 +37,17 @@ async function javascript(module,source,input,validate){
   let adk=false,iface=false,typebox=false
   const names=[],factories=[]
   let opencode=false,langchain=false,vercel=false
-  const body=source.split('\n').map(line=>{
+  const lines=source.split('\n')
+  // Kilo's SDK ships a source example with these two relative bindings.
+  // They are static aliases only. No neighboring files are opened.
+  const relative=lines[0]?.trim()==='import { Plugin } from "./index.js"'&&lines[1]?.trim()==='import { tool } from "./tool.js"'
+  const body=lines.map((line,index)=>{
     const key=line.replace(/[\s;'"]/g,'')
-    if(/^import(?:type\{Plugin\}|\{(?:type)?Plugin(?:,tool)?\}|\{tool,(?:type)?Plugin\})from@opencode-ai\/plugin$/.test(key)){
+    if(relative&&index<2||/^import(?:type\{Plugin\}|\{(?:type)?Plugin(?:,tool)?\}|\{tool,(?:type)?Plugin\}|\{tool\})from@(?:opencode-ai|kilocode)\/plugin$/.test(key)||
+       /^import\{tool\}from@(?:opencode-ai|kilocode)\/plugin\/tool$/.test(key)){
+      if(opencode)return ''
       opencode=true
-      return ''
+      return codeToolAdapter
     }
     if(opencode){
       const plugin=line.match(/^\s*export const ([A-Za-z_$]\w*)\s*:\s*Plugin\s*=(.*)$/)
@@ -61,7 +67,7 @@ async function javascript(module,source,input,validate){
       vercel=true
       return vercelAdapter
     }
-    if(/^import\{tool\}from(?:@opencode-ai\/plugin(?:\/tool)?|@langchain\/core\/tools|langchain)$/.test(key))return ''
+    if(/^import\{tool\}from(?:@langchain\/core\/tools|langchain)$/.test(key))return ''
     if(/^import\{(?:tool|tool,createSdkMcpServer|createSdkMcpServer,tool)\}from@anthropic-ai\/claude-agent-sdk$/.test(key))
       return 'const __mgClaudeServerRequired='+key.includes('createSdkMcpServer')+';'+claudeJsAdapter
     if(/^import\{(?:Agent,tool|tool,Agent|tool)\}from@openai\/agents(?:-core)?$/.test(key))

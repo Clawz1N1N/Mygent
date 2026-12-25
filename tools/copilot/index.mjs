@@ -3,6 +3,21 @@ import {homedir,tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {mkdir,mkdtemp,rmdir} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
+import {spawn} from 'node:child_process'
+
+// Only the SDK-supplied, verified sign-in URL reaches a native browser.
+// Pass it as one argument. No shell, process output or login ticket is shared.
+function openBrowser(url){
+  const windows=process.platform==='win32'
+  const launcher=windows?join(process.env.SystemRoot,'System32','rundll32.exe'):
+    process.platform==='darwin'?'/usr/bin/open':'/usr/bin/xdg-open'
+  const args=windows?[join(process.env.SystemRoot,'System32','url.dll')+',FileProtocolHandler',url]:[url]
+  return new Promise((resolve,reject)=>{
+    const child=spawn(launcher,args,{shell:false,windowsHide:true,stdio:'ignore'})
+    child.once('error',reject)
+    child.once('spawn',()=>{child.unref();resolve()})
+  })
+}
 
 async function runtime(cwd){
   const {createRequire}=await import('node:module')
@@ -31,10 +46,16 @@ export function summarizeQuota(auth,raw){
   return status
 }
 
-function bounded(promise,ms){
-  let timeout
-  return Promise.race([promise,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(Error('Deadline')),ms)})])
-    .finally(()=>clearTimeout(timeout))
+function bounded(promise,ms,signal){
+  let timeout,abort
+  return Promise.race([promise,new Promise((_,reject)=>{
+    timeout=setTimeout(()=>reject(Error('Deadline')),ms)
+    if(signal){
+      abort=()=>reject(Error('Cancelled'))
+      if(signal.aborted)abort()
+      else signal.addEventListener('abort',abort,{once:true})
+    }
+  })]).finally(()=>{clearTimeout(timeout);if(abort)signal.removeEventListener('abort',abort)})
 }
 
 export function createCopilot(factory=runtime){
@@ -47,7 +68,7 @@ export function createCopilot(factory=runtime){
     if(state.client)await bounded(state.client.stop(),5000).catch(()=>{})
     await rmdir(state.cwd).catch(()=>{})
   }
-  return async({action,prompt,system,ticket,model,signal})=>{
+  return async({action,prompt,system,ticket,model,signal,openGithub=openBrowser})=>{
     let state,retain=false
     try{
       if(action==='finish'){
@@ -60,21 +81,27 @@ export function createCopilot(factory=runtime){
         await bounded(state.client.start(),10000)
       }
       const client=state.client
-      if(action==='login'){
+      if(action==='login'||action==='connect'){
+        signal?.throwIfAborted()
         const {flowId,step}=await bounded(client.rpc.accounts.login.begin({kind:'githubDotCom',method:'web',mode:'selectAccount'}),15000)
         state.flowId=flowId
-        if(step.kind!=='open-url')throw Error()
+        signal?.throwIfAborted()
+        if(step.kind!=='open-url'||typeof step.url!=='string')throw Error()
         const url=new URL(step.url)
-        if(url.origin!=='https://github.com'||url.username||url.password)throw Error()
-        state.ticket=randomUUID()
-        pending=state
-        state.timer=setTimeout(()=>close(state).catch(()=>{}),180000)
-        state.timer.unref?.()
-        retain=true
-        return {authorize:url.href,ticket:state.ticket}
+        if(url.protocol!=='https:'||url.origin!=='https://github.com'||url.username||url.password)throw Error()
+        if(action==='login'){
+          state.ticket=randomUUID()
+          pending=state
+          state.timer=setTimeout(()=>close(state).catch(()=>{}),180000)
+          state.timer.unref?.()
+          retain=true
+          return {authorize:url.href,ticket:state.ticket}
+        }
+        await bounded(openGithub(url.href),10000,signal)
       }
-      if(action==='finish'){
-        const step=await bounded(client.rpc.accounts.login.advance({flowId:state.flowId}),160000)
+      if(action==='finish'||action==='connect'){
+        signal?.throwIfAborted()
+        const step=await bounded(client.rpc.accounts.login.advance({flowId:state.flowId}),160000,signal)
         if(step.kind!=='completed'||step.result?.status!=='completed')throw Error()
         state.flowId=null
       }
@@ -85,7 +112,7 @@ export function createCopilot(factory=runtime){
         return {result:{models:available.filter(m=>m?.policy?.state!=='disabled'&&typeof m?.id==='string'&&
           /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,119}$/.test(m.id)).map(m=>m.id)}}
       }
-      if(action==='status'||action==='finish'){
+      if(action==='status'||action==='finish'||action==='connect'){
         const raw=await bounded(client.rpc.account.getQuota({}),6500).catch(()=>null)
         return {result:summarizeQuota(auth,raw)}
       }

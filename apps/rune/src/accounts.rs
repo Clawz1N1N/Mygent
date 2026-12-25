@@ -14,7 +14,7 @@ pub struct Accounts {
     pub pending: bool,
     #[serde(skip)]
     #[cfg(not(target_arch = "wasm32"))]
-    pub transfer: Option<Provider>,
+    transfer: Option<Plugin>,
     #[serde(skip)]
     #[cfg(not(target_arch = "wasm32"))]
     pub progress: String,
@@ -38,7 +38,15 @@ impl Accounts {
         if p == Provider::Api {
             return p.name().into();
         }
+        if let Some(id) = id.strip_prefix('@') {
+            return format!("Shared · {}", id.chars().take(6).collect::<String>());
+        }
         let key = format!("{}/{id}", p.name());
+        if id.is_empty()
+            && (cfg!(any(target_os = "android", target_os = "ios")) || p == Provider::PeerApi)
+        {
+            return "No shared model selected".into();
+        }
         let fallback = if id.is_empty() {
             "This computer".into()
         } else {
@@ -235,6 +243,9 @@ pub mod host {
         if !valid(id) || !valid(key) || key.is_empty() {
             return Err("Invalid account route".into());
         }
+        if cfg!(any(target_os = "android", target_os = "ios")) {
+            return Err("Choose a subscription shared by your paired desktop in Devices.".into());
+        }
         let link = link()?;
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .max_redirects(0)
@@ -274,6 +285,8 @@ pub mod host {
             id,
             if key.ends_with("-install") {
                 1800
+            } else if key == "copilot-connect" {
+                240
             } else if key.ends_with("login") {
                 190
             } else {
@@ -302,12 +315,17 @@ pub mod host {
         Ok(v)
     }
     pub fn label(v: &Value) -> Option<String> {
-        let s = v["displayName"].as_str()?.trim();
+        let s = v["displayName"]
+            .as_str()
+            .or_else(|| v["username"].as_str())?
+            .trim();
         (!s.is_empty() && s.len() <= 254 && !s.contains(char::is_control)).then(|| s.to_owned())
     }
     pub fn key(p: Provider, op: &str, id: &str) -> String {
         match p {
             Provider::Antigravity => format!("agy-{op}"),
+            Provider::Copilot if op == "login" => "copilot-connect".into(),
+            Provider::Copilot => format!("copilot-{op}"),
             Provider::Codex if op == "login" && !id.is_empty() => "profile-login".into(),
             _ => op.into(),
         }
@@ -316,7 +334,7 @@ pub mod host {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl State {
-    fn select_profile(&mut self, id: String) {
+    pub(crate) fn select_profile(&mut self, id: String) {
         self.accounts
             .selected
             .insert(self.provider.name().into(), id);
@@ -328,12 +346,16 @@ impl State {
     fn account_action(&mut self, create: bool) {
         if self.accounts.pending
             || self.accounts.transfer.is_some()
-            || self.provider == Provider::Api
+            || matches!(self.provider, Provider::Api | Provider::PeerApi)
+            || (create && self.provider == Provider::Copilot)
         {
             return;
         }
         let p = self.provider;
         let previous = self.accounts.id(p);
+        if !create {
+            self.revoke_profile(p, &previous);
+        }
         self.accounts.pending = true;
         self.accounts.notice = "Complete sign-in in the official provider window.".into();
         self.catalog.reset();
@@ -350,7 +372,9 @@ impl State {
                         .to_owned()
                 }
                 let mut r = host::call(&host::key(p, "login", &id), &id)?;
-                let expected = if p == Provider::Codex {
+                let expected = if p == Provider::Copilot {
+                    "copilot"
+                } else if p == Provider::Codex {
                     "chatgpt"
                 } else {
                     "antigravity"
@@ -393,6 +417,48 @@ pub fn panel(_: &State) -> El {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn panel(s: &State) -> El {
     let mut out = col().w_full().gap(6.);
+    if s.provider == Provider::Api
+        && cfg!(any(
+            target_os = "windows",
+            target_os = "macos",
+            target_os = "linux"
+        ))
+    {
+        let note = |v: String| {
+            text(v)
+                .wrap()
+                .font(type_::LABEL)
+                .color(tok::theme(s.dark).text_secondary)
+        };
+        out=out.child(note("Claude Code · Desktop companion. Use the Anthropic API below to chat in Mygent. Opening Claude Code starts its own session.".into()));
+        if !s.accounts.pending && s.accounts.transfer.is_none() {
+            out = out
+                .child(button(
+                    "install-claude",
+                    "Install Claude Code",
+                    false,
+                    s.dark,
+                    |s| s.install_plugin(Plugin::Claude),
+                ))
+                .child(button(
+                    "status-claude",
+                    "Check Claude Code login",
+                    false,
+                    s.dark,
+                    |s| s.claude_action(false),
+                ))
+                .child(button(
+                    "open-claude",
+                    "Open Claude Code",
+                    false,
+                    s.dark,
+                    |s| s.claude_action(true),
+                ));
+        }
+        if !s.accounts.notice.is_empty() {
+            out = out.child(note(s.accounts.notice.clone()))
+        }
+    }
     #[cfg(not(target_arch = "wasm32"))]
     if s.provider != Provider::Api {
         let p = s.provider;
@@ -404,6 +470,32 @@ pub fn panel(s: &State) -> El {
                 .font(type_::LABEL)
         };
         out = out.child(note(format!("Account · {}", s.accounts.name(p, &selected))));
+        out = out.child(devices::models::choices(s, Some(p)));
+        let mobile = cfg!(any(target_os = "android", target_os = "ios"));
+        if mobile || p == Provider::PeerApi || selected.starts_with('@') {
+            let available = s.devices.loans.client(&selected).is_some();
+            out=out.child(note(if available {
+                "This paired computer receives your text requests and runs the selected model. Manage access in Devices.".into()
+            }else{
+                "Sign in on a Mygent desktop. Pair in Devices, then share the selected model there. CLI credentials stay on the computer.".into()
+            })).child(button("shared-profiles","Devices & shared models",false,s.dark,|s|{
+                s.settings=false;
+                s.devices.open=true;
+            }));
+            if mobile || p == Provider::PeerApi {
+                return out;
+            }
+            return out.child(button(
+                "local-profiles",
+                "Use local account",
+                false,
+                s.dark,
+                |s| {
+                    s.select_profile(String::new());
+                    s.fetch_models()
+                },
+            ));
+        }
         let mut ids = vec![String::new()];
         ids.extend(s.accounts.available.clone());
         if !ids.contains(&selected) {
@@ -442,17 +534,18 @@ pub fn panel(s: &State) -> El {
                     State::install_provider,
                 ));
             }
-            out = out
-                .child(button("profile-add", "Add account", true, s.dark, |s| {
+            if p != Provider::Copilot {
+                out = out.child(button("profile-add", "Add account", true, s.dark, |s| {
                     s.account_action(true)
-                }))
-                .child(button(
-                    "profile-login",
-                    "Sign in to selected account",
-                    false,
-                    s.dark,
-                    |s| s.account_action(false),
-                ))
+                }));
+            }
+            out = out.child(button(
+                "profile-login",
+                "Sign in to selected account",
+                false,
+                s.dark,
+                |s| s.account_action(false),
+            ))
         }
         if !s.accounts.notice.is_empty() {
             out = out.child(note(s.accounts.notice.clone()))
@@ -481,6 +574,26 @@ mod tests {
                 "{key}: missing account label"
             );
         }
+    }
+    #[test]
+    fn provider_plugin_controls_use_distinct_routes() {
+        for (p, slug) in [
+            (Provider::Codex, "codex"),
+            (Provider::Antigravity, "agy"),
+            (Provider::Copilot, "copilot"),
+        ] {
+            assert_eq!(
+                operation(Plugin::Model(p), "install"),
+                format!("plugin-{slug}-install")
+            );
+        }
+        assert_eq!(operation(Plugin::Claude, "pause"), "plugin-claude-pause");
+        assert_eq!(host::key(Provider::Copilot, "login", ""), "copilot-connect");
+        let mut rt = app().headless_runtime((375., 812.), rune::Env::default());
+        rt.state.settings = true;
+        rt.state.provider = Provider::Copilot;
+        rt.frame(0.);
+        assert!(rt.find("profile-login").is_some() && rt.find("profile-add").is_none());
     }
     #[test]
     fn isolated_selection_and_restoration() {
@@ -516,23 +629,71 @@ mod tests {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn operation(p: Provider, action: &str) -> String {
+#[derive(Clone, Copy, PartialEq)]
+enum Plugin {
+    Model(Provider),
+    Claude,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Plugin {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Model(p) => p.name(),
+            Self::Claude => "Claude Code",
+        }
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn operation(p: Plugin, action: &str) -> String {
     format!(
         "plugin-{}-{action}",
-        if p == Provider::Codex { "codex" } else { "agy" }
+        match p {
+            Plugin::Model(Provider::Codex) => "codex",
+            Plugin::Model(Provider::Copilot) => "copilot",
+            Plugin::Model(Provider::Antigravity) => "agy",
+            Plugin::Claude => "claude",
+            _ => return String::new(),
+        }
     )
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl State {
+    fn claude_action(&mut self, open: bool) {
+        if self.accounts.pending || self.accounts.transfer.is_some() {
+            return;
+        }
+        self.accounts.pending = true;
+        self.accounts.notice = "Contacting Claude Code…".into();
+        let h = self.handle.clone();
+        std::thread::spawn(move || {
+            let reply = host::call(if open { "claude-open" } else { "claude-status" }, "");
+            h.update(move |s, _| {
+                s.accounts.pending = false;
+                s.accounts.notice = match reply {
+                    Ok(v) if open && v["result"]["opened"] == true => {
+                        "Claude Code opened separately.".into()
+                    }
+                    Ok(v) if v["result"]["loggedIn"] == true => format!(
+                        "Claude Code signed in · {}",
+                        v["result"]["plan"].as_str().unwrap_or("plan unavailable")
+                    ),
+                    Ok(_) => "Sign in through Claude Code.".into(),
+                    Err(e) => e,
+                };
+            })
+        });
+    }
     fn install_provider(&mut self) {
-        if self.provider == Provider::Api
+        self.install_plugin(Plugin::Model(self.provider))
+    }
+    fn install_plugin(&mut self, p: Plugin) {
+        if matches!(p, Plugin::Model(Provider::Api | Provider::PeerApi))
             || self.accounts.transfer.is_some()
             || self.accounts.pending
             || self.catalog.loading
         {
             return;
         }
-        let p = self.provider;
         self.accounts.transfer = Some(p);
         self.accounts.paused = false;
         self.accounts.progress = "Connecting…".into();

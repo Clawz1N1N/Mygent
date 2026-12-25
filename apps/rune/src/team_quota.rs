@@ -11,7 +11,7 @@ pub(super) struct Chain {
     gate: Gate,
 }
 
-fn failure(error: &str) -> Option<Failure> {
+pub(crate) fn failure(error: &str) -> Option<Failure> {
     match error {
         "Provider returned HTTP 402" => Some(Failure::Balance),
         "Provider returned HTTP 429" | "Subscription quota exhausted." => Some(Failure::Quota(300)),
@@ -66,8 +66,10 @@ fn pressure(status: &serde_json::Value, model: &str, now: u64) -> (f64, u64) {
 
 fn quota(route: &Route) -> (f64, u64) {
     #[cfg(not(target_arch = "wasm32"))]
-    if route.provider != Provider::Api {
-        let key = if route.provider == Provider::Codex {
+    if route.provider != Provider::Api && !route.profile.starts_with('@') {
+        let key = if route.provider == Provider::Copilot {
+            "copilot-status"
+        } else if route.provider == Provider::Codex {
             "status"
         } else {
             "agy-status"
@@ -131,6 +133,8 @@ impl Chain {
         loop {
             let mut wait = u64::MAX;
             let mut blocked = false;
+            #[cfg(not(target_arch = "wasm32"))]
+            let mut disconnected = false;
             // Prefer healthy routes, then spend the remaining allowance in
             // priority order if all other approved routes are unavailable.
             let mut candidates = 0..self.routes.len();
@@ -143,6 +147,13 @@ impl Chain {
                 let route = &self.routes[index].1;
                 if self.gate.cancelled() {
                     return Err("Quota wait cancelled.".into());
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                if route.profile.starts_with('@')
+                    && !route.peer.as_ref().is_some_and(|p| p.connected())
+                {
+                    disconnected = true;
+                    continue;
                 }
                 if let Some(ms) = self.gate.cooldown(route) {
                     wait = wait.min(ms);
@@ -208,6 +219,10 @@ impl Chain {
                 return result;
             }
             if !blocked {
+                #[cfg(not(target_arch = "wasm32"))]
+                if disconnected {
+                    return Err("Shared model disconnected. Select a live grant in Devices.".into());
+                }
                 return Err("Estimated input exceeds the entire configured token window. Raise its limit or reduce context.".into());
             }
             self.gate.wait(&self.lane, wait).await;
@@ -247,6 +262,25 @@ mod tests {
         );
         assert_eq!(failure("Provider returned HTTP 403"), None);
         assert_eq!(failure("Check your endpoint and connection."), None);
+    }
+
+    #[test]
+    fn revoked_shared_route_does_not_wait_for_balance() {
+        let route = Route {
+            provider: Provider::PeerApi,
+            profile: "@expired".into(),
+            peer: None,
+            model: "remote".into(),
+            effort: String::new(),
+            api_key: String::new(),
+            base: String::new(),
+        };
+        let chain = Chain::new(&route, &Pinned::default());
+        chain.gate.failed(&route, Failure::Balance);
+        let error = crate::library_net::blocking(chain.invoke(&[]))
+            .err()
+            .unwrap();
+        assert!(error.contains("disconnected"));
     }
 
     #[test]
@@ -300,6 +334,8 @@ mod tests {
             backup: true,
         };
         let pins = Pinned {
+            #[cfg(not(target_arch = "wasm32"))]
+            peers: Default::default(),
             members: vec![
                 (lead.clone(), String::new()),
                 (

@@ -1,8 +1,9 @@
 // Private Rune child. Advertise the port and session only on the inherited pipe.
 import { randomBytes } from 'node:crypto'
 import { homedir, tmpdir } from 'node:os'
-import { mkdir, mkdtemp, rmdir } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { rmdir } from 'node:fs/promises'
+import { join, resolve, dirname } from 'node:path'
+import { providerWorkspace } from './codex.mjs'
 import { profileStore } from '../apps/desktop/shell/profiles.mjs'
 import {existingCodex,existingAntigravity,manager} from '../apps/desktop/shell/packages.mjs'
 import {pathToFileURL} from 'node:url'
@@ -12,17 +13,9 @@ import { serve } from './subscriptions.mjs'
 // write to. Probe with an empty directory before either CLI sees a request.
 // Never retry a model call or move login files to repair a scratch path.
 export async function scratchRoot(current,home){
-  const probe=async dir=>rmdir(await mkdtemp(join(dir,'mygent-probe-')))
-  try{
-    await probe(current)
-    return current
-  }catch(error){
-    if(!['EPERM','EACCES','EROFS','ENOENT','ENOTDIR'].includes(error.code))throw error
-    const fallback=join(home,'.mygent','rune','scratch')
-    await mkdir(fallback,{recursive:true,mode:0o700})
-    await probe(fallback)
-    return fallback
-  }
+  const probe=await providerWorkspace('probe',current,home)
+  await rmdir(probe)
+  return dirname(probe)
 }
 
 export async function openHost(){
