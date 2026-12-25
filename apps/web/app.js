@@ -802,7 +802,7 @@ $("composer").onsubmit=async e=>{
         const note=title+' · '+(slot?'#'+slot:(uk?'Лідер':'Lead'))+' · '+author(from)+' → '+author(to)
         ;(reply.transfers??=[]).push(note)
         body.parentElement?.append(node('small',note,'routeNotice'))
-      },retryAfterTopUp);
+      },{onTopUp:retryAfterTopUp,onPhase:board.phase});
       const execute=isParallel?parallel:isTeam?team:isAgent?agent:automatic?coordinate:invoke;
       const reportExchange=item=>{
         if(suggest&&!item.to)item={...item,content:splitSuggestion(item.content)[0]};

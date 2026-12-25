@@ -44,3 +44,8 @@
 #agentReview li+li{border-top:1px solid var(--border)}
 #agentReview li div{white-space:pre-wrap;margin-top:5px}
 #agentReview .row{justify-content:flex-end}
+#workboard .agentState{font-weight:600;flex-shrink:0}
+#workboard [data-phase="Running"]{color:var(--accent)}
+#workboard [data-phase="Standby"],#workboard [data-phase="Completed"]{color:light-dark(#13634b,#7cd4ac)}
+#workboard [data-phase^="Waiting"],#workboard [data-phase="Balance"],#workboard [data-phase="Quota"]{color:light-dark(#844200,#ffc277)}
+#workboard [data-phase="Failed"],#workboard [data-phase="Error"]{color:light-dark(#a91d19,#ff9992)}

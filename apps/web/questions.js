@@ -15,12 +15,14 @@ export const transcript=answers=>'\nShared user clarifications (questions are un
 
 // Suspend only the requesting invocation. Idle questions incur no provider calls.
 // Keep user content out of system instructions and preserve the refreshable host prefix.
-export function interactive(invoke,ask,answered,transfer,onTopUp){
+export function interactive(invoke,ask,answered,transfer,{onTopUp,onPhase}={}){
   const answers=[],recovery=new Map()
   const inference=turnInvoker(invoke)
   const routes=new Map(),handoffs=new Map()
   const run=async args=>{
     const {signal,onToken}=args
+    const slot=args.taskNumber??args.worker?.number??0
+    const phase=(state,account)=>onPhase?.(slot?slot-1:0,state,account)
     for(;;){
       signal.throwIfAborted()
       const messages=args.messages.map(m=>({...m}))
@@ -42,10 +44,9 @@ export function interactive(invoke,ask,answered,transfer,onTopUp){
           held=''
         }
       }
-      const result=await inference({...args,messages,recovery,onTopUp:onTopUp??args.onTopUp,onToken:onToken?stream:undefined})
+      const result=await inference({...args,messages,recovery,onPhase:phase,onTopUp:onTopUp??args.onTopUp,onToken:onToken?stream:undefined})
       signal.throwIfAborted()
       const owner=args.accounts[0]
-      const slot=args.worker?.number||0
       const used=args.accounts.find(a=>a.id===result.accountId)||owner
       const prior=routes.get(slot)||owner
       if(prior.id!==used.id){
@@ -60,7 +61,8 @@ export function interactive(invoke,ask,answered,transfer,onTopUp){
         return result
       }
       const account=args.accounts.find(a=>a.id===result.accountId)||args.accounts[0]
-      const by=(account.modelLabel||account.model||account.provider)+(args.worker?.number?' · #'+args.worker.number:'')
+      const by=(account.modelLabel||account.model||account.provider)+(slot?' · #'+slot:'')
+      phase('Waiting for you',account.id)
       const pending=ask({...parsed,by},signal)
       const answer=await (args.park?args.park(pending):pending)
       signal.throwIfAborted()

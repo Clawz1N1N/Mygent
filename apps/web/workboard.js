@@ -65,6 +65,13 @@ export function initWorkboard(route,usage,idle){
     }catch(e){output.textContent=planning.signal.aborted?'Planning stopped.':e.message}
     finally{planning=null;draw()}
   }
+  const delays=new Map()
+  window.addEventListener('mygent:cooldown',({detail})=>{
+    if(!detail)delays.clear()
+    else if(detail.until)delays.set(detail.id,detail)
+    else delays.delete(detail.id)
+    if(running)schedule()
+  })
   function draw(){
     const all=profiles()
     toggle.dataset.running=String(running)
@@ -77,6 +84,8 @@ export function initWorkboard(route,usage,idle){
     const tabs=node('div',null,'jobTabs')
     for(const [i,j] of jobs.entries()){
       const tab=btn('Task '+(i+1)+(j.phase==='Running'?' ●':''),()=>{selected=i;draw()})
+      tab.dataset.phase=j.phase||'Queued'
+      tab.title=j.phase||'Queued'
       tab.setAttribute('aria-pressed',String(i===selected));tabs.append(tab)
     }
     if(!running&&!planning)tabs.append(btn('＋ Task',()=>{draft();jobs.push(job());selected=jobs.length-1;draw()}))
@@ -110,6 +119,15 @@ export function initWorkboard(route,usage,idle){
       change.disabled=!editable
       change.append(node('small',a?(a.modelLabel||a.model)+' · '+a.provider:'Unavailable'))
       const line=row(check,change);line.classList.add('agentRow')
+      if(running){
+        const hold=delays.get(step.id)
+        const delayed=hold?.model===a?.model&&hold?.until>Date.now()
+        const phase=delayed?({error:'Error',quota:'Quota',payment:'Balance'})[hold.kind]:
+          !step.enabled?'Disabled':step.id===item.active?item.phase:'Standby'
+        const badge=node('small',phase,'agentState')
+        badge.dataset.phase=phase
+        line.append(badge)
+      }
       if(editable){
         for(const d of [-1,1]){
           const move=btn(d<0?'↑':'↓',()=>{item.chain.splice(i+d,0,...item.chain.splice(i,1));draw()})
@@ -169,10 +187,18 @@ export function initWorkboard(route,usage,idle){
       draw();status()
       return records.splice(0)
     },
-    assign(index,account,goal){
+    assign(index,account,goal,backups=[]){
       if(!running)return
-      jobs[index]={goal,phase:'Running',active:account.id,chain:[{id:account.id,enabled:true}]}
+      jobs[index]={goal,phase:'Running',active:account.id,chain:[account,...backups].map(a=>({id:a.id,enabled:true}))}
       selected=index
+      schedule()
+    },
+    phase(i,phase,id){
+      const j=jobs[i]
+      if(!j||!running)return
+      if(id&&j.chain.some(s=>s.id===id))j.active=id
+      if(phase!=='Waiting for retry')j.detail=''
+      j.phase=phase
       schedule()
     },
     update(i,detail,phase){if(jobs[i]&&running){jobs[i].detail=detail;jobs[i].phase=phase;schedule()}},

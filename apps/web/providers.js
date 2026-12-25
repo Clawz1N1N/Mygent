@@ -450,8 +450,8 @@ export function setHistoryTransform(signal, transform) {
   else historyHooks.delete(signal);
 }
 
-export async function generate({accounts, worker, messages, recovery, park, image, media = [], mediaConfirmed = false, translation = false,
-  signal, onStatus, onToken, onUsage, onLimits, onRecovery, onTopUp}) {
+export async function generate({accounts, worker, taskNumber, messages, recovery, park, image, media = [], mediaConfirmed = false, translation = false,
+  signal, onStatus, onToken, onUsage, onLimits, onRecovery, onTopUp, onPhase}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Choose an enabled primary profile.');
   }
@@ -524,6 +524,7 @@ export async function generate({accounts, worker, messages, recovery, park, imag
     broadcast(until)
     try{
       onStatus?.(label+' · Paused until '+new Date(until).toLocaleTimeString('en-US')+' · The request will resume automatically.')
+      onPhase?.('Waiting for retry',account.id)
       while(until>Date.now())await waitForReset(Math.min(2147483647,until-Date.now()),signal)
     }finally{broadcast(0)}
   }
@@ -539,7 +540,8 @@ export async function generate({accounts, worker, messages, recovery, park, imag
           // No timer or inference while every route requires payment. Hand
           // only display metadata to the UI and re-arm only the chosen route.
           const rows=savedOrder.map(({label,provider,model,modelLabel})=>({label,provider,model,modelLabel}))
-          const selected=await suspend(onTopUp(rows,signal,worker?.number))
+          onPhase?.('Waiting for balance')
+          const selected=await suspend(onTopUp(rows,signal,taskNumber??worker?.number))
           signal.throwIfAborted()
           const account=Number.isInteger(selected)&&savedOrder[selected]
           if(!account)throw httpError(402)
@@ -574,6 +576,7 @@ export async function generate({accounts, worker, messages, recovery, park, imag
     blocked.delete(account)
     const label = presets.find(p => p.id === account.provider)?.label;
     account.onActive?.()
+    onPhase?.('Running',account.id)
     onStatus?.((index ? 'Fallback · ' : 'Request · ') + label);
     try {
       if(hint?.kind==='credit'&&hint.used>=100)throw httpError(402);

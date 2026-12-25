@@ -134,7 +134,7 @@ export async function coordinate({peers,accounts,messages,signal,onToken,onExcha
       job.index=++assigned
       job.agent='Agent '+(job.index+1)
       publish(lead,job.target,job.task,job.agent)
-      onAssignment(job.index,job.target,job.task)
+      onAssignment(job.index,job.target,job.task,job.backups)
       onWorker(job.index,'','Queued')
     }
     onWorker(0,tasks.length>1?tasks.length+' agents':tasks[0].target.model,resume?'Waiting':'Handed off')

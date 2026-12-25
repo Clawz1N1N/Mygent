@@ -38,7 +38,7 @@ export async function team({accounts,messages,roles,routes,goals,onWorker,teamFa
       if(other.fallback===true&&!candidates.some(a=>a.id===other.id))candidates.push(other)
     }
     compact(history,candidates)
-    const result=await invoke({accounts:candidates,messages:history,signal,onUsage,onLimits,onRecovery,
+    const result=await invoke({accounts:candidates,taskNumber:i+1,messages:history,signal,onUsage,onLimits,onRecovery,
       onStatus:status=>{onWorker?.(i,status,'Running');onStatus?.([stage,status].filter(Boolean).join(' · '))}})
     signal?.throwIfAborted()
     onWorker?.(i,stage,"Completed")

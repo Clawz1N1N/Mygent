@@ -100,6 +100,7 @@ test('Chat resumes the same provider exactly once after a reviewed answer',{skip
   await page.click('#send')
   await page.click('#questions button:text("B")').catch(async e=>{throw Error(await page.locator('#notice').textContent()+' '+e.message)})
   assert.equal(await page.evaluate(()=>requests.length),1)
+  await page.locator('#workboard .agentState[data-phase="Waiting for you"]').waitFor({state:'attached'})
   await page.click('#questions .primary')
   await page.locator('#feed .assistant .content:text("Complete.")').waitFor()
   const calls=await page.evaluate(()=>requests)
@@ -231,4 +232,21 @@ test('stop drains suspended agents and cancels ready work before returning',asyn
   resume.resolve()
   await assert.rejects(work,{name:'AbortError'})
   assert.deepEqual(stopped.sort(),[0,1])
+})
+
+test('sequential tasks show their own question without simulating parallel worker alerts',async()=>{
+  const {team}=await import('../apps/web/workflow.js')
+  const {signal,messages}=args()
+  const accounts=['a','b'].map(id=>({id,model:id,enabled:true}))
+  const waiting=[]
+  let calls=0
+  const invoke=interactive(async({accounts,worker,taskNumber})=>{
+    assert.equal(worker,undefined)
+    assert.equal(taskNumber,calls?2:1)
+    return {accountId:accounts[0].id,text:++calls===2?question:'ok'}
+  },async q=>{assert.equal(q.by,'b · #2');return 'A'},()=>{},undefined,
+    {onPhase:(i,state,id)=>waiting.push([i,state,id])})
+  await team({invoke,signal,messages,accounts,onStage(){}})
+  assert.deepEqual(waiting,[[1,'Waiting for you','b']])
+  assert.equal(calls,3)
 })

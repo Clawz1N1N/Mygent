@@ -66,6 +66,8 @@ test('Chat waits for top-up without polling, resumes once or stops on request',
   await page.fill('#prompt','continue this request')
   await page.click('#send')
   await retry.waitFor()
+  await page.locator('#workboard .jobTabs [data-phase="Waiting for balance"]').waitFor({state:'attached'})
+  await page.locator('#workboard .agentState[data-phase="Balance"]').waitFor({state:'attached'})
   assert.match(await retry.textContent(),/Test paid/)
   assert.equal(calls.length,1)
   await retry.click()
