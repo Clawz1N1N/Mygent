@@ -2,11 +2,13 @@
 
 > These packages are built for verification from the development branch. All previous public releases have been withdrawn.
 
-The Windows MSI and portable EXE, Linux tar.gz and AppImage, and macOS DMG include [Electron 45.8.1](https://github.com/electron/electron/releases/tag/v45.8.1). Packaging checks each archive against the SHA-256 for its architecture in [shell.rs](../apps/desktop/src/shell.rs). You can start these builds offline. Downloads of models, provider plugins and updates are separate. Flatpak uses the system browser.
+The default Windows workflow now targets the [Rune client](../apps/rune/README.md). Its new packaging path is awaiting installed-machine verification.
 
-Keep port 17347 available. To change the desktop data directory, set `MYGENT_DESKTOP_DATA` to an absolute private path. Protect this folder because it can contain saved browser sessions.
+The legacy Windows packages, Linux tar.gz and AppImage, and macOS DMG include [Electron 45.8.1](https://github.com/electron/electron/releases/tag/v45.8.1). Packaging checks each archive against the SHA-256 for its architecture in [shell.rs](../apps/desktop/src/shell.rs). You can start these builds offline. Downloads of models, provider plugins and updates are separate. Flatpak uses the system browser.
 
-## Update checks
+For legacy builds, keep port 17347 available. To change the desktop data directory, set `MYGENT_DESKTOP_DATA` to an absolute private path. Protect this folder because it can contain saved browser sessions.
+
+## Legacy desktop update checks
 
 At startup the packaged app reads metadata for the 50 most recent [GitHub releases](https://github.com/Clawz1N1N/Mygent/releases). It selects the highest newer stable version with one uploaded asset for this OS, architecture and package format, a valid size and SHA-256 digest. Drafts, prereleases and unrelated packages do not trigger reminders. The check sends no chat or account details. GitHub receives the network request. Offline or rate-limited checks leave the installed version unchanged.
 
@@ -27,11 +29,16 @@ For ChatGPT, choose **Private account** for a separate Codex home or **Use this 
 
 The loopback-only `mygent serve` command serves the web client without the desktop shell. Browser storage and desktop storage are separate. Export a backup before switching.
 
-Use [Desktop distribution](https://github.com/Clawz1N1N/Mygent/actions/workflows/distribution.yml) to create packages manually from a reviewed ref. The workflow builds the Rust host with the web assets checked into that ref. It only uploads GitHub Actions artifacts. Each downloaded artifact is a ZIP. Extract it first and confirm the commit and build result before installing.
+Use [Desktop distribution](https://github.com/Clawz1N1N/Mygent/actions/workflows/distribution.yml) to create packages manually from a reviewed ref. Choose `windows` or `all` for native Windows Rune. Select `windows-legacy` explicitly for the previous Windows host. It only uploads GitHub Actions artifacts. Each downloaded artifact is a ZIP. Extract it first and confirm the commit and build result before installing.
 
 ## Windows x64
 
-- **MSI** — Open the per-user wizard. Choose a writable folder (default `%LOCALAPPDATA%\Mygent`), review access and select Start menu and desktop shortcuts independently. The installer places Electron in the `runtime` subfolder. Keep it beside the launcher. Close Mygent before upgrading or uninstalling. Use the MSI for upgrades so Windows Installer can track the files.
+- **MSI** — Open the per-user wizard. Choose a writable folder (default `%LOCALAPPDATA%\Mygent`), review access and select Start menu and desktop shortcuts independently. The installer places the native GUI and private subscription modules in the `runtime` subfolder. Launch `Mygent.exe` from the main folder or a shortcut. Keep it beside the launcher. Close Mygent before upgrading or uninstalling. Use the MSI for upgrades so Windows Installer can track the files.
+- **Portable EXE** — The Windows host carries the same private modules and native GUI. It extracts them offline into a versioned folder under `~/.mygent/rune/portable`. It compares cached files against the embedded bytes on subsequent launches and refuses a modified cache. Account profiles live separately.
+- **Subscription startup** — Both variants start the service before opening the GUI and deliver the private session through a pipe. They do not require a global Node installation. The Windows build machine requires Node 26 x64 and Visual Studio C++ tools.
+
+### Legacy Windows packages
+
 - **Portable EXE** — Run the complete executable. It verifies and extracts its embedded archive with Windows tar when the runtime is missing from the local cache. The first launch needs disk space for extraction and can work offline. A bare Cargo build lacks the embedded archive. Supply `MYGENT_RUNTIME_ZIP` for development or package it with [windows-portable.mjs](../tools/windows-portable.mjs).
 - **Startup recovery** — Both unsigned packages built by the workflow include a fallback window. If Electron exits with `0x80000003`, Mygent starts the WebView2 host with its own tabbed browser. The Microsoft Edge WebView2 Runtime must be installed. Set `MYGENT_USE_WEBVIEW2=1` before launch to select that host explicitly. WebView2 and Electron use separate browser profiles. You may need to sign into websites again.
 

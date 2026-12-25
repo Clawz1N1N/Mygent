@@ -1,7 +1,8 @@
-# Run under PowerShell 7 on Windows after cargo build --release --locked -p mygent.
+# Run under PowerShell 7 on Windows with a verified native GUI as input.
 [CmdletBinding()]
 param(
     [string]$RuneBinary,
+    [string]$Portable,
     [string]$RuntimeZip = 'target/runtime6/win.zip',
     [string]$WixZip = 'target/wix5.zip',
     [string]$UiZip = 'target/wix5-ui.zip',
@@ -9,6 +10,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+if ($Portable -and !$RuneBinary) { throw 'Portable host requires a Rune GUI' }
 if (!$IsWindows) { throw 'The MSI build requires Windows' }
 
 function Get-VerifiedPackage($Path, $Uri, $Hash) {
@@ -90,7 +92,7 @@ try {
     $launcher = 'target/release/mygent.exe'
     if ($RuneBinary) {
         $launcher = Join-Path $stage 'mygent.exe'
-        & "$PSScriptRoot/rune-layout.ps1" -Binary $RuneBinary -Runtime $runtime -Launcher $launcher
+        & "$PSScriptRoot/rune-layout.ps1" -Binary $RuneBinary -Runtime $runtime -Launcher $launcher -Portable $Portable
     } else {
         Expand-Archive -LiteralPath $RuntimeZip -DestinationPath $runtime
         if (!(Test-Path -LiteralPath "$runtime/electron.exe")) { throw 'Missing desktop runtime' }

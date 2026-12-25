@@ -6,16 +6,18 @@ on:
         description: Desktop platform to package
         type: choice
         default: all
-        options: [all, windows, macos, linux]
+        options: [all, windows, windows-legacy, macos, linux]
 
 permissions:
   contents: read
 
 jobs:
   windows:
-    if: inputs.platform == 'all' || inputs.platform == 'windows'
+    if: inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == 'windows-legacy'
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 60
+    env:
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -23,7 +25,18 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 26
-      - name: Build offline portable application and interactive per-user MSI
+      - name: Build the Rune GUI and offline Windows hosts
+        if: inputs.platform != 'windows-legacy'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          rustup toolchain install 1.99.1 --profile minimal
+          if ($LASTEXITCODE) { throw 'Rune toolchain unavailable' }
+          cargo +1.99.1 build --release --locked --manifest-path apps/rune/Cargo.toml --bin mygent-rune
+          if ($LASTEXITCODE) { throw 'Rune build failed' }
+          ./tools/windows/build.ps1 -RuneBinary target/release/mygent-rune.exe -Output Mygent-windows-x64.msi -Portable Mygent-windows-x64.exe
+      - name: Build legacy desktop packages
+        if: inputs.platform == 'windows-legacy'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -37,8 +50,12 @@ jobs:
       - name: Exercise MSI on a clean GitHub-hosted Windows runner
         shell: pwsh
         env:
+          MYGENT_PLATFORM: ${{ inputs.platform }}
           MYGENT_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-        run: ./tools/windows/smoke-hosted.ps1 -Path Mygent-windows-x64.msi
+        run: |
+          $options = @{}
+          if ($env:MYGENT_PLATFORM -ne 'windows-legacy') { $options.RuneBinary = 'target/release/mygent-rune.exe' }
+          ./tools/windows/smoke-hosted.ps1 -Path Mygent-windows-x64.msi @options
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Mygent-windows-x64-portable

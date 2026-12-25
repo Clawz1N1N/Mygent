@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
 import {readFile,access,mkdtemp,writeFile,mkdir,rm} from 'node:fs/promises'
-import {join,resolve} from 'node:path'
+import {dirname,join,resolve} from 'node:path'
 import {tmpdir} from 'node:os'
 import {fileURLToPath} from 'node:url'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
-import {dirname} from 'node:path'
-import {startInstalled} from '../tools/windows/rune-entry.mjs'
+import {portableRoot,startInstalled} from '../tools/windows/rune-entry.mjs'
 import {runRune} from '../tools/start-rune.mjs'
 
 test('Windows entry locates one native GUI relative to the host, independent of working directory',async t=>{
@@ -18,6 +17,27 @@ test('Windows entry locates one native GUI relative to the host, independent of 
   await writeFile(join(modules,'rune-boot.cjs'),await readFile('tools/rune-boot.cjs'))
   await writeFile(join(modules,'start-rune.mjs'),'await Promise.resolve();export const runRune=(...args)=>args')
   assert.deepEqual(await startInstalled(join(root,'Mygent.exe')),[join(root,'runtime','mygent-rune.exe'),[]])
+})
+
+test('portable entry publishes complete versions atomically, checks cached files and ignores neighboring scripts',async t=>{
+  const home=await mkdtemp(join(tmpdir(),'Rune portable #'))
+  t.after(()=>rm(home,{recursive:true,force:true}))
+  const files=new Map([
+    ['mygent-rune.exe',Buffer.from('inert fixture')],
+    ['tools/rune-boot.cjs',await readFile('tools/rune-boot.cjs')],
+    ['tools/start-rune.mjs',Buffer.from('export const runRune=file=>file')]
+  ])
+  const unpack=()=>portableRoot(join(home,'portable'),[...files.keys()],name=>files.get(name))
+  await assert.rejects(portableRoot(home,['../neighbor'],()=>null),/Unexpected Rune asset/)
+  await assert.rejects(portableRoot(home,[],()=>null),/Incomplete Rune assets/)
+  const [first,other]=await Promise.all([unpack(),unpack()])
+  assert.equal(first,other)
+  assert.equal(await unpack(),first)
+  assert.equal(await startInstalled(join(home,'Mygent.exe'),first),join(first,'mygent-rune.exe'))
+  await writeFile(join(first,'tools','rune-boot.cjs'),'tampered')
+  await assert.rejects(unpack(),/Modified portable runtime/)
+  files.set('mygent-rune.exe',Buffer.from('new inert fixture'))
+  assert.notEqual(await unpack(),first)
 })
 
 test('every local launcher import is on the installer allowlist and no user data is staged',async()=>{

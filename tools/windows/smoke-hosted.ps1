@@ -1,6 +1,6 @@
 # Exercise the actual MSI on a disposable, GitHub-hosted Windows runner.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Path)
+param([Parameter(Mandatory)][string]$Path, [string]$RuneBinary)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 if (!$IsWindows -or $env:GITHUB_ACTIONS -ne 'true' -or $env:MYGENT_RUNNER_ENVIRONMENT -ne 'github-hosted') {
@@ -24,6 +24,13 @@ function Invoke-Installer([string]$Options) {
 }
 
 $shell = New-Object -ComObject WScript.Shell
+$members = @('runtime/electron.exe','runtime/resources.pak','runtime/locales/en-US.pak')
+$reference = 'target/release/mygent.exe'
+if ($RuneBinary) {
+    $reference = $RuneBinary
+    $members = @('runtime/mygent-rune.exe')
+    $members += Get-Content -Raw "$PSScriptRoot/rune-files.json" | ConvertFrom-Json | ForEach-Object { "runtime/$_" }
+}
 foreach ($choices in @('default','desktop','both','neither')) {
     $directory = Join-Path $env:RUNNER_TEMP "Mygent test $choices"
     $exe = Join-Path $directory 'mygent.exe'
@@ -34,10 +41,11 @@ foreach ($choices in @('default','desktop','both','neither')) {
     if ($wantDesktop) { $flags += ' MYGENT_DESKTOP=1' }
     Invoke-Installer "/i `"$msi`" INSTALLFOLDER=`"$directory`"$flags"
     try {
-        if ((Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash 'target/release/mygent.exe').Hash) {
-            throw 'The installed launcher differs from the verified build.'
+        $binary = if ($RuneBinary) { Join-Path $directory $members[0] } else { $exe }
+        if (!(Test-Path -LiteralPath $exe) -or (Get-FileHash -LiteralPath $binary).Hash -ne (Get-FileHash -LiteralPath $reference).Hash) {
+            throw 'The installed application differs from the verified build.'
         }
-        foreach ($member in 'runtime/electron.exe','runtime/resources.pak','runtime/locales/en-US.pak') {
+        foreach ($member in $members) {
             if (!(Test-Path -LiteralPath (Join-Path $directory $member))) { throw "Missing $member" }
         }
         foreach ($link in $menu, $desktop) {
@@ -48,7 +56,7 @@ foreach ($choices in @('default','desktop','both','neither')) {
     } finally {
         Invoke-Installer "/x `"$msi`""
     }
-    foreach ($item in $menu, $desktop, $exe, (Join-Path $directory 'runtime/electron.exe')) {
+    foreach ($item in $menu, $desktop, $exe, (Join-Path $directory $members[0])) {
         if (Test-Path -LiteralPath $item) { throw "Uninstall left $item behind." }
     }
     Write-Output "Verified per-user $choices shortcut choices, custom folder, runtime files and uninstall."
