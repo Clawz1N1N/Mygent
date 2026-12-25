@@ -40,7 +40,9 @@ public final class FrameService extends Service {
                     .setSmallIcon(android.R.drawable.ic_menu_camera)
                     .setContentTitle("Mygent · one screenshot").setOngoing(true).build();
             startForeground(2, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
-            Intent token = intent.getParcelableExtra("consent", Intent.class);
+            Object consent = android.os.Build.VERSION.SDK_INT >= 34
+                    ? intent.getParcelableExtra("consent", Intent.class) : intent.getParcelableExtra("consent");
+            if (!(consent instanceof Intent token)) throw new IllegalArgumentException("Missing projection consent");
             projection = getSystemService(MediaProjectionManager.class)
                     .getMediaProjection(Activity.RESULT_OK, token);
             projection.registerCallback(new MediaProjection.Callback() {

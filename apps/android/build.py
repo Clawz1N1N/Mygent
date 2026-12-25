@@ -146,6 +146,7 @@ def package(tmp, sdk):
     assets.mkdir()
     classes.mkdir()
     manifest, rune_jars, native = rune_inputs(tmp, os.environ.get("MYGENT_RUNE_ANDROID"))
+    minimum = ET.parse(manifest).find("uses-sdk").attrib["{http://schemas.android.com/apk/res/android}minSdkVersion"]
     jars = dependencies(tmp) + rune_jars
     annotations = dependency("annotation-1.3.0.jar",
         "https://dl.google.com/dl/android/maven2/androidx/annotation/annotation/1.3.0/annotation-1.3.0.jar",
@@ -177,7 +178,7 @@ def package(tmp, sdk):
         "-d", classes, *sorted((ROOT / "src").rglob("*.java")),
         *(sorted((ROOT / "rune").glob("*.java")) if native else []))
     run(jdk("java"), "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8",
-        "--min-api", "34", "--lib", android, "--output", tmp, *jars, *classes.rglob("*.class"))
+        "--min-api", minimum, "--lib", android, "--output", tmp, *jars, *classes.rglob("*.class"))
     with ZipFile(tmp / "base.apk", "a") as archive:
         for dex in sorted(tmp.glob("classes*.dex")):
             archive.write(dex, dex.name)

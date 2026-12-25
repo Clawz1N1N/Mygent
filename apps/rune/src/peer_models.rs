@@ -66,6 +66,12 @@ impl Answer {
         }
     }
 }
+// A short visual reference shared by both screens, never an authorization token.
+fn reference(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let [a, b, c, ..]: [u8; 32] = Sha256::digest(id.as_bytes()).into();
+    format!("{a:02x}{b:02x}{c:02x}")
+}
 fn nonce() -> Option<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).ok()?;
@@ -272,7 +278,19 @@ impl State {
         {
             return;
         }
-        let Some(id) = nonce() else { return };
+        let id = loop {
+            let Some(key) = nonce() else { return };
+            let tag = reference(&key);
+            if !self
+                .devices
+                .loans
+                .offered
+                .iter()
+                .any(|g| reference(&g.id) == tag)
+            {
+                break key;
+            }
+        };
         let offer = Packet::Offer {
             grant: id.clone(),
             provider,
@@ -360,8 +378,8 @@ impl State {
                 };
                 self.devices.loans.received.push(Arc::new(Link {
                     tx,
+                    local: format!("@{}{key}", reference(&grant)),
                     grant,
-                    local: format!("@{key}"),
                     provider,
                     model,
                     effort,
@@ -485,11 +503,11 @@ pub(crate) fn choices(s: &State, p: Option<Provider>) -> El {
         }
         let id = l.local.clone();
         let title = format!(
-            "Use {} · {} {} · {}",
+            "Use #{} · {} · {} {}",
+            &id[1..7],
             l.provider.name(),
             l.model,
-            l.effort,
-            &id[1..7]
+            l.effort
         );
         body = body.child(button(
             &format!("peer-model-{id}"),
@@ -541,7 +559,8 @@ pub(super) fn view(s: &State) -> El {
         body = body.child(button(
             &format!("revoke-{id}"),
             &format!(
-                "Stop sharing {} · {} {} · {} active",
+                "Stop sharing #{} · {} · {} {} · {} active",
+                reference(&id),
                 g.api
                     .as_ref()
                     .map(|(base, _)| api_label(base))
@@ -611,6 +630,9 @@ mod tests {
         }
         b.peer_event(event);
         let id = b.devices.loans.received.last().unwrap().local.clone();
+        let host_grant = &a.devices.loans.offered.last().unwrap().id;
+        assert_eq!(&id[1..7], reference(host_grant));
+        assert!(!id.contains(host_grant));
         b.use_shared(&id);
         assert_eq!(b.model.text, model);
         b.model = TextEdit::default();
@@ -893,6 +915,93 @@ mod tests {
         }
         for task in tasks {
             assert!(task.join().unwrap().unwrap().text.contains("PAIR_OK"));
+        }
+    }
+    #[test]
+    #[ignore = "Manual paired phone test. Requires a fresh invitation and explicit verification of the displayed code."]
+    fn live_phone_grant() {
+        use std::fs;
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("MYGENT_PHONE_REVIEW").expect("Manual test only"),
+        );
+        let mut a = app().headless_runtime_with_on_ready((960., 720.), rune::Env::default());
+        let (tx, rx) = link(tls::Start::Join(
+            fs::read_to_string(dir.join("invite.txt"))
+                .unwrap()
+                .trim()
+                .to_owned(),
+        ));
+        a.state.devices.tx = Some(tx);
+        a.state.devices.running = true;
+        for _ in 0..2 {
+            a.state.peer_event(
+                rx.recv_timeout(Duration::from_secs(20))
+                    .expect("phone handshake"),
+            )
+        }
+        assert!(a.state.devices.loans.supported && !a.state.devices.code.is_empty());
+        fs::write(dir.join("compare.txt"), &a.state.devices.code).unwrap();
+        let start = Instant::now();
+        while !fs::read_to_string(dir.join("verified.txt"))
+            .is_ok_and(|v| v.trim() == a.state.devices.code)
+        {
+            assert!(start.elapsed() < Duration::from_secs(160));
+            thread::sleep(Duration::from_millis(100));
+        }
+        a.state.devices.approved = true;
+        a.state.devices.send(Command::Confirm);
+        a.state.peer_event(
+            rx.recv_timeout(Duration::from_secs(75))
+                .expect("Confirm on phone"),
+        );
+        assert!(a.state.devices.paired());
+        let (provider, key) = match std::env::var("MYGENT_PHONE_PROVIDER").as_deref() {
+            Ok("antigravity") => (Provider::Antigravity, "agy-models"),
+            Ok("codex") => (Provider::Codex, "codex-models"),
+            _ => panic!("Specify codex or antigravity for this manual test"),
+        };
+        let data = accounts::host::call(key, "").unwrap();
+        let model = data["result"]["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|m| m.as_str())
+            .find(|m| allowed(provider, m, ""))
+            .unwrap();
+        a.state.provider = provider;
+        a.state.model = TextEdit::new(model);
+        a.state.offer_model();
+        assert_eq!(a.state.devices.loans.offered.len(), 1);
+        println!("Sharing one model");
+        let mut seen = false;
+        let start = Instant::now();
+        loop {
+            assert!(start.elapsed() < Duration::from_secs(300));
+            if let Ok(event) = rx.recv_timeout(Duration::from_millis(25)) {
+                if let Event::Received(ref bytes) = event
+                    && bytes.first() == Some(&TAG)
+                {
+                    let Packet::Ask { ref messages, .. } =
+                        serde_json::from_slice(&bytes[1..]).unwrap()
+                    else {
+                        panic!()
+                    };
+                    assert!(
+                        !seen
+                            && messages
+                                .iter()
+                                .any(|m| m.role == "user" && m.content.contains("PHONEOK"))
+                    );
+                    seen = true;
+                }
+                a.state.peer_event(event);
+            }
+            a.frame(start.elapsed().as_secs_f64());
+            assert!(a.state.devices.paired());
+            if seen && a.state.devices.loans.offered[0].running == 0 {
+                thread::sleep(Duration::from_secs(3));
+                break;
+            }
         }
     }
 }

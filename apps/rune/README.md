@@ -83,11 +83,11 @@ Open **Memory** in a conversation to save, inspect or forget a chat, project or 
 **Paired connection.** Use the native Rune client on each device. Desktop CLI plugins run on the computer. Keep both clients open and connected.
 
 1. On the computer, select ChatGPT, Antigravity or GitHub Copilot, install the verified plugin if needed, sign in and choose a model. You can also share a configured API model. Claude Code is a desktop companion for sign-in and status only. For Claude inference use the Anthropic API.
-2. In **Devices**, compare the verification codes on both screens and confirm each side. On the computer, choose **Share** for the selected model. Repeat to grant other models.
+2. In **Devices**, compare the verification codes on both screens and confirm each side. On the computer, choose **Share** for the selected model. Repeat to grant other models. Match the six characters after **#** on both devices to identify the same account and model without sharing an email address.
 3. On the phone, choose **Use** in **Devices**. You can assign different shared models to tasks. Text, history and instructions travel through the computer to its provider. Each request can spend that account’s balance or quota. The grant contains no API key, provider sign-in, local files or executable.
 4. **Stop sharing** revokes one grant. Disconnecting cancels access to all grants. Already submitted requests may finish and incur charges. Reconnect and share again to resume. Check the last response before retrying.
 
-The paired route requires a direct network path. Rune Web uses a different transport. Windows loopback tests exercise real Codex and Antigravity calls. Physical phone sessions and Copilot billing still need verification.
+The paired route requires a direct network path. Rune Web uses a different transport. Windows loopback tests exercise real Codex and Antigravity calls. Android 12 device tests used a Windows peer on the same LAN with real Codex and Antigravity accounts. Copilot billing still needs verification.
 
 ### Agent profiles and project guidance
 
@@ -101,7 +101,7 @@ Memory starts off for each conversation. When enabled, Mygent sends up to six no
 
 ## Platform coverage
 
-The web target supports the browser LanguageModel API and direct OpenAI-compatible requests. Native and web clients still have separate stores. The existing workspace remains available for additional providers, full web plugin management, file transfers and additional device controls. The Rune mobile hosts have source checks only. Their signing, linking and runtime behavior on phones still need verification.
+The web target supports the browser LanguageModel API and direct OpenAI-compatible requests. Native and web clients still have separate stores. The existing workspace remains available for additional providers, full web plugin management, file transfers and additional device controls. The Rune Android ARM64 APK has been exercised on an Infinix X6816D running Android 12. The iOS host and other Android devices still need physical verification.
 
 - The iOS workflow uses the [Rune project overlay](../ios/project-rune.yml) links a target-specific `libmygent_ui.a` from `MYGENT_RUNE_LIB_DIR` and enables `MYGENT_RUNE`. The retained Rune UIView is the root screen. Its menu opens [device tests](../../docs/ios-lab.md) with WebDriverAgent actions, reviewed sequences, stop and screenshot preview, runner diagnostics, the IPA library or the existing workspace. A separately signed WDA runner must be active on loopback. IPA handoff requires the receiving LiveContainer app. **Edit or copy shortcut** changes the launch target or creates a separate shortcut for a different data folder. It does not duplicate the IPA or the guest data.
 - Android host selection uses `MYGENT_RUNE_ANDROID`. The input directory contains `rune-android.jar` from the pinned Rune Kotlin sources, the corresponding `kotlin-stdlib.jar` and `arm64-v8a/libmygent_ui.so` or `x86_64/libmygent_ui.so`. The manifest keeps one launcher and private workspace and browser activities. **Device tests** opens the Android control panel for reviewed actions and short Freefall sequences using the test service. The Android workflow prepares both ABIs automatically. Direct calls to the standalone Android packaging script without the native input directory still select the previous workspace.
@@ -196,6 +196,11 @@ Messages, bookmark URLs, shared notes and script content may contain private tex
 - Rune web peers use the existing WebRTC implementation. Serve `mesh.js` and its dependencies alongside the page. Exchange the offer and reply privately. Temporary interruptions have a 15-second recovery window. Native TLS and WebRTC are separate transports. Firewalls and NAT may prevent a direct route.
 
 ## Android device tests
+
+The minimum SDK is 31. D8 and the NDK script read the minimum from the Android manifest. On Android 12, notifications use the existing system permission model. Newer accessibility operations are checked before use.
+
+For a manual end-to-end provider test, use a fresh chat on a test phone. Prepare an empty private scratch directory outside version control. Put the native invitation in `invite.txt` and set `MYGENT_PHONE_REVIEW` to its absolute path. Set `MYGENT_PHONE_PROVIDER` to `codex` or `antigravity`. The signed-in system profile on the computer will spend quota. From `apps/rune` run `cargo +1.99.1 test --locked --lib -- --ignored live_phone_grant --nocapture`. Compare the **entire** value in `compare.txt` with the phone screen before entering it into `verified.txt` and confirming on the phone. Choose the shared model and send `Reply only PHONEOK`. Verify the response on the phone. The test peer exits after the first request. Discard the temporary files.
+
 
 Both manually written and suggested sequences can return a summary to the originating chat draft. The return ticket is single-use. Failure categories and slowest-step timing help diagnose delays without sharing element IDs or screen text.
 

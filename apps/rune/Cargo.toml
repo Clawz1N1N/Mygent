@@ -29,9 +29,14 @@ rev = "9f010203077eaff33fc4ca4978aa95c0bf7f22d2"
 default-features = false
 features = [
     "desktop-shell", "accessibility", "embedded-fonts", "json", "metal-backend",
-    "partial-damage", "retained-paint", "text-edit", "uber-shaders",
+    "retained-paint", "text-edit", "uber-shaders",
     "wayland-csd-frame", "wayland-csd-title", "x11",
 ]
+
+# The Android IME resizes the visible viewport. Repaint the complete surface
+# after these transitions so previous chat rows cannot survive a stale blit.
+[target.'cfg(not(target_os="android"))'.dependencies]
+rune = {git="https://github.com/anomalyco/rune",rev="9f010203077eaff33fc4ca4978aa95c0bf7f22d2",default-features=false,features=["partial-damage"]}
 
 [target.'cfg(not(target_arch="wasm32"))'.dependencies]
 aws-lc-rs = {version="1.20.0",default-features=false}

@@ -1,5 +1,13 @@
 # Mygent on Android
 
+Android 12 or newer (API 31). The ARM64 Rune build runs on the Infinix HOT 12 Play NFC. For direct model sharing use **Model → ChatGPT, Antigravity or GitHub Copilot → Devices & shared models**. Both devices must verify the pairing code. [Rune device tests](../rune/README.md#android-device-tests).
+
+## Pair with a computer
+
+On the phone, tap **Chats → Devices → Create local network invitation**. The address is chosen using the local route. Select a manual address if the device uses a VPN or has several network adapters. Share the invitation privately. On the computer, open **Devices**, paste it and connect. Compare the entire verification code on both screens, then confirm each side. Pick a desktop model, choose **Share**, and select the matching **#** reference on the phone. The computer must remain connected.
+
+The Android 12 test covered two separate sessions with Codex and Antigravity, a direct OpenCode Go catalog request, Microsoft Learn MCP discovery, importing and removing a disabled skill, browser search and back navigation. The test actions screen reported its accessibility service was off. The test did not grant accessibility, root, or Shizuku access.
+
 ## Task notifications
 
 Turn on **Task notifications** in Mygent settings and grant the Android notification permission. Task alerts have their own switch. The **Background connection** switch governs the separate live device link. Neither switch enables the other.

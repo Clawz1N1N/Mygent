@@ -15,9 +15,15 @@ public final class RunService extends Service {
     private static RunService running;
     private int current;
 
+    private void promote(int number, Notification note) {
+        int type = android.os.Build.VERSION.SDK_INT >= 34
+                ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : ServiceInfo.FOREGROUND_SERVICE_TYPE_NONE;
+        startForeground(number, note, type);
+    }
+
     static boolean handoff(int from, int to, Notification note) {
         if (running == null || running.current != from) return false;
-        running.startForeground(to, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+        running.promote(to, note);
         running.current = to;
         return true;
     }
@@ -31,7 +37,7 @@ public final class RunService extends Service {
             try {
                 Notification note = owner.runAlerts.foregroundNotification(number);
                 if (note != null) {
-                    startForeground(number, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                    promote(number, note);
                     current = number;
                     running = this;
                     return START_NOT_STICKY;

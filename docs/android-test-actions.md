@@ -1,6 +1,6 @@
 # Android test actions
 
-In the Android 14+ application, open **Devices → Android → Computer Use → Test a debug app**. This optional developer feature uses Android's [AccessibilityService](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) and [AccessibilityNodeInfo](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo) interfaces. It is intended for your own debug builds with ordinary Android resource IDs. A browser, iOS client or paired peer cannot invoke this native test panel.
+In the Android 12+ Rune app, open **Chats → Device tests**. In the web workspace, use **Devices → Android → Computer Use → Test a debug app**. This optional developer feature uses Android's [AccessibilityService](https://developer.android.com/reference/android/accessibilityservice/AccessibilityService) and [AccessibilityNodeInfo](https://developer.android.com/reference/android/view/accessibility/AccessibilityNodeInfo) interfaces. It is intended for your own debug builds with ordinary Android resource IDs. A browser, iOS client or paired peer cannot invoke this native test panel.
 
 ## Verify an action
 

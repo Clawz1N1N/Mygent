@@ -23,6 +23,7 @@ try {
      device(raw) {
        const {op,connected}=JSON.parse(raw)
        window.recordCommand(op==='links' ? [op,connected] : op)
+       if(op==='updateInfo')return JSON.stringify({current:'0.6.0'})
        if(['enablePeers','disablePeers','links'].includes(op)){
          if(op==='links')count=connected
          else enabled=op==='enablePeers'
@@ -38,6 +39,10 @@ try {
  const origin="https://appassets.androidplatform.net"
  await page.route("**/*",async route=>{
    const url = new URL(route.request().url())
+   if(url.href==='https://api.github.com/repos/Clawz1N1N/Mygent/releases?per_page=50'){
+     assert.equal(route.request().method(),'GET')
+     return route.fulfill({status:200,json:[],headers:{'Access-Control-Allow-Origin':origin}})
+   }
    const path=url.pathname.slice(1)
    if(url.origin!==origin||!Object.hasOwn(assets,path)){issues.push(url.href);return route.abort()}
    const type={js:'text/javascript',css:'text/css',wasm:'application/wasm',html:'text/html',json:'application/json',svg:'image/svg+xml',webmanifest:'application/manifest+json'}[path.split('.').at(-1)]
@@ -58,7 +63,7 @@ try {
  await panel.getByRole('button',{name:'Take screenshot'}).click()
  await panel.getByRole('textbox',{name:/Text to share via the system/}).fill('Привіт')
  await panel.getByRole('button',{name:'Share…'}).click()
- assert.deepEqual(commands.filter(x=>x!=='probe'),['service','capture','share'])
+ assert.deepEqual(commands.filter(x=>x!=='probe'),['updateInfo','service','capture','share'])
  await panel.getByRole('button',{name:'Enable in background'}).click()
  await panel.getByText(/waiting for a live connection/).waitFor()
  await panel.getByRole('button',{name:'Battery settings'}).click()
@@ -85,7 +90,7 @@ try {
  await page.clock.fastForward(91_000)
  await panel.getByRole('button',{name:'Turn off'}).click()
  await panel.getByRole('button',{name:'Enable in background'}).waitFor()
- assert.deepEqual(commands.filter(x=>x!=='probe').slice(3),[
+ assert.deepEqual(commands.filter(x=>x!=='probe').slice(4),[
    'enablePeers','battery',['links',1],['links',1],['links',1],'enablePeers',['links',0],'disablePeers'])
  // The signed assets must treat remote task descriptions as text, preserve
  // session IDs on cancellation, and route native Stop to a single local task.

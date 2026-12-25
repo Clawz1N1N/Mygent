@@ -142,7 +142,7 @@ public final class RuneBrowser extends Activity {
                 if (safe(v.getUrl())) origin.setText(Uri.parse(v.getUrl()).getAuthority());
             }
         });
-        action(row, "Back", () -> { if (web.canGoBack()) web.goBack(); else finish(); });
+        action(row, "Back", this::back);
         action(row, "Next", () -> { if (web.canGoForward()) web.goForward(); });
         action(row, "Reload", web::reload);
         action(row, "Find", () -> {
@@ -167,14 +167,27 @@ public final class RuneBrowser extends Activity {
         addSearch(root);
         root.addView(web, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
-        getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
-                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
-                    if (findBar.getVisibility() == View.VISIBLE) dismissFind();
-                    else if (web.canGoBack()) web.goBack();
-                    else finish();
-                });
+        if (android.os.Build.VERSION.SDK_INT >= 33) Api33.register(this);
         if (state == null || web.restoreState(state) == null) web.loadUrl(start);
         else if (safe(web.getUrl())) origin.setText(Uri.parse(web.getUrl()).getAuthority());
+    }
+
+    private void back() {
+        if (findBar != null && findBar.getVisibility() == View.VISIBLE) dismissFind();
+        else if (web != null && web.canGoBack()) web.goBack();
+        else finish();
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override public void onBackPressed() { back(); }
+
+    // Keep the callback interface out of the class loaded on Android 12.
+    @android.annotation.TargetApi(33)
+    private static final class Api33 {
+        static void register(RuneBrowser activity) {
+            activity.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, activity::back);
+        }
     }
 
     @Override protected void onPause() {

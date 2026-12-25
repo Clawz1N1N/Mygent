@@ -438,6 +438,7 @@ pub fn view(s: &State) -> El {
     let label = |v: &str| text(v.to_owned()).wrap().color(t.text);
     let input = |v: &TextEdit, key: &str, hint: &str| {
         text_input(v, type_::BODY)
+            .single_line()
             .key(key.to_owned())
             .placeholder(hint.to_owned(), t.text_secondary)
             .label(hint.to_owned())
@@ -464,9 +465,6 @@ pub fn view(s: &State) -> El {
             "Your saved name is shared after both devices confirm the pairing code.",
         ))
         .child(label(&d.status));
-    if !d.running {
-        content = content.child(migration::view(s))
-    }
     if d.ready {
         let peer = if !d.names {
             "Chat transfer only"
@@ -480,10 +478,34 @@ pub fn view(s: &State) -> El {
     if !d.running && d.incoming.is_empty() {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            content=content.child(label("Pair two Rune devices with a direct network route. Enter a local IP and port, or paste a trusted invitation. Invitations expire in five minutes. Updated native peers automatically reconnect for up to five minutes after a network interruption. Keep both apps open. Disconnect to forget the paired device and stop synchronization."))
- .child(input(&d.address,"bind-address","Local IP and port · 192.168.1.2:0").on_edit(|s:&mut State|&mut s.devices.address))
- .child(button("invite","Create invitation",false,s.dark,|s|s.start_link(false)))
- .child(input(&d.input,"invite-input","Invitation").on_edit(|s:&mut State|&mut s.devices.input));
+            content = content
+                .child(button(
+                    "invite-local",
+                    "Create local network invitation",
+                    true,
+                    s.dark,
+                    |s| {
+                        // Determine the outbound interface without sending a packet.
+                        let address = std::net::UdpSocket::bind("0.0.0.0:0").and_then(|socket| {
+                            socket.connect("192.0.2.1:9")?;
+                            socket.local_addr()
+                        });
+                        if let Ok(std::net::SocketAddr::V4(local)) = address
+                            && local.ip().is_private()
+                        {
+                            s.devices.address = TextEdit::new(&format!("{}:0", local.ip()));
+                            s.start_link(false);
+                        } else {
+                            s.devices.status =
+                                "No private IPv4 route found. Enter the local address manually."
+                                    .into();
+                        }
+                    },
+                ))
+                .child(
+                    input(&d.input, "invite-input", "Paste a trusted invitation")
+                        .on_edit(|s: &mut State| &mut s.devices.input),
+                );
             if let Some(dest) = tls::address(&d.input.text) {
                 content = content.child(button(
                     "invite-join",
@@ -493,6 +515,9 @@ pub fn view(s: &State) -> El {
                     |s| s.start_link(true),
                 ))
             }
+            content=content.child(label("Keep both apps open. Invitations expire in five minutes. Compare the code on both devices before connecting."))
+                .child(input(&d.address,"bind-address","Manual IP and port · 192.168.1.2:0").on_edit(|s:&mut State|&mut s.devices.address))
+                .child(button("invite","Use manual address",false,s.dark,|s|s.start_link(false)));
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -503,6 +528,27 @@ pub fn view(s: &State) -> El {
         }
     }
     if !d.offer.text.is_empty() {
+        content = content.child(
+            el().key("copy-invitation")
+                .role("button")
+                .label("Copy invitation")
+                .focusable(true)
+                .h(40.)
+                .w_full()
+                .center()
+                .radius(10.)
+                .fill(t.card)
+                .child(text("Copy invitation").font(type_::BODY).color(t.text))
+                .on_press(|s: &mut State, tx: &mut rune::Tx| {
+                    if !s.devices.offer.text.is_empty() {
+                        tx.copy(s.devices.offer.text.clone())
+                    }
+                }),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(address) = tls::address(&d.offer.text) {
+            content = content.child(label(&format!("Listening on {address}")));
+        }
         content = content.child(
             input(&d.offer, "invite-code", "Your code · select and copy")
                 .on_edit(|s: &mut State| &mut s.devices.offer),
@@ -593,6 +639,8 @@ pub fn view(s: &State) -> El {
         content = content.child(button("end-link", "Disconnect", false, s.dark, |s| {
             s.devices.end()
         }))
+    } else {
+        content = content.child(migration::view(s));
     }
     col()
         .key("device-panel")

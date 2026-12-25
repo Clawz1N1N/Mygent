@@ -37,13 +37,14 @@ case "${1:-}" in
     : "${ANDROID_HOME:?Android SDK required}" "${ANDROID_NDK_HOME:?Android NDK required}" "${MYGENT_RUNE_ANDROID:?Missing output path}"
     out=$MYGENT_RUNE_ANDROID
     install_targets aarch64-linux-android x86_64-linux-android
+    minimum=$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("apps/android/AndroidManifest.xml").find("uses-sdk").attrib["{http://schemas.android.com/apk/res/android}minSdkVersion"])')
     bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
     for arch in aarch64 x86_64; do
       abi=x86_64
       if [[ $arch == aarch64 ]]; then abi=arm64-v8a; fi
       target="$arch-linux-android"
       prefix="${arch}_linux_android"
-      cc="$bin/${target}34-clang"
+      cc="$bin/${target}${minimum}-clang"
       export "CC_$prefix=$cc" "CXX_$prefix=$cc++" "AR_$prefix=$bin/llvm-ar"
       export "CARGO_TARGET_${prefix^^}_LINKER=$cc"
       compile_ui "$target"

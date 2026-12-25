@@ -98,8 +98,7 @@ final class DocumentFolders {
         if (item == null || item.folder) throw new IOException();
         try (InputStream in = resolver.openInputStream(item.uri)) {
             if (in == null) throw new IOException();
-            byte[] data = in.readNBytes(MAX + 1);
-            if (data.length > MAX) throw new IOException();
+            byte[] data = BoundedInput.read(in, MAX);
             String result = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
             if (result.indexOf(0) >= 0) throw new IOException();
             return result;

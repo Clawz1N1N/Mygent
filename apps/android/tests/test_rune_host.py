@@ -48,7 +48,8 @@ class Host(TestCase):
                 var errors = new DiagnosticCollector<JavaFileObject>();
                 try (var files = compiler.getStandardFileManager(errors, null, null)) {
                     var units = files.getJavaFileObjects("src/local/mygent/app/FreefallPlan.java",
-                        "src/local/mygent/app/TestActionService.java", "rune/RuneTests.java");
+                        "src/local/mygent/app/TestActionService.java", "rune/RuneTests.java",
+                        "rune/RuneBrowser.java", "rune/RuneRoute.java");
                     var options = List.of("-proc:none", "-sourcepath", "src", "--release", "17",
                         "-encoding", "UTF-8", "-classpath", CLASSPATH);
                     var task = (JavacTask) compiler.getTask(null, files, errors, options, null, units);
@@ -101,6 +102,30 @@ class Host(TestCase):
                                 text=True, capture_output=True, timeout=30, check=True)
         self.assertIn("ROUTES_OK", result.stdout, result.stderr + result.stdout)
 
+    @skipUnless(shutil.which("jshell"), "Requires JDK 17 or later")
+    def test_android12_stream_bounds(self):
+        code = (android / "src/local/mygent/app/BoundedInput.java").read_text(encoding="utf8")
+        checks = """
+        void verify() throws IOException {
+            for (int n : List.of(0, 1, 8192, 8193)) {
+                var bytes = new byte[n];
+                if (BoundedInput.read(new ByteArrayInputStream(bytes), n).length != n) throw new AssertionError();
+                if (BoundedInput.read(new ByteArrayInputStream(bytes), n+1).length != n) throw new AssertionError();
+                try {
+                    BoundedInput.read(new ByteArrayInputStream(new byte[n+1]), n);
+                    throw new AssertionError();
+                } catch (IOException expected) {}
+            }
+            System.out.println("BOUNDS_OK");
+        }
+        verify();
+        /exit
+        """
+        result = subprocess.run([shutil.which("jshell"), "-s", "-"],
+                                input=code.replace("package local.mygent.app;", "") + checks,
+                                text=True, capture_output=True, timeout=30, check=True)
+        self.assertIn("BOUNDS_OK", result.stdout, result.stderr + result.stdout)
+
     def test_default_manifest_unchanged(self):
         self.assertEqual(inputs(None, None), (android / "AndroidManifest.xml", [], {}))
 
@@ -122,6 +147,9 @@ class Host(TestCase):
             manifest, jars, libs = inputs(root, root)
             self.assertEqual(list(libs), ["lib/arm64-v8a/libmygent_ui.so"])
             self.assertEqual(len(jars), 2)
+            sdk = parse(manifest).find("uses-sdk")
+            self.assertEqual(sdk.get(ns+"minSdkVersion"), "31")
+            self.assertEqual(sdk.get(ns+"targetSdkVersion"), "36")
             app = parse(manifest).find("application")
             providers = {p.get(ns+"name"): p for p in app.findall("provider")}
             for service in ("Share", "Clipboard"):

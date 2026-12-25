@@ -290,7 +290,7 @@ public final class MainActivity extends Activity {
 
     private void requestRunAlerts() {
         if (!visibleForRun() || !localRunPage() || pendingRunPermission) return;
-        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             runPermissionResult(true);
         } else {
@@ -313,7 +313,7 @@ public final class MainActivity extends Activity {
     }
 
     private void enablePeers() {
-        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, NOTIFICATIONS);
         } else {
@@ -507,8 +507,7 @@ public final class MainActivity extends Activity {
                     case "probe" -> result = probe();
                     case "updateInfo" -> {
                         try {
-                            result.put("current", getPackageManager().getPackageInfo(getPackageName(),
-                                    android.content.pm.PackageManager.PackageInfoFlags.of(0)).versionName);
+                            result.put("current", getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
                         } catch (android.content.pm.PackageManager.NameNotFoundException invalid) {
                             throw new JSONException("version unavailable");
                         }

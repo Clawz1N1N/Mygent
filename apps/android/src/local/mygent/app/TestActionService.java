@@ -183,7 +183,7 @@ public final class TestActionService extends AccessibilityService {
         PackageManager pm = owner.getPackageManager();
         Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
         TreeSet<String> candidates = new TreeSet<>();
-        for (ResolveInfo ri : pm.queryIntentActivities(launcher, PackageManager.ResolveInfoFlags.of(0))) {
+        for (ResolveInfo ri : pm.queryIntentActivities(launcher, 0)) {
             if (ri.activityInfo != null && ri.activityInfo.exported && eligible(ri.activityInfo.applicationInfo, owner))
                 candidates.add(ri.activityInfo.packageName);
         }
@@ -333,7 +333,9 @@ public final class TestActionService extends AccessibilityService {
     // A list can replace a child at identical coordinates. Check Android's
     // source identity as well as optional adapter-provided unique item IDs.
     private int revision(AccessibilityNodeInfo node) {
-        if (settlingNode == null || !node.equals(settlingNode) || !java.util.Objects.equals(node.getUniqueId(), settlingNode.getUniqueId())) {
+        if (settlingNode == null || !node.equals(settlingNode) ||
+                (android.os.Build.VERSION.SDK_INT >= 33 &&
+                        !java.util.Objects.equals(node.getUniqueId(), settlingNode.getUniqueId()))) {
             settlingNode = node;
             nodeRevision++;
         }
@@ -466,7 +468,8 @@ public final class TestActionService extends AccessibilityService {
         boolean reveal = plan != null && "showOnScreen".equals(operation) && !plan.requiresRecheck();
         if (!node.refresh() || (!node.isVisibleToUser() && !reveal)) return unavailable(FreefallPlan.UNAVAILABLE);
         if (!target.equals(node.getPackageName()) || !resource.equals(node.getViewIdResourceName()) ||
-                node.getWindowId() != root.getWindowId() || node.isPassword() || node.isAccessibilityDataSensitive()) {
+                node.getWindowId() != root.getWindowId() || node.isPassword() ||
+                (android.os.Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())) {
             if (plan != null) throw new IllegalStateException();
             return false;
         }

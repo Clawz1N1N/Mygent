@@ -1390,6 +1390,8 @@ pub(crate) fn capsule(s: &State) -> El {
     };
     let status = if s.blocked(s.active, p, &route.profile) {
         "Disabled".into()
+    } else if p != Provider::Api && !s.helper_available(s.active, p) {
+        "Disconnected".into()
     } else if let Some(v) = super::budget::route_status(&s.budgets, &route) {
         v
     } else if p == Provider::Api && model.is_empty() {

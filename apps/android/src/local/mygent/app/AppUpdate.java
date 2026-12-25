@@ -23,8 +23,8 @@ final class AppUpdate {
     private final MainActivity host;
     private AlertDialog dialog;
     private volatile int generation;
-    private static final PackageManager.PackageInfoFlags FLAGS =
-            PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES);
+    // The int overload also returns signingInfo on Android 12.
+    private static final int FLAGS = PackageManager.GET_SIGNING_CERTIFICATES;
 
     AppUpdate(MainActivity host) { this.host = host; }
 
@@ -81,8 +81,7 @@ final class AppUpdate {
                     }
                     if (c.getResponseCode() != 200) throw new IOException();
                     try (InputStream stream = c.getInputStream()) {
-                        byte[] data = stream.readNBytes(1048577);
-                        if (data.length > 1048576) throw new IOException();
+                        byte[] data = BoundedInput.read(stream, 1048576);
                         release = new JSONObject(new String(data, StandardCharsets.UTF_8));
                     }
                 } finally { c.disconnect(); }
