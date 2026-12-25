@@ -19,6 +19,10 @@
 @keyframes modelAppear {from{opacity:0;transform:translateY(6px)}}
 
 #questions {max-height:34dvh;overflow:auto;overscroll-behavior:contain}
+#topUps:empty {display:none}
+#topUps {max-height:24dvh;overflow:auto;overscroll-behavior:contain}
+.topUp p {margin:4px 0}
+.topUp button {padding:6px 10px;white-space:normal;overflow-wrap:anywhere;max-width:100%}
 #questions form,.clarification {padding:12px;background:var(--card);border:1px solid var(--border);border-radius:14px;margin:5px 0;overflow-wrap:anywhere}
 #questions form {display:grid;gap:7px;grid-template-columns:minmax(0,1fr)}
 #questions form p {margin:0;white-space:pre-wrap}

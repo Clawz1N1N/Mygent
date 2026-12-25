@@ -1,0 +1,4 @@
+# Use the account host as the parent for Windows desktop development.
+# Deliberately local to the Rune crate. Never export a runner to the workspace.
+[target.'cfg(target_os = "windows")']
+runner = ["node", "../../tools/rune-runner.mjs"]

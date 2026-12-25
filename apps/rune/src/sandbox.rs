@@ -265,7 +265,9 @@ impl Vm {
             smol |= function == "_MgTool";
             setup.push_str(&format!("_mg_install(\"{path}\",\"{name}\",{function})\n"));
         }
-        let decorated = claude || !setup.is_empty();
+        let hermes = hermes_tool(src);
+        let haystack = setup.contains("_mg_hay_");
+        let decorated = claude || !setup.is_empty() || hermes;
         let code = if decorated {
             let mut code = adapter("pythonAdapter").to_owned();
             if agent {
@@ -277,7 +279,13 @@ impl Vm {
             if functions {
                 code.push_str(adapter("pythonFunctionAdapter"))
             }
-            if setup.contains("_mg_hay_") {
+            if hermes || haystack {
+                code.push_str(adapter("schemaToolAdapter"))
+            }
+            if hermes {
+                code.push_str(adapter("hermesAdapter"))
+            }
+            if haystack {
                 code.push_str(adapter("haystackAdapter"))
             }
             if !setup.is_empty() {
@@ -286,6 +294,9 @@ impl Vm {
             }
             code.push_str("\n__name__='mygent_tool'\n");
             code.push_str(src);
+            if hermes {
+                code.push_str("\nregister(_MgHermes())\n")
+            }
             if smol {
                 code.push_str(adapter("smolClassAdapter"))
             }
@@ -627,6 +638,10 @@ impl Vm {
         self.string(value, word(self.memory, &self.store, size as usize)?)
     }
 }
+fn hermes_tool(src: &str) -> bool {
+    src.contains(".register_tool(") && src.lines().any(|line| line.starts_with("def register("))
+}
+
 // Resolve the same named raw snippets imported by the browser worker.
 fn adapter(name: &str) -> &'static str {
     include_str!("../../web/plugin-adapter.js")
@@ -717,7 +732,7 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
-        "py" if src.contains("haystack.tools") => 45_000_000,
+        "py" if src.contains("haystack.tools") || hermes_tool(src) => 45_000_000,
         "py" if src.contains("langchain_core.tools") || src.contains("autogen_core.tools") => {
             40_000_000
         }
@@ -826,6 +841,26 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hermes_registration() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../tests/rune-script-cases.json")).unwrap();
+        let source = cases.iter().find(|c| c["file"] == "hermes.py").unwrap()["source"]
+            .as_str()
+            .unwrap();
+        let call = |code: &str| {
+            execute(
+                "py",
+                code.as_bytes(),
+                r#"{"name":"twice","arguments":{"n":21}}"#,
+                false,
+            )
+        };
+        assert!(execute("py", source.as_bytes(), "", true).is_ok());
+        assert_eq!(call(source).unwrap(), "42");
+        assert!(call(&source.replace("is_async=True", "override=True")).is_err());
+        assert!(call(&format!("{source}\n    ctx.register_hook('on_call',twice)")).is_err());
+    }
     #[test]
     fn wasm_v1() {
         let bytes = include_bytes!("../../../examples/upper.wasm");

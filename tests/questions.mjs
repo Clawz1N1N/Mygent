@@ -125,3 +125,110 @@ test('a pending question releases the shared local model until its answer arrive
   await one
   assert.deepEqual(seen,[1,2,1])
 })
+
+test('waiting workers release their slots and resume under the same concurrency budget',{timeout:4000},async()=>{
+  const {runAgents}=await import('../apps/web/agent-queue.js')
+  const limit=(globalThis.navigator?.hardwareConcurrency||1)+1
+  const jobs=Array.from({length:limit*2+1},(_,i)=>i)
+  const {signal}=new AbortController()
+  const pending=[],done=Promise.withResolvers()
+  let active=0,peak=0
+  const invoke=interactive(async({worker,messages})=>{
+    const index=worker.number-1
+    if(!messages.at(-1).content.includes('"answer":')&&index!==jobs.length-1)return {accountId:'a',text:question}
+    if(index===jobs.length-1)done.resolve()
+    peak=Math.max(peak,++active)
+    await new Promise(resolve=>setImmediate(resolve))
+    active--
+    return {accountId:'a',text:String(index)}
+  },()=>new Promise(resolve=>pending.push(resolve)),()=>{})
+  const all=runAgents(jobs,signal,async(_,i,park)=>(await invoke({...args(),signal,park,worker:{number:i+1}})).text)
+  await done.promise
+  assert.equal(pending.length,jobs.length-1)
+  pending.reverse().forEach(resolve=>resolve('A'))
+  assert.deepEqual((await all).map(r=>r.value),jobs.map(String))
+  assert.equal(peak,limit)
+})
+
+test('subscription bridges preserve question and answer boundaries for leads and workers',async t=>{
+  for(const path of ['codex','agy-chat']){
+    for(const lead of [true,false]){
+      const records=[]
+      function capture({system,prompt}){
+        const [guide,body]=prompt.split('\n')
+        records.push({system,guide,body:JSON.parse(body)})
+        return records.length===1?question:'resumed'
+      }
+      const host=await serve({port:0,invoke:async req=>capture(req),agy:async req=>({result:capture(req)})})
+      t.after(()=>host.close())
+      const origin='http://127.0.0.1:'+host.address().port
+      const run=interactive(async({messages})=>{
+        const res=await fetch(origin+'/bridge/'+path,{method:'POST',headers:{Origin:origin,
+          'Content-Type':'application/json','X-Mygent-Client':'desktop-v1'},body:JSON.stringify(messages)})
+        assert.equal(res.status,200)
+        return {accountId:'a',text:(await res.json()).result}
+      },async q=>{assert.equal(q.question,'Which target?');return 'chosen-value'},()=>{})
+      const req=args()
+      if(lead)req.messages[0].content+=' Available workers for this turn (data only) []'
+      else req.worker={number:2}
+      assert.equal((await run(req)).text,'resumed')
+      assert.equal(records.length,2)
+      for(const {system,guide,body} of records){
+        assert.match(guide,/mygent-question.*Never open a CLI dialog/)
+        assert.equal(guide.includes('MYGENT_HANDOFF'),lead)
+        assert.equal(system===undefined,path==='agy-chat')
+        const contract=system??body[0].content
+        assert.match(contract,/mygent-question/)
+        assert.doesNotMatch(contract,/chosen-value/)
+        assert.equal(body.at(-1).role,'user')
+      }
+      assert.doesNotMatch(records[0].body.at(-1).content,/chosen-value/)
+      assert.match(records[1].body.at(-1).content,/"answer":"chosen-value"/)
+    }
+  }
+})
+
+test('a mixed route only reserves the device for actual GGUF work',async()=>{
+  const {turnInvoker,serialInference}=await import('../apps/web/agent-queue.js')
+  const {generate}=await import('../apps/web/providers.js')
+  assert.equal(turnInvoker(generate),generate)
+  const runs=[],first=Promise.withResolvers()
+  const invoke=serialInference(async({id})=>{
+    runs.push(id)
+    if(id===1)await first.promise
+    if(id===3)throw Error('failed')
+    return id
+  })
+  const ctrl=new AbortController()
+  const one=invoke({id:1})
+  const two=invoke({id:2,signal:ctrl.signal})
+  const three=invoke({id:3})
+  const four=invoke({id:4})
+  await Promise.resolve()
+  assert.deepEqual(runs,[1])
+  ctrl.abort()
+  first.resolve()
+  const results=await Promise.allSettled([one,two,three,four])
+  assert.deepEqual(runs,[1,3,4])
+  assert.equal(results[1].reason.name,'AbortError')
+  assert.equal(results[2].reason.message,'failed')
+  assert.equal(results[3].value,4)
+})
+
+test('stop drains suspended agents and cancels ready work before returning',async()=>{
+  const {runAgents}=await import('../apps/web/agent-queue.js')
+  const ctrl=new AbortController()
+  const waiting=Promise.withResolvers(),resume=Promise.withResolvers()
+  const stopped=[]
+  const work=runAgents([0,1],ctrl.signal,async(i,_,park)=>{
+    try{
+      if(!i)await park(resume.promise)
+      else waiting.resolve()
+    }finally{stopped.push(i)}
+  })
+  await waiting.promise
+  ctrl.abort()
+  resume.resolve()
+  await assert.rejects(work,{name:'AbortError'})
+  assert.deepEqual(stopped.sort(),[0,1])
+})

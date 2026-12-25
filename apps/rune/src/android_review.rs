@@ -187,6 +187,7 @@ fn diagnostics(
         7 => "\nTarget window unavailable.",
         8 => "\nControl does not support this action in its current state.",
         9 => "\nControl moved or changed after settling. No action sent for this step.",
+        10 => "\nControl replaced during a state change. Inspect before retrying.",
         _ => return None,
     };
     if slowest == 0 {
@@ -282,7 +283,8 @@ fn reviewed_android_steps() {
             .unwrap()
             .contains("No action sent")
     );
-    assert!(diagnostics(10, 1, 1, 5, 5).is_none());
+    assert!(diagnostics(10, 1, 1, 5, 5).unwrap().contains("replaced"));
+    assert!(diagnostics(11, 1, 1, 5, 5).is_none());
     assert!(diagnostics(0, 2, 3, 5, 5).is_none());
     assert!(diagnostics(0, 1, 1, 6, 5).is_none());
     assert!(GUIDE.contains("mygent-android"));

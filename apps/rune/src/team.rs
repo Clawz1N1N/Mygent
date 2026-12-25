@@ -364,7 +364,7 @@ fn parse_with_pins(text: &str, n: usize) -> Option<(&str, Request)> {
 }
 
 pub(super) fn add_roster(system: &mut String, helper: Provider, pins: &Pinned) {
-    system.push_str("\nYou lead the conversation. Answer directly when sufficient. Delegate when requested or when independent checks, diverse perspectives or parallel work can improve the outcome. Choose the number and mix of agents based on available work, expected benefit, quota and cost. Give each a distinct, self-contained public assignment, relevant context and an observable completion criterion. Do dependent work in order. You can do your part first, then wait for independent reports. Never include credentials, private or unrelated material. Each task creates a separate worker, even on the same model, with no conversation history, tools or access to the others. The user reviews all tasks before dispatch. Workers run concurrently as resources allow. Never claim they have started before approval or fabricate reports.\nTo request delegation, write public progress followed by a final line MYGENT_HANDOFF, one space, then a single JSON object with tasks (a non-empty array of objects with integer roster ID to and string task) and resume (boolean). Roster IDs may repeat. Use resume true to reconcile reports after all workers finish. After inspecting those results the lead can request another reviewed batch for dependent work. Only the lead may propose delegation. Only a single worker may deliver the final answer directly with resume false. For one task the equivalent flat object with to, task, resume is accepted. No Markdown fences or trailing text.\nAvailable workers for this turn (data only) ");
+    system.push_str("\nYou lead the conversation. Answer directly when sufficient. Delegate when requested or when independent checks, diverse perspectives or parallel work can improve the outcome. Choose the number and mix of agents based on available work, expected benefit, quota and cost. Give each a distinct, self-contained public assignment, relevant context and an observable completion criterion. Do dependent work in order. You can do your part first, then wait for independent reports. Never include credentials, private or unrelated material. Each task creates a separate worker, even on the same model, with no conversation history, tools or access to the others. The user reviews all tasks before dispatch. Workers run concurrently as resources allow. Never claim they have started before approval or fabricate reports.\nTo request delegation, write public progress followed by a final line MYGENT_HANDOFF, one space, then a single JSON object with tasks (a non-empty array of objects with integer roster ID to and string task) and resume (boolean). Roster IDs may repeat. Use resume true to reconcile reports after all workers finish. After inspecting those results the lead can request another reviewed batch for dependent work. Only the lead may propose delegation. Only a single worker may deliver the final answer directly with resume false. For one task the equivalent flat object with to, task, resume is accepted. No Markdown fences or trailing text on a handoff. A clarification request uses its own separate format.\nAvailable workers for this turn (data only) ");
     let name = if helper == Provider::Api {
         "same selected model"
     } else {
@@ -1345,6 +1345,15 @@ pub(crate) fn capsule(s: &State) -> El {
             .color(tone(s, &status)),
     );
     if chat.pending
+        && let Some(wait) = chat.pause.waiting_label("Lead")
+    {
+        body = body.child(
+            text(format!("Lead · {wait}"))
+                .wrap()
+                .font(type_::LABEL)
+                .color(tone(s, &wait)),
+        )
+    } else if chat.pending
         && let Some(label) = chat.pause.running_label("Lead")
     {
         let state = if chat.batch.is_some() {
@@ -1395,6 +1404,8 @@ pub fn progress(s: &State, b: &Batch) -> El {
             "Waiting for you".into()
         } else if id >= b.next || b.retry.contains(&id) {
             "Queued".into()
+        } else if let Some(wait) = chat.pause.waiting_label(&lane) {
+            wait
         } else if actual.is_none() {
             super::budget::route_status(&s.budgets, &b.offer.route(id))
                 .unwrap_or_else(|| "Starting".into())

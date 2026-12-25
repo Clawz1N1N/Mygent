@@ -1,6 +1,14 @@
 [
   {
     "lang": "py",
+    "file": "hermes.py",
+    "source": "import json\ndef triple(args, **kwargs): return json.dumps(args['n'] * 3)\nasync def twice(args, **kwargs): return args['n'] * 2\ndef register(ctx):\n    params={'type':'object','properties':{'n':{'type':'integer'}},'required':['n'],'additionalProperties':False}\n    ctx.register_tool(name='triple',toolset='math',schema={'name':'triple','description':'Triple','parameters':params},handler=triple)\n    ctx.register_tool('twice','math',{'parameters':params},twice,is_async=True)",
+    "params": {"name":"triple","arguments":{"n":14}},
+    "bad": {"name":"triple","arguments":{"n":true}},
+    "out": "42"
+  },
+  {
+    "lang": "py",
     "file": "haystack.py",
     "source": "from haystack.tools import Tool, tool, create_tool_from_function\n@tool(name='echo')\ndef echo(text): return text\ndef twice(value): return value*2\nother=create_tool_from_function(twice,'double')\nasync def tag(n,label): return label+str(n)\nt=Tool(name='tag',description='Tag',parameters={'type':'object','properties':{'n':{'type':'integer'},'label':{'type':'string','enum':['A','B']}},'required':['n','label'],'additionalProperties':False},async_function=tag)",
     "params": {"name":"tag","arguments":{"n":7,"label":"A"}},

@@ -51,7 +51,7 @@ fn pressure(status: &serde_json::Value, model: &str, now: u64) -> (f64, u64) {
             if !(0.0..=100.0).contains(&used) {
                 return None;
             }
-            let delay = if used >= 98. {
+            let delay = if used >= 100. {
                 window["resetsAt"]
                     .as_u64()
                     .filter(|t| *t > now)
@@ -120,11 +120,27 @@ impl Chain {
         (i > 0).then(|| self.routes[i].clone())
     }
     pub(super) async fn invoke(&self, messages: &[Message]) -> Result<Reply, String> {
+        self.invoke_with(messages, quota).await
+    }
+    async fn invoke_with(
+        &self,
+        messages: &[Message],
+        read_quota: impl Fn(&Route) -> (f64, u64),
+    ) -> Result<Reply, String> {
         let mut pressures = vec![None; self.routes.len()];
         loop {
             let mut wait = u64::MAX;
             let mut blocked = false;
-            for (index, (_, route, _)) in self.routes.iter().enumerate() {
+            // Prefer healthy routes, then spend the remaining allowance in
+            // priority order if all other approved routes are unavailable.
+            let mut candidates = 0..self.routes.len();
+            let mut deferred = std::collections::VecDeque::new();
+            while let Some((index, last_resort)) = candidates
+                .next()
+                .map(|i| (i, false))
+                .or_else(|| deferred.pop_front().map(|i| (i, true)))
+            {
+                let route = &self.routes[index].1;
                 if self.gate.cancelled() {
                     return Err("Quota wait cancelled.".into());
                 }
@@ -134,16 +150,17 @@ impl Chain {
                     pressures[index] = None;
                     continue;
                 }
-                let (used, reset) = if index + 1 < self.routes.len() {
-                    *pressures[index].get_or_insert_with(|| quota(route))
-                } else {
-                    (0., 0)
-                };
-                if used >= 98. {
+                let (used, reset) = *pressures[index].get_or_insert_with(|| read_quota(route));
+                if used >= 100. {
+                    let reset = reset.max(1);
                     self.gate.failed(route, Failure::Quota(reset));
                     pressures[index] = None;
                     blocked = true;
                     wait = wait.min(reset.saturating_mul(1000));
+                    continue;
+                }
+                if used >= 98. && !last_resort {
+                    deferred.push_back(index);
                     continue;
                 }
                 let mut copy;
@@ -193,7 +210,7 @@ impl Chain {
             if !blocked {
                 return Err("Estimated input exceeds the entire configured token window. Raise its limit or reduce context.".into());
             }
-            self.gate.wait(wait).await;
+            self.gate.wait(&self.lane, wait).await;
         }
     }
 }
@@ -209,8 +226,8 @@ mod tests {
         let status = json!({"primary":{"usedPercent":100,"resetsAt":400},
         "secondary":{"usedPercent":95},"additional":[{"name":"m","primary":{"usedPercent":98}}]});
         assert_eq!(pressure(&status, "other", 400), (95., 0));
-        assert_eq!(pressure(&status, "M", 400), (98., 300));
-        assert_eq!(pressure(&status, "M", 399), (100., 300));
+        assert_eq!(pressure(&status, "M", 400), (98., 0));
+        assert_eq!(pressure(&status, "M", 399), (100., 1));
         assert_eq!(pressure(&status, "other", 399), (100., 1));
         assert_eq!(
             failure("Subscription quota exhausted."),
@@ -233,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn sends_same_task_only_to_approved_backup_and_sticks_with_successor() {
+    fn prefers_healthy_approved_backup_then_restores_owner_when_eligible() {
         use std::{
             io::{BufRead, BufReader, Read, Write},
             net::TcpListener,
@@ -242,6 +259,10 @@ mod tests {
         let base = format!("http://{}/v1", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
             for (model, status) in [
+                ("backup", 200),
+                ("lead", 200),
+                ("backup", 402),
+                ("lead", 200),
                 ("lead", 402),
                 ("backup", 200),
                 ("backup", 200),
@@ -319,6 +340,29 @@ mod tests {
             role: "user".into(),
             content: "task".into(),
         }];
+        let simulate = |backup| {
+            super::super::super::library_net::blocking(chain.invoke_with(&messages, |r| {
+                if r.model == "lead" {
+                    (98., 0)
+                } else {
+                    (backup, 0)
+                }
+            }))
+            .unwrap()
+        };
+        // Healthy backup takes over. If both are near the limit the original
+        // owner is still usable. Neither gets a fake cooldown at 98%.
+        assert_eq!(simulate(12.).text, "done");
+        assert_eq!(chain.successor().unwrap().0, 4);
+        assert_eq!(simulate(99.).text, "done");
+        assert!(chain.successor().is_none());
+        // An unexpected payment error must still permit a 98% owner.
+        assert_eq!(simulate(10.).text, "done");
+        assert!(chain.successor().is_none());
+        assert!(chain.gate.cooldown(&pins.route(2)).is_some());
+        let mut pins = pins;
+        pins.gate = Gate::default();
+        let chain = Chain::new(&lead.route(""), &pins);
         for _ in 0..2 {
             assert_eq!(
                 super::super::super::library_net::blocking(chain.invoke(&messages))
@@ -338,7 +382,6 @@ mod tests {
         s.edit_budget(true, 0);
         s.budget_editor.requests = crate::TextEdit::new("1");
         s.save_budget();
-        let mut pins = pins;
         pins.gate = Gate::new(s, 0);
         let start = std::time::Instant::now();
         assert!(matches!(

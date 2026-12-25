@@ -2,12 +2,23 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createServer} from 'node:http'
 import {once} from 'node:events'
-import {readFile,mkdtemp,rm} from 'node:fs/promises'
+import {readFile,mkdtemp,rm,readdir} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {chromium} from 'playwright-core'
 import {profileStore} from '../apps/desktop/shell/profiles.mjs'
 import {serve} from '../tools/subscriptions.mjs'
+import {scratchRoot} from '../tools/rune-subscriptions.mjs'
+
+test('Windows host uses a private scratch path only when TEMP cannot work',async t=>{
+ const home=await mkdtemp(join(tmpdir(),'mygent-temp-test-'))
+ t.after(()=>rm(home,{recursive:true,force:true}))
+ assert.equal(await scratchRoot(home,home),home)
+ assert.deepEqual(await readdir(home),[])
+ const fallback=await scratchRoot(join(home,'missing'),home)
+ assert.equal(fallback,join(home,'.mygent','rune','scratch'))
+ assert.deepEqual(await readdir(fallback),[])
+})
 
 test('Private host binds sign-in and chats to separate home directories for both providers',async t=>{
  const home=await mkdtemp(join(tmpdir(),'rune-profiles-'))

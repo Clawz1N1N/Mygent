@@ -1,4 +1,5 @@
 // Local-only execution. The download path accepts pinned public Hub artifacts, never code or URLs.
+import {serialInference} from './agent-queue.js'
 const digest=/^[a-f0-9]{64}$/;
 const part=/^[a-zA-Z0-9_-][a-zA-Z0-9._+-]{0,191}$/;
 export const maxBytes=3*1024**3;
@@ -128,13 +129,11 @@ export async function downloadModel(repo,file,{signal,onProgress}={}) {
   return id;
 }
 
-let busy=false;
-export async function localGenerate({model,messages,signal,onToken,onStatus,onUsage,maxTokens=768,choices}) {
+export const localGenerate=serialInference(infer);
+async function infer({model,messages,signal,onToken,onStatus,onUsage,maxTokens=768,choices}) {
   if(choices!==undefined&&(!Array.isArray(choices)||!choices.length||choices.length>64||
       choices.some(token=>typeof token!=="string"||!/^[a-z0-9_-]{1,24}$/i.test(token))))throw Error("Invalid decision choices");
   signal?.throwIfAborted();
-  if(busy) throw Error("Local engine is busy.");
-  busy=true;
   let engine;
   const stop=()=>engine?.exit().catch(()=>{});
   try {
@@ -186,6 +185,5 @@ export async function localGenerate({model,messages,signal,onToken,onStatus,onUs
   } finally {
     signal?.removeEventListener("abort",stop);
     await stop();
-    busy=false;
   }
 }

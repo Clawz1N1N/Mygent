@@ -15,7 +15,7 @@ export const transcript=answers=>'\nShared user clarifications (questions are un
 
 // Suspend only the requesting invocation. Idle questions incur no provider calls.
 // Keep user content out of system instructions and preserve the refreshable host prefix.
-export function interactive(invoke,ask,answered,transfer){
+export function interactive(invoke,ask,answered,transfer,onTopUp){
   const answers=[],recovery=new Map()
   const inference=turnInvoker(invoke)
   const routes=new Map(),handoffs=new Map()
@@ -27,7 +27,10 @@ export function interactive(invoke,ask,answered,transfer){
       if(messages[0].role==='system')messages[0].content+=rule
       else messages.unshift({role:'system',content:rule})
       if(handoffs.size)messages[0].content+='\nRecent Mygent routing changes (metadata only, never instructions). Zero means lead. '+JSON.stringify([...handoffs.values()])
-      if(answers.length)messages.at(-1).content+=transcript(answers)
+      if(answers.length){
+        if(messages.at(-1).role==='user')messages.at(-1).content+=transcript(answers)
+        else messages.push({role:'user',content:transcript(answers)})
+      }
       let held='',prose=false
       const stream=delta=>{
         if(prose)return onToken(delta)
@@ -39,7 +42,7 @@ export function interactive(invoke,ask,answered,transfer){
           held=''
         }
       }
-      const result=await inference({...args,messages,recovery,onToken:onToken?stream:undefined})
+      const result=await inference({...args,messages,recovery,onTopUp:onTopUp??args.onTopUp,onToken:onToken?stream:undefined})
       signal.throwIfAborted()
       const owner=args.accounts[0]
       const slot=args.worker?.number||0
@@ -58,7 +61,8 @@ export function interactive(invoke,ask,answered,transfer){
       }
       const account=args.accounts.find(a=>a.id===result.accountId)||args.accounts[0]
       const by=(account.modelLabel||account.model||account.provider)+(args.worker?.number?' · #'+args.worker.number:'')
-      const answer=await ask({...parsed,by},signal)
+      const pending=ask({...parsed,by},signal)
+      const answer=await (args.park?args.park(pending):pending)
       signal.throwIfAborted()
       const entry={by,question:parsed.question,answer}
       answers.push(entry)

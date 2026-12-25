@@ -92,6 +92,8 @@ The bottom strip groups enabled accounts by provider. Hover or tap a capsule for
 
 | Task | Controls |
 |---|---|
+| Answer a clarification | A lead or worker can pause and offer options. Choose one or type a reply. All approved participants receive the answer on their next request. Keep secrets out of shared replies. |
+| Manage interruptions | Set backup priorities per chat. Workers can wait for quota resets without polling the model. If all eligible accounts need credit, top up and choose the account to retry. Keep the chat open while a task is waiting. |
 | Give two models independent work | Select Parallel or enter `/parallel 1,2 task`. Check numbers with `/models`. Participants can ask each other a bounded question. Messages show the sender and recipient. |
 | Hand off between stages | Use `/team 1,2,3 task` for research, solution and review. Auto can use a local dispatcher to propose roles and recover from supported errors. |
 | Work with files | Open **+ → Files and terminal**. Create, edit and export text files, or use pipelines like `cat notes.txt \| grep release \| sort`. Enable reviewed access for Agent mode. [Browser file boundaries](docs/browser-workspace.md) |

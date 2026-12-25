@@ -188,10 +188,29 @@ impl Book {
 #[derive(Default, Clone)]
 pub(super) struct Pause {
     stop: Arc<AtomicBool>,
-    waiting: Arc<std::sync::atomic::AtomicU64>,
+    waiting: Arc<Mutex<std::collections::BTreeMap<String, u64>>>,
     roles: Arc<Mutex<std::collections::BTreeMap<String, (String, String)>>>,
 }
+fn waiting_label(until: u64, time: u64) -> String {
+    if until == u64::MAX {
+        "Waiting for balance".into()
+    } else {
+        format!("Waiting · {}s", until.saturating_sub(time).div_ceil(1000))
+    }
+}
 impl Pause {
+    fn waits(&self) -> std::sync::MutexGuard<'_, std::collections::BTreeMap<String, u64>> {
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    pub(crate) fn waiting_label(&self, lane: &str) -> Option<String> {
+        self.waits()
+            .get(lane)
+            .map(|&until| waiting_label(until, now()))
+    }
+    fn next_wait(&self) -> Option<(usize, u64)> {
+        let waits = self.waits();
+        Some((waits.len(), *waits.values().min()?))
+    }
     pub(crate) fn running_label(&self, lane: &str) -> Option<String> {
         self.roles
             .lock()
@@ -246,9 +265,9 @@ impl Gate {
             self.book.lock().settle(id, reply.tokens())
         }
     }
-    pub(super) async fn wait(&self, delay: u64) {
+    pub(super) async fn wait(&self, lane: &str, delay: u64) {
         let until = now().saturating_add(delay);
-        self.pause.waiting.store(until, Ordering::Release);
+        self.pause.waits().insert(lane.to_owned(), until);
         if let Some(h) = &self.handle {
             h.update(|_, _| {});
         }
@@ -257,10 +276,7 @@ impl Gate {
         limitWait(ms).await;
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::sleep(std::time::Duration::from_millis(ms.into()));
-        let _ = self
-            .pause
-            .waiting
-            .compare_exchange(until, 0, Ordering::AcqRel, Ordering::Acquire);
+        self.pause.waits().remove(lane);
         if let Some(h) = &self.handle {
             h.update(|_, _| {});
         }
@@ -343,20 +359,14 @@ impl State {
 }
 pub(super) fn paused(s: &State) -> Option<El> {
     let c = &s.chats[s.active];
-    let until = c.pause.waiting.load(Ordering::Acquire);
-    if !c.pending || until == 0 {
+    if !c.pending {
         return None;
     }
+    let (count, until) = c.pause.next_wait()?;
+    let label = waiting_label(until, now());
     Some(button(
         "budget-cancel",
-        &if until == u64::MAX {
-            "Waiting for balance · Stop waiting".to_string()
-        } else {
-            format!(
-                "Waiting · {}s · Stop waiting",
-                until.saturating_sub(now()).div_ceil(1000)
-            )
-        },
+        &format!("{label} · {count} paused · Stop turn"),
         false,
         s.dark,
         State::cancel_turn,
@@ -480,6 +490,23 @@ pub(super) fn panel(s: &State) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn independent_waits_report_earliest_retry_without_losing_balance_pause() {
+        let pause = Pause::default();
+        let other = pause.clone();
+        pause.waits().insert("Lead".into(), u64::MAX);
+        other.waits().insert("worker A".into(), 7000);
+        pause.waits().insert("worker B".into(), 7000);
+        assert_eq!(pause.next_wait(), Some((3, 7000)));
+        assert_eq!(waiting_label(7000, 5001), "Waiting · 2s");
+        assert_eq!(pause.waiting_label("Lead").unwrap(), "Waiting for balance");
+        pause.waits().remove("worker A");
+        assert_eq!(other.next_wait(), Some((2, 7000)));
+        other.waits().remove("worker B");
+        assert_eq!(pause.next_wait(), Some((1, u64::MAX)));
+        pause.waits().remove("Lead");
+        assert_eq!(other.next_wait(), None);
+    }
     fn rule(model: Option<&str>, seconds: u64, requests: u64, tokens: u64) -> Rule {
         Rule {
             account: "a".into(),

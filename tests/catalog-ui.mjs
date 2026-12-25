@@ -17,7 +17,7 @@ test("Catalog opens live, pauses after five pages and switches to installed mode
       if(url.origin==="https://catalog.test"){
         if(url.pathname==="/")return route.fulfill({contentType:"text/html",body:
           '<!doctype html><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/catalog.css"><dialog id="catalogDialog"><div id="catalogRoot"></div></dialog>'});
-        if(["/style.css","/catalog.css","/catalog.js","/catalog-data.js","/engine.js","/mobile.js"].includes(url.pathname))
+        if(["/style.css","/catalog.css","/catalog.js","/catalog-data.js","/engine.js","/agent-queue.js","/mobile.js"].includes(url.pathname))
           return route.fulfill({contentType:url.pathname.endsWith(".js")?"text/javascript":"text/css",body:await readFile("apps/web"+url.pathname)});
         return route.abort();
       }

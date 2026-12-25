@@ -331,11 +331,15 @@ public final class TestActionService extends AccessibilityService {
 
     // A list can replace a child at identical coordinates. Check Android's
     // source identity as well as optional adapter-provided unique item IDs.
-    private String frame(AccessibilityNodeInfo node) {
+    private int revision(AccessibilityNodeInfo node) {
         if (settlingNode == null || !node.equals(settlingNode) || !java.util.Objects.equals(node.getUniqueId(), settlingNode.getUniqueId())) {
             settlingNode = node;
             nodeRevision++;
         }
+        return nodeRevision;
+    }
+
+    private String frame(AccessibilityNodeInfo node) {
         android.graphics.Rect rect = new android.graphics.Rect();
         node.getBoundsInScreen(rect);
         return rect.isEmpty() ? null : nodeRevision + ":" + rect.flattenToString();
@@ -450,6 +454,8 @@ public final class TestActionService extends AccessibilityService {
             if (plan != null) throw new IllegalStateException();
             return false;
         }
+        if (plan != null && !plan.matchesSource(node.getWindowId(), revision(node)))
+            return unavailable(FreefallPlan.REPLACED);
         if (onCheck != null || "assert".equals(operation) || assertions.contains(operation) ||
                 (plan != null && plan.step().observes())) {
             AccessibilityNodeInfo active = getRootInActiveWindow();

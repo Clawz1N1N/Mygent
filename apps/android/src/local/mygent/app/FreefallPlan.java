@@ -77,7 +77,8 @@ final class FreefallPlan {
     static final int CANCELLED = 1, EXPIRED = 2, INTERRUPTED = 3;
     // Timings and failure codes only. No screen text or app identifiers.
     static final int ASSERT_TIMEOUT = 1, ACTION_FAILED = 2, NOT_FOUND = 3,
-            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7, UNSUPPORTED = 8, TARGET_CHANGED = 9;
+            UNAVAILABLE = 4, DISABLED = 5, FIELD_CHANGED = 6, WINDOW_CHANGED = 7, UNSUPPORTED = 8, TARGET_CHANGED = 9,
+            REPLACED = 10;
     private int failure, slowest;
     private long peak;
     int failure() { return failure; }
@@ -93,6 +94,7 @@ final class FreefallPlan {
             case FIELD_CHANGED -> "Field no longer empty or editable.";
             case WINDOW_CHANGED -> "Target window unavailable.";
             case TARGET_CHANGED -> "Control moved or changed after settling. No action sent for this step.";
+            case REPLACED -> "Control replaced during a state change. Inspect before retrying.";
             case UNSUPPORTED -> "Control does not support this action in its current state.";
             default -> "";
         };
@@ -181,6 +183,17 @@ final class FreefallPlan {
         return steps.get(index);
     }
 
+    // Keep the same Android source across a state write and its required read,
+    // including the empty-field check before writing. A view ID may be reused.
+    private int sourceWindow = -1, sourceRevision;
+    boolean matchesSource(int window, int revision) {
+        if (index > 0 && (steps.get(index - 1).requiredCheck() != null || step().operation().equals("fillSample")))
+            return sourceWindow == window && sourceRevision == revision;
+        sourceWindow = window;
+        sourceRevision = revision;
+        return true;
+    }
+
     boolean requiresRecheck() {
         if (index == 0 || step().observes()) return false;
         Step prior = steps.get(index - 1);
@@ -223,7 +236,7 @@ final class FreefallPlan {
             success = stableSince >= 0 && now - stableSince >= 96;
         }
         if (step().observes() && elapsed > timeout) success = false;
-        if (!success && step().observes() && elapsed < timeout) {
+        if (!success && cause != REPLACED && step().observes() && elapsed < timeout) {
             int delay = Math.min(interval, (int)(timeout - elapsed));
             if (stableSince >= 0) delay = Math.min(delay, (int)(96 - (now - stableSince)));
             interval = Math.min(interval * 2, 128);

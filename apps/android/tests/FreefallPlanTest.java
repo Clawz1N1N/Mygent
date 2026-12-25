@@ -13,6 +13,30 @@ public final class FreefallPlanTest {
         catch (IllegalStateException expected) {}
     }
     public static void main(String[] args) {
+        for (String script : new String[]{"select x\nselected x", "deselect x\nunselected x",
+                "focus x\nfocused x", "blur x\nunfocused x", "check x\nchecked x",
+                "uncheck x\nunchecked x", "setProgress x 40\nprogress x 40",
+                "empty x\nfillSample x\nmatchesSample x"}) {
+            FreefallPlan bound = new FreefallPlan(script);
+            bound.begin(0);
+            check(bound.matchesSource(5, 12));
+            check(bound.observe(true, 4, 5) > 0);
+            if (script.startsWith("empty")) {
+                check(!bound.matchesSource(5, 13) && !bound.matchesSource(6, 12));
+                check(bound.matchesSource(5, 12));
+                check(bound.observe(true, 8, 5) > 0);
+            }
+            check(bound.matchesSource(5, 12));
+            check(bound.observe(false, 24, 5) > 0); // state has not settled
+            check(!bound.matchesSource(5, 13) && !bound.matchesSource(6, 12));
+            check(bound.observe(false, 40, 5, null, FreefallPlan.REPLACED) == -1);
+            check(bound.failure() == 10 && bound.diagnostics().contains("replaced"));
+            stopped(bound);
+        }
+        FreefallPlan navigation = new FreefallPlan("tap next\nvisible detail");
+        navigation.begin(0);
+        check(navigation.matchesSource(1, 7) && navigation.observe(true, 5, 1) > 0);
+        check(navigation.matchesSource(2, 8) && navigation.observe(true, 10, 2) == 0);
         for (String bad : new String[]{"-1 0", "0 -1", "1", "0 +1", "01 1", "0 2147483648", "1 2 3"})
             invalid("scrollTo grid " + bad + "\nvisible item");
         for (String bad : new String[]{"visible grid", "gone grid", "tap item", "enabled item"})

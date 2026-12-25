@@ -268,6 +268,65 @@ mod tests {
         }
     }
     #[test]
+    #[ignore = "Four synthetic requests to signed-in Codex and Antigravity. Requires user approval."]
+    fn live_question_roundtrip() {
+        for provider in [Provider::Codex, Provider::Antigravity] {
+            let mut rt = crate::app().headless_runtime((390., 810.), rune::Env::default());
+            rt.state.provider = provider;
+            rt.state.chats[0].muted = true;
+            rt.state.chats[0].disable_workers = true;
+            rt.state.model = TextEdit::new("");
+            rt.state.edit = TextEdit::new(
+                "Test the Mygent clarification UI. If there is no shared clarification yet, ask me which color to choose using the mygent-question protocol. Offer exactly Blue and Red in that order. After my answer, reply only with the color I actually selected.",
+            );
+            rt.state.submit();
+            let start = Instant::now();
+            let mut answered = false;
+            while rt.state.chats[0].pending {
+                assert!(
+                    start.elapsed() < Duration::from_secs(180),
+                    "Question timeout"
+                );
+                std::thread::sleep(Duration::from_millis(50));
+                rt.frame(start.elapsed().as_secs_f64());
+                let c = &mut rt.state.chats[0];
+                if let Some(q) = c.questions.first_mut() {
+                    assert!(!answered && c.calls.len() == 1);
+                    assert!(q.options == ["Blue", "Red"], "Unexpected test question");
+                    let choice = if provider == Provider::Codex {
+                        Some(1)
+                    } else {
+                        q.input = TextEdit::new("Green");
+                        None
+                    };
+                    let id = q.id;
+                    let turn = c.pause.clone();
+                    rt.state.answer_question(&turn, id, choice);
+                    answered = true;
+                }
+            }
+            let c = &rt.state.chats[0];
+            assert!(
+                answered && c.calls.len() == 2,
+                "{} question did not resume",
+                provider.name()
+            );
+            let expected = if provider == Provider::Codex {
+                "Red"
+            } else {
+                "Green"
+            };
+            assert!(
+                c.messages
+                    .last()
+                    .is_some_and(|m| m.content.trim() == expected),
+                "{} did not preserve the selected answer",
+                provider.name()
+            );
+        }
+    }
+
+    #[test]
     fn lead_and_worker_wait_without_polling_then_resume_once() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}/v1", listener.local_addr().unwrap());

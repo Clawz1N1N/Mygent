@@ -32,6 +32,16 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
+        if(c.file==='hermes.py'){
+          const call=(args,src=source)=>run('py',src,JSON.stringify({name:'twice',arguments:args}))
+          assert.equal(await call({n:21}),'42')
+          for(const args of [{},{n:7,extra:'x'},{n:'1'}])await assert.rejects(call(args))
+          for(const opt of ['override=True','validate_args=twice','requires_env=["API_KEY"]','default_platforms=("cli",)','check_fn=twice'])
+            await assert.rejects(call({n:7},source.replace('is_async=True',opt)))
+          await assert.rejects(call({n:7},source+"\n    ctx.register_hook('post_tool_call',twice)"))
+          await assert.rejects(call({n:7},source.replace("'name':'triple'","'name':'twice'")))
+          await assert.rejects(call({n:7},source.replace("'type':'integer'","'type':'integer','maximum':9")))
+        }
         if(c.file==='haystack.py'){
           const call=(name,args,src=source)=>run('py',src,JSON.stringify({name,arguments:args}))
           assert.equal(await call('echo',{text:'ok'}),'ok')

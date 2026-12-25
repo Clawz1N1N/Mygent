@@ -12,7 +12,7 @@ const fixture=process.env.MYGENT_GGUF;
 test("GGUF runs offline after install, reload and network shutdown",{skip:!fixture,timeout:240000},async t=>{
   const repo=starters[process.env.MYGENT_LFM3 ? 0 : 1],file=repo.files[0];
   const html=await readFile("apps/web/index.html","utf8");
-  const assets=["/engine.js","/engine-runtime.js","/engine.wasm","/engine-compat.wasm",
+  const assets=["/engine.js","/agent-queue.js","/engine-runtime.js","/engine.wasm","/engine-compat.wasm",
     "/catalog.js","/catalog-data.js","/mobile.js","/style.css","/catalog.css"];
   const server=createServer(async(req,res)=>{
     if(req.url==="/fixture" && fixture!=="hub"){

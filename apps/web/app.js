@@ -67,6 +67,31 @@ const config=id=>entries.find(e=>e.id===id);
 let context=config("context")??{id:"context",instructions:"",memory:"",skills:[],skill:""};
 initLanguage()
 const questions=questionPanel($("questions"));
+function retryAfterTopUp(accounts,signal,worker){
+  signal.throwIfAborted()
+  const uk=document.documentElement.lang==='uk'
+  return new Promise((resolve,reject)=>{
+    const panel=node('section',null,'clarification topUp')
+    panel.setAttribute('role','status')
+    const title=worker?'#'+worker:(uk?'Лідер':'Lead')
+    panel.append(node('strong',title+' · '+(uk?'Баланс вичерпано':'Balance exhausted')),
+      node('p',uk?'Роботу призупинено. Після поповнення виберіть акаунт для повтору.':'Paused. After topping up, choose an account to retry.'))
+    function cancel(){panel.remove();reject(signal.reason)}
+    for(const [i,a] of accounts.entries()){
+      const button=node('button',(uk?'Повторити · ':'Retry · ')+author(a))
+      button.type='button'
+      button.onclick=()=>{
+        if(!panel.isConnected)return
+        signal.removeEventListener('abort',cancel)
+        panel.remove()
+        resolve(i)
+      }
+      panel.append(button)
+    }
+    signal.addEventListener('abort',cancel,{once:true})
+    $('topUps').append(panel)
+  })
+}
 $("muteChat").onchange=()=>{
   if(current){current.muted=$("muteChat").checked;persist(current)}
 }
@@ -777,7 +802,7 @@ $("composer").onsubmit=async e=>{
         const note=title+' · '+(slot?'#'+slot:(uk?'Лідер':'Lead'))+' · '+author(from)+' → '+author(to)
         ;(reply.transfers??=[]).push(note)
         body.parentElement?.append(node('small',note,'routeNotice'))
-      });
+      },retryAfterTopUp);
       const execute=isParallel?parallel:isTeam?team:isAgent?agent:automatic?coordinate:invoke;
       const reportExchange=item=>{
         if(suggest&&!item.to)item={...item,content:splitSuggestion(item.content)[0]};

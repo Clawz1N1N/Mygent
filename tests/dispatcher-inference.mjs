@@ -9,7 +9,7 @@ import {chromium} from 'playwright-core'
 const fixture=process.env.MYGENT_GGUF
 test('Installed GGUF chooses allowed stages and recovery with the browser offline',
   {skip:!fixture||fixture==='hub'||!!process.env.MYGENT_LFM3,timeout:120000},async t=>{
-  const assets=['/dispatcher-core.js','/dispatcher.js','/ui.js','/engine.js','/engine-runtime.js',
+  const assets=['/dispatcher-core.js','/dispatcher.js','/ui.js','/engine.js','/agent-queue.js','/engine-runtime.js',
     '/engine.wasm','/engine-compat.wasm','/catalog-data.js']
   const server=createServer(async(req,res)=>{
     if(req.url==='/fixture')return createReadStream(fixture).on('error',()=>res.destroy()).pipe(res)

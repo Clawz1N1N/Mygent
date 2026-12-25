@@ -1,5 +1,6 @@
 import {reserveBudget, settleBudget, resetTime} from './budgets-ledger.js';
 import {quotaPlan,observedRates,withPressure} from './quota-pressure.js';
+import {forgetBalance} from './balance.js';
 export {setQuotaReader} from './quota-pressure.js';
 import {canSubscribe,subscriptionFetch} from './subscription-link.js';
 import {attachMedia, supportsMedia, validateMedia} from './media-input.js';
@@ -449,8 +450,8 @@ export function setHistoryTransform(signal, transform) {
   else historyHooks.delete(signal);
 }
 
-export async function generate({accounts, worker, messages, recovery, image, media = [], mediaConfirmed = false, translation = false,
-  signal, onStatus, onToken, onUsage, onLimits, onRecovery}) {
+export async function generate({accounts, worker, messages, recovery, park, image, media = [], mediaConfirmed = false, translation = false,
+  signal, onStatus, onToken, onUsage, onLimits, onRecovery, onTopUp}) {
   if (!accounts?.length || accounts[0].enabled === false) {
     throw new ProviderError('Choose an enabled primary profile.');
   }
@@ -495,6 +496,7 @@ export async function generate({accounts, worker, messages, recovery, image, med
   const blocked=new Map();
   const savedOrder=route.slice()
   const retryState=signal&&recovery instanceof Map?recovery:null
+  const suspend=park??(p=>p)
   function notifyRoute(a,kind,until){
     if(retryState&&typeof window!=='undefined')window.dispatchEvent(new CustomEvent('mygent:cooldown',{detail:{id:a.id,model:a.model,kind,until}}))
   }
@@ -532,8 +534,24 @@ export async function generate({accounts, worker, messages, recovery, image, med
       const ready=savedOrder.filter(a=>!(retryState.get(keyOf(a))?.until>now))
       if(!ready.length){
         const [next,until]=savedOrder.map(a=>[a,retryState.get(keyOf(a)).until]).sort((a,b)=>a[1]-b[1])[0]
-        if(!Number.isFinite(until))throw httpError(402)
-        await pause(next,until)
+        if(!Number.isFinite(until)){
+          if(!onTopUp)throw httpError(402)
+          // No timer or inference while every route requires payment. Hand
+          // only display metadata to the UI and re-arm only the chosen route.
+          const rows=savedOrder.map(({label,provider,model,modelLabel})=>({label,provider,model,modelLabel}))
+          const selected=await suspend(onTopUp(rows,signal,worker?.number))
+          signal.throwIfAborted()
+          const account=Number.isInteger(selected)&&savedOrder[selected]
+          if(!account)throw httpError(402)
+          const key=keyOf(account)
+          if(retryState.get(key)?.until===Infinity){
+            forgetBalance(account.id)
+            retryState.delete(key)
+            notifyRoute(account,'ready',0)
+          }
+          continue
+        }
+        await suspend(pause(next,until))
         continue
       }
       route.splice(0,route.length,...ready)
@@ -596,7 +614,7 @@ export async function generate({accounts, worker, messages, recovery, image, med
       if (choice === 'stop') throw error;
       if (canWait && !(choice === 'switch' && canSwitch)) {
         waited = true;
-        await pause(account,error.until);
+        await suspend(pause(account,error.until));
       } else if (canSwitch) {
         index++;
       } else if(retryState && savedOrder.every(a=>retryState.get(keyOf(a))?.until>Date.now())){
@@ -611,3 +629,6 @@ export async function generate({accounts, worker, messages, recovery, image, med
     }
   }
 }
+
+// engine.js serializes the actual GGUF calls, including local assistance.
+generate.serializesLocalInference=true

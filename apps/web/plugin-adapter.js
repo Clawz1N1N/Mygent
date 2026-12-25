@@ -304,6 +304,19 @@ def _mg_hay_function(function,name=None,description=None):
 def _mg_hay_tool(name,description,parameters,function=None,*,async_function=None):
     if (function is None)==(async_function is None): raise TypeError()
     fn=async_function if function is None else function
+    return _mg_schema_tool(name,parameters,fn)
+`
+// Hermes register(ctx) may only bind isolated, stateless argument handlers.
+export const hermesAdapter=String.raw`
+class _MgHermes:
+    def register_tool(self,name,toolset,schema,handler,*,description="",emoji="",is_async=False):
+        if not isinstance(toolset,str) or not toolset or not callable(handler) or type(is_async) is not bool: raise TypeError()
+        if schema.get("name",name)!=name or any(k not in ("name","description","parameters") for k in schema): raise ValueError()
+        def invoke(**args): return handler(args)
+        _mg_schema_tool(name,schema["parameters"],invoke)
+`
+export const schemaToolAdapter=String.raw`
+def _mg_schema_tool(name,parameters,fn):
     if not callable(fn) or not isinstance(name,str) or not name: raise TypeError()
     if parameters["type"]!="object" or any(k not in ("type","description","properties","required","additionalProperties") for k in parameters): raise ValueError()
     props=parameters["properties"]
