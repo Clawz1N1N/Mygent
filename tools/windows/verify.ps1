@@ -1,5 +1,5 @@
 # Read-only MSI checks. Do not start Windows Installer or modify the machine.
-param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Stage)
+param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Stage, [string]$Launcher = 'target/release/mygent.exe')
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $installer = New-Object -ComObject WindowsInstaller.Installer
@@ -56,7 +56,7 @@ function Compare-EmbeddedFile($Source, $Member) {
 Compare-EmbeddedFile 'apps/desktop/mygent.ico' 'Icon/Mygent.ico'
 Compare-EmbeddedFile "$Stage/banner.bmp" 'Binary/WixUI_Bmp_Banner'
 Compare-EmbeddedFile "$Stage/welcome.bmp" 'Binary/WixUI_Bmp_Dialog'
-Compare-EmbeddedFile 'target/release/mygent.exe' 'File/HostExe'
+Compare-EmbeddedFile $Launcher 'File/HostExe'
 $files = @(Read-MsiRows 'SELECT `File` FROM `File`')
 $expectedFiles = @(Get-ChildItem -LiteralPath "$Stage/runtime" -File -Recurse)
 if ($files.Count -ne $expectedFiles.Count + 1) { throw 'Unexpected number of packaged files' }

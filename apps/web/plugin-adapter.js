@@ -315,28 +315,58 @@ class _MgHermes:
         def invoke(**args): return handler(args)
         _mg_schema_tool(name,schema["parameters"],invoke)
 `
-export const schemaToolAdapter=String.raw`
-def _mg_schema_tool(name,parameters,fn):
-    if not callable(fn) or not isinstance(name,str) or not name: raise TypeError()
-    if parameters["type"]!="object" or any(k not in ("type","description","properties","required","additionalProperties") for k in parameters): raise ValueError()
-    props=parameters["properties"]
-    required=parameters.get("required",[])
-    extra=parameters.get("additionalProperties",True)
-    if not isinstance(props,dict) or type(extra) is not bool or not isinstance(required,list) or any(k not in props for k in required): raise TypeError()
-    types={"boolean":bool,"integer":int,"number":(int,float),"string":str,"array":list,"object":dict}
-    for field in props.values():
-        if field["type"] not in types or any(k not in ("type","description","enum") for k in field): raise ValueError()
-        if "enum" in field and not isinstance(field["enum"],list): raise TypeError()
+export const openaiFunctionAdapter=String.raw`
+class _MgToolContext:
+    def __init__(self,name,text):
+        self.tool_name=name
+        self.tool_arguments=text
+def _mg_openai(name,description,params_json_schema,on_invoke_tool,strict_json_schema=True,*,is_enabled=True):
+    if not isinstance(description,str) or not callable(on_invoke_tool): raise TypeError()
+    if type(strict_json_schema) is not bool or is_enabled is not True: raise ValueError()
     def invoke(**args):
-        if any(k not in args for k in required): raise TypeError()
-        for k,v in args.items():
-            if k not in props:
-                if not extra: raise TypeError()
-                continue
-            field=props[k]
-            kind=field["type"]
-            if not isinstance(v,types[kind]) or type(v) is bool and kind!="boolean": raise TypeError()
-            if "enum" in field and not any(type(v) is type(e) and v==e for e in field["enum"]): raise ValueError()
+        raw=_mg_json.dumps(args)
+        return on_invoke_tool(_MgToolContext(name,raw),raw)
+    return _mg_schema_tool(name,params_json_schema,invoke,strict_json_schema)
+`
+// Compile schemas before registration. Unsupported constraints reject the
+// declaration even if their optional field does not appear in the request.
+export const schemaToolAdapter=String.raw`
+def _mg_validator(schema,strict):
+    kind=schema["type"]
+    types={"boolean":bool,"integer":int,"number":(int,float),"string":str,"array":list,"object":dict,"null":type(None)}
+    keys=("type","description","title","enum")
+    choices=schema.get("enum")
+    if "enum" in schema and (not isinstance(choices,list) or not choices): raise ValueError()
+    if kind=="object":
+        keys+=("properties","required","additionalProperties")
+        props=schema.get("properties",{})
+        required=schema.get("required",[])
+        extra=schema.get("additionalProperties",not strict)
+        if not isinstance(props,dict) or type(extra) is not bool or not isinstance(required,list) or any(k not in props for k in required): raise TypeError()
+        if strict and extra: raise ValueError()
+        fields={k:_mg_validator(v,strict) for k,v in props.items()}
+        if strict: required=fields
+    if kind=="array":
+        keys+=("items",)
+        items=_mg_validator(schema["items"],strict) if "items" in schema else None
+        if strict and not items: raise ValueError()
+    if kind not in types or any(k not in keys for k in schema): raise ValueError()
+    def check(v):
+        if not isinstance(v,types[kind]) or type(v) is bool and kind!="boolean": raise TypeError()
+        if choices and not any(type(v) is type(e) and v==e for e in choices): raise ValueError()
+        if kind=="object":
+            if any(k not in v for k in required): raise TypeError()
+            for key,item in v.items():
+                if key in fields: fields[key](item)
+                elif not extra: raise TypeError()
+        if kind=="array" and items:
+            for item in v: items(item)
+    return check
+def _mg_schema_tool(name,parameters,fn,strict=False):
+    if not callable(fn) or not isinstance(name,str) or not name or parameters["type"]!="object": raise TypeError()
+    check=_mg_validator(parameters,strict)
+    def invoke(**args):
+        check(args)
         return fn(**args)
     _mg_tool(invoke,name=name)
     return fn
@@ -531,6 +561,10 @@ langchain.tools tool _mg_tool
 smolagents tool _mg_tool
 agents function_tool _mg_tool
 agents.tool function_tool _mg_tool
+agents FunctionTool _mg_openai
+agents.tool FunctionTool _mg_openai
+agents ToolContext _MgToolContext
+agents.tool_context ToolContext _MgToolContext
 smolagents Tool _MgTool
 smolagents.tools Tool _MgTool
 `

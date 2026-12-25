@@ -51,6 +51,9 @@ function fixture(){
       case 'GET /session/B-13/element/B-42/enabled':value=true;break
       case 'GET /session/B-13/element/A-12/enabled':value=!!state.enabled;break
       case 'GET /session/B-13/element/A-12/selected':value=state.selected??true;break
+      case 'GET /session/B-13/element/A-12/attribute/value':
+        value=state.switchValue
+        break
       case 'GET /session/B-13/element/A-12/name':
         value=state.fieldType??'XCUIElementTypeTextField'
         if(state.switchOnName)state.bundleId='com.other.app'
@@ -133,6 +136,59 @@ test('WDA reviewed checks support enabled, disabled, selected and never mutate c
 const tap={element:'continueButton',expect:'tap'}
 const visible={element:'nextView',expect:'visible'}
 const plan={op:'batch',checks:[tap,visible]}
+test('native switches use WDA type and binary value, not selection. Repeated requests do not toggle twice',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  state.enabled=true
+  state.fieldType='XCUIElementTypeSwitch'
+  state.switchValue='0'
+  state.afterTap=()=>{state.switchValue=state.switchValue==='1'?'0':'1'}
+  const turnOn={...tap,expect:'turnOn'},on={...tap,expect:'on'}
+  const turnOff={...tap,expect:'turnOff'},off={...tap,expect:'off'}
+  for(const checks of [[turnOn,visible],[turnOn,off],[turnOff,{...off,element:'nextView'}]]){
+    await assert.rejects(run({op:'batch',checks}),/Invalid batch/)
+  }
+  const checks=[turnOn,on,turnOn,on,turnOff,off,turnOff,off]
+  assert.deepEqual((await run({op:'batch',checks})).passed,checks.map(()=>true))
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,2)
+  assert.equal(calls.filter(c=>c.endsWith('/selected')).length,0)
+  assert.equal(calls.filter(c=>c.endsWith('/attribute/value')).length,8)
+})
+
+test('switch checks reject text fields, unexpected values and loss of foreground before input',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  state.enabled=true
+  const batch={op:'batch',checks:['turnOn','on'].map(expect=>({...tap,expect}))}
+  await assert.rejects(run(batch),/Expected a native iOS switch/)
+  assert.ok(!calls.some(c=>c.endsWith('/attribute/value')))
+  state.fieldType='XCUIElementTypeSwitch'
+  for(const invalid of [null,0,false,'yes','off']){
+    state.switchValue=invalid
+    await assert.rejects(run(batch),/Invalid iOS switch state/)
+  }
+  state.switchOnName=true
+  state.switchValue='0'
+  const reads=calls.filter(c=>c.endsWith('/attribute/value')).length
+  await assert.rejects(run(batch),/foreground/)
+  assert.equal(calls.filter(c=>c.endsWith('/attribute/value')).length,reads)
+  assert.ok(!calls.some(c=>c.endsWith('/click')))
+})
+
+test('a replacement reusing the accessibility ID cannot confirm a switch or selection change',async()=>{
+  for(const commands of [['turnOn','on'],['select','selected']]){
+    const {run,calls,state}=fixture()
+    await run({op:'start'})
+    state.enabled=true
+    state.selected=false
+    state.fieldType='XCUIElementTypeSwitch'
+    state.switchValue='0'
+    state.afterTap=()=>{state.matches=[{ELEMENT:'B-42'}]}
+    await assert.rejects(run({op:'batch',checks:commands.map(expect=>({...tap,expect}))}),/Control changed during state verification/)
+    assert.equal(calls.filter(c=>c.endsWith('/click')).length,1)
+  }
+})
+
 test('selection changes at most once and always verifies the same control',async()=>{
   const {run,calls,state}=fixture()
   await run({op:'start'})

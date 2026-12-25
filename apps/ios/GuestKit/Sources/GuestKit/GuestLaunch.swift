@@ -104,7 +104,7 @@ public struct RunnerStability {
 
 /// Element-scoped actions can only run once, followed by an observation.
 public enum RunnerGesture: String, Sendable, CaseIterable {
-    case tap, swipeUp, swipeDown, swipeLeft, swipeRight, select, deselect
+    case tap, swipeUp, swipeDown, swipeLeft, swipeRight, select, deselect, turnOn, turnOff
 
     public var selection: Bool? {
         switch self {
@@ -114,19 +114,29 @@ public enum RunnerGesture: String, Sendable, CaseIterable {
         }
     }
 
+    public var requiredState: String? {
+        switch self {
+        case .select: return "selected"
+        case .deselect: return "unselected"
+        case .turnOn: return "on"
+        case .turnOff: return "off"
+        default: return nil
+        }
+    }
+
     public var direction: String? {
         rawValue.hasPrefix("swipe") ? String(rawValue.dropFirst(5)).lowercased() : nil
     }
 
     public static func allowed(_ operation: String, next: String?, batch: Bool, element: String? = nil, nextElement: String? = nil) -> Bool {
-        if let selected = Self(rawValue: operation)?.selection {
-            return batch && element != nil && element == nextElement && next == (selected ? "selected" : "unselected")
+        if let required = Self(rawValue: operation)?.requiredState {
+            return batch && element != nil && element == nextElement && next == required
         }
         let states = ["unique", "visible", "enabled", "disabled", "selected", "absent"]
         if states.contains(operation) { return true }
-        if batch && ["ready", "unselected", "hidden", "gone"].contains(operation) { return true }
+        if batch && ["ready", "unselected", "hidden", "gone", "on", "off"].contains(operation) { return true }
         guard batch, Self(rawValue: operation) != nil, let next else { return false }
-        return states.contains(next) || ["ready", "unselected", "hidden", "gone"].contains(next)
+        return states.contains(next) || ["ready", "unselected", "hidden", "gone", "on", "off"].contains(next)
     }
 }
 

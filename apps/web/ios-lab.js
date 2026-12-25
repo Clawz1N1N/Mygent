@@ -66,9 +66,11 @@ const libraryIds=['library.import','library.refresh','library.details','library.
 // operation or target. Even the selector drafts live only in this modal.
 function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,scene=null){
   const states=batch&&!scene?new Map([...checks,['ready','Visible, enabled and stable'],['hidden','Present but hidden'],
-    ['gone','Hidden or absent'],['unselected','Not selected']]):checks
+    ['gone','Hidden or absent'],['unselected','Not selected'],['on','Switch is on'],['off','Switch is off']]):checks
   const choices=batch?new Map([...states,['tap','Tap once']]):guest?guestChecks:checks
+  const required=new Map([['select','selected'],['deselect','unselected'],['turnOn','on'],['turnOff','off']])
   if(batch&&!scene)choices.set('select','Select if needed').set('deselect','Deselect if needed')
+    .set('turnOn','Turn switch on if needed').set('turnOff','Turn switch off if needed')
   if(batch&&!scene)for(const dir of ['Up','Down','Left','Right'])choices.set('swipe'+dir,'Swipe '+dir.toLowerCase())
   const limit=batch?Infinity:4
   const ids=scene?.controls??(guest?guestIds:library?libraryIds:null)
@@ -136,9 +138,9 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
         info.textContent='Enter a single-line accessibility ID of up to 128 bytes per assertion.'
         return
       }
-      if(batch&&values.some(({element,expect},i)=>['select','deselect'].includes(expect)&&
-        (values[i+1]?.element!==element||values[i+1]?.expect!==(expect==='select'?'selected':'unselected')))){
-        info.textContent='Follow select with selected or deselect with unselected on the same ID.'
+      if(batch&&values.some(({element,expect},i)=>required.has(expect)&&
+        (values[i+1]?.element!==element||values[i+1]?.expect!==required.get(expect)))){
+        info.textContent='Use matching pairs on the same ID. Pair select with selected, deselect with unselected, turnOn with on and turnOff with off.'
         return
       }
       if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||

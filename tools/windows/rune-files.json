@@ -1,0 +1,14 @@
+[
+  "tools/rune-boot.cjs",
+  "tools/start-rune.mjs",
+  "tools/rune-subscriptions.mjs",
+  "tools/subscriptions.mjs",
+  "tools/antigravity.mjs",
+  "tools/claude.mjs",
+  "tools/codex.mjs",
+  "tools/copilot/index.mjs",
+  "tools/copilot/package-lock.json",
+  "apps/desktop/shell/profiles.mjs",
+  "apps/desktop/shell/packages.mjs",
+  "apps/desktop/shell/providers.json"
+]

@@ -14,7 +14,7 @@
     <StandardDirectory Id="LocalAppDataFolder">
       <Directory Id="INSTALLFOLDER" Name="Mygent">
         <Component Id="Host" Guid="535B97D3-93E2-47D5-A5F6-96A41852D06F">
-          <File Id="HostExe" Source="target/release/mygent.exe" />
+          <File Id="HostExe" Source="$(var.HostBinary)" />
           <RemoveFolder Id="CleanInstall" On="uninstall" />
           <RegistryValue Root="HKCU" Key="Software\Mygent" Name="Version" Type="string" Value="[ProductVersion]" KeyPath="yes" />
           <RegistryValue Root="HKCU" Key="Software\Mygent" Name="InstallFolder" Type="string" Value="[INSTALLFOLDER]" />
@@ -75,7 +75,7 @@
         <Control Id="Menu" Type="CheckBox" X="16" Y="103" Width="338" Height="17" Property="MYGENT_MENU" CheckBoxValue="1" Text="Add a &amp;Start menu shortcut" />
         <Control Id="Desktop" Type="CheckBox" X="16" Y="123" Width="338" Height="17" Property="MYGENT_DESKTOP" CheckBoxValue="1" Text="Add a &amp;desktop shortcut" />
         <Control Id="Permissions" Type="Text" X="16" Y="154" Width="338" Height="67"
-                 Text="Setup includes the Chromium runtime. It installs files for this user and creates the selected shortcuts. Choose a writable folder. You can sign in to providers and grant microphone or file access later in Mygent." />
+                 Text="Setup includes the desktop runtime. It installs files for this user and creates the selected shortcuts. Choose a writable folder. You can sign in to providers and grant microphone or file access later in Mygent." />
         <Control Id="Bottom" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
           <Publish Event="NewDialog" Value="InstallDirDlg" />

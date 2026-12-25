@@ -132,3 +132,15 @@ In Rune, open **Device tools → IPA library and LiveContainer**. Select a profi
 - The [Appium WDA repository](https://github.com/appium/WebDriverAgent#readme) points to the [current test project](https://github.com/appium/appium-ios/tree/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent). See the [session implementation](https://github.com/appium/appium-ios/blob/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/WebDriverAgentLib/Commands/FBSessionCommands.m), [element lookup](https://github.com/appium/appium-ios/blob/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/WebDriverAgentLib/Commands/FBFindElementCommands.m), [other command handlers](https://github.com/appium/appium-ios/tree/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/WebDriverAgentLib/Commands) and [BSD license](https://github.com/appium/appium-ios/blob/532b093ce86376ad0130d225a8a122171564b38e/packages/webdriveragent/LICENSE).
 - LiveContainer’s [launch link generator](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/LiveContainerSwiftUI/Views/AppList/LCAppBanner/LCAppBannerViewController.swift) and [URL handler](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/LiveContainerSwiftUI/Views/AppList/LCAppListView.swift) define the handoff. It is [AGPLv3 licensed](https://github.com/LiveContainer/LiveContainer/blob/5c4900e1f20d802c043646f55c93c66dcd131db0/LICENSE). Neither upstream codebase is bundled.
 - `node --test tests/ios-lab.mjs` exercises the real HTTP helper with controlled WDA responses. For device acceptance verify both the absent-handler and cancellation cases on iOS, repeat with a trusted guest, and exercise each WDA control with a dedicated signed test app. A physical-device run is still pending.
+
+### Check a native iOS switch
+
+In **Device tests** or a linked LiveContainer guest, use an accessibility ID from your test target. Use `on` and `off` for a switch. Accessibility selection is a separate state. To request a change, follow `turnOn` with `on`, or `turnOff` with `off`, using the same ID.
+
+```text
+ready PreviewMode
+turnOn PreviewMode
+on PreviewMode
+```
+
+The runner checks the element type before reading the binary switch value. An already matching switch skips the tap. Every state change still needs a fresh observation of the same WDA element reference. A replacement interrupts verification even if it has the same accessibility ID. Inspect the guest before retrying. Custom controls that do not expose `XCUIElementTypeSwitch` cannot use these commands.

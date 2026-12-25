@@ -413,6 +413,7 @@ private struct WDAStep {
                 let batch = action == "batch"
                 var stability = RunnerStability()
                 var readyTarget: String?
+                var stateTarget: String?
                 func inspect(_ item: (element: String, expect: String), checked: Bool = false) async throws -> Bool {
                     try Task.checkCancellation()
                     if !checked { try await foreground() }
@@ -438,6 +439,23 @@ private struct WDAStep {
                             else { throw LabError("Unexpected element state.") }
                             return value
                         }
+                        // The pinned WDA returns a switch's wdValue as "1" or "0".
+                        // Never request the value of a text field or generic element.
+                        func switchIsOn() async throws -> Bool {
+                            let kind = try await call(path + "name")
+                            guard kind["sessionId"] as? String == id,
+                                  kind["value"] as? String == "XCUIElementTypeSwitch"
+                            else { throw LabError("Expected a native iOS switch.") }
+                            try await foreground()
+                            let result = try await call(path + "attribute/value")
+                            guard result["sessionId"] as? String == id, let value = result["value"] as? String,
+                                  value == "0" || value == "1" else { throw LabError("Invalid iOS switch state.") }
+                            return value == "1"
+                        }
+                        if ["selected", "unselected", "on", "off"].contains(item.expect),
+                           let stateTarget, stateTarget != ref {
+                            throw LabError("Control changed during state verification. Inspect before retrying.")
+                        }
                         func readBounds() async throws -> CGRect {
                             let frame = try await call(path + "rect")
                             guard frame["sessionId"] as? String == id,
@@ -449,6 +467,8 @@ private struct WDAStep {
                         }
                         if item.expect == "hidden" || item.expect == "gone" {
                             ok = try await read("displayed") == false
+                        } else if item.expect == "on" || item.expect == "off" {
+                            ok = try await switchIsOn() == (item.expect == "on")
                         } else if item.expect == "ready" {
                             if try await read("displayed"), try await read("enabled") {
                                 let bounds = try await readBounds()
@@ -466,11 +486,16 @@ private struct WDAStep {
                                         throw LabError("Control changed after ready. No gesture sent for this step.")
                                     }
                                 }
-                                // Only use this for controls exposing accessibility selection.
-                                // Skip input on a match, never skip marker or postcondition checks.
-                                var alreadySelected = false
-                                if let desired = gesture.selection {
-                                    alreadySelected = try await read("selected") == desired
+                                // A switch value and accessibility selection are distinct.
+                                // Even a no-op requires the same guest and same control afterwards.
+                                var alreadyMatched = false
+                                if let required = gesture.requiredState {
+                                    stateTarget = ref
+                                    if let desired = gesture.selection {
+                                        alreadyMatched = try await read("selected") == desired
+                                    } else {
+                                        alreadyMatched = try await switchIsOn() == (required == "on")
+                                    }
                                     try await foreground()
                                 }
                                 // The host bundle can remain active after a guest exits.
@@ -481,7 +506,7 @@ private struct WDAStep {
                                     }
                                 }
                                 try Task.checkCancellation()
-                                if alreadySelected {
+                                if alreadyMatched {
                                     try await foreground()
                                     return true
                                 }
@@ -549,6 +574,7 @@ private struct WDAStep {
                             throw LabError("Cannot confirm the assertion. The guest marker is no longer visible.")
                         }
                     }
+                    if observes { stateTarget = nil }
                     readyTarget = ok && item.expect == "ready" ? item.element : nil
                     passed.append(ok)
                     if batch {

@@ -141,6 +141,11 @@ m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
 m.Image = Image
 m.consent = lambda: None
+for dims in [(1,1),(97,53),(1937,1241)]:
+    grid = m.Session.grid(Image.effect_noise(dims, 45).convert("RGB"))
+    cells = m.Session.fingerprints(grid)
+    assert len(cells) == grid[0] * grid[1]
+    assert all(m.Session.tile(grid, i) == cell for i, cell in enumerate(cells))
 # Time only the scheduled delays. JPEG encoding on a busy test host can
 # otherwise consume the entire observation deadline before the second frame.
 class Clock:
@@ -152,6 +157,7 @@ class Fake:
     active = True
     base = Image.effect_noise((3200,1800), 60).convert("RGB")
     captures = 0
+    presses = 0
     def windows(self): return [(12, "Синтетичний тест")]
     def foreground(self, t): return t == 12 and self.active
     def bounds(self, t): return (-100, 20, 3200, 1800)
@@ -162,6 +168,11 @@ class Fake:
     def pointer(self, t, pt, action):
         assert pt == (3099, 1819)
         assert not getattr(self, "stale", False), "stale input injected"
+        self.presses += 1
+        if getattr(self, "navigate", False):
+            assert action.get("button") == "right"
+            self.base.paste("blue",(3185,1785,3200,1800))
+            self.navigate = False
     def text(self, text): assert text == "Перевірка"
     def key(self, key): self.active = False
 s = m.Session(Fake())
@@ -177,6 +188,18 @@ for line in sys.stdin.buffer:
             s.desktop.base.paste("white",(0,0,3200,1800))
             s.desktop.stale = True
             m.reply({})
+        if req["op"] == "small-change":
+            s.desktop.base.paste("red",(3185,1785,3200,1800))
+            assert s.scene(s.desktop.base) == s.scene_id, "whole window guard would catch this"
+            m.reply({})
+        if req["op"] == "outside":
+            s.desktop.base.paste("orange",(0,0,15,15))
+            m.reply({})
+        if req["op"] == "navigate":
+            s.desktop.navigate = True
+            m.reply({})
+        if req["op"] == "metrics":
+            m.reply({"presses":s.desktop.presses,"captures":s.desktop.captures})
         if req["op"] == "act": m.reply(*s.act(req["actions"]))
         if req["op"] == "act_frame":
             start = m.time.now
@@ -203,6 +226,21 @@ for line in sys.stdin.buffer:
     assert.ok(!bytes.equals(changed.bytes))
     const fast={op:'act_frame',target:targets[0].id,actions:[{type:'click',x:1599,y:899}]}
     await assert.rejects(worker.call({...fast,target:'wrong'}))
+    await worker.call({op:'small-change'})
+    await assert.rejects(worker.call(fast),/contents changed/)
+    assert.equal((await worker.call({op:'metrics'})).presses,0)
+    await worker.call(next)
+    await worker.call({op:'outside'})
+    const before=await worker.call({op:'metrics'})
+    await worker.call({...fast,actions:[{...fast.actions[0],count:2}]})
+    const after=await worker.call({op:'metrics'})
+    assert.equal(after.captures-before.captures,2,'one preflight, one changed preview')
+    assert.equal(after.presses,1)
+    await worker.call({op:'navigate'})
+    await assert.rejects(worker.call({...fast,actions:[{...fast.actions[0],button:'right'},fast.actions[0]]}),/partial results/)
+    assert.equal((await worker.call({op:'metrics'})).presses,2)
+    await assert.rejects(worker.call(fast),/Refresh/)
+    await worker.call(next)
     const result=await worker.call({...fast,actions:Array(8).fill(fast.actions[0])})
     assert.equal(result.unchanged,true)
     assert.equal(result.waitMs,7*16+16+32+64)

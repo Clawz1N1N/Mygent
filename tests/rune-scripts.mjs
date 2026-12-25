@@ -32,6 +32,18 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
+        if(c.file==='openai-function.py'){
+          const call=(params=c.params,src=source)=>run('py',src,JSON.stringify(params))
+          const root=source.replace('agents.tool import','agents import')
+          assert.equal(await call(c.params,root),c.out)
+          for(const params of [{rows:[{value:'3'}]},{rows:[{value:3,extra:true}]},{rows:[],extra:4},{rows:{}}])
+            await assert.rejects(call(params))
+          for(const policy of ['needs_approval=True','is_enabled=False','tool_input_guardrails=[]','timeout_seconds=2'])
+            await assert.rejects(call(c.params,source.slice(0,-1)+','+policy+')'))
+          await assert.rejects(call(c.params,source.replace("'type':'integer'","'type':'integer','minimum':2")))
+          await assert.rejects(call(c.params,source.replace('ctx.tool_name','ctx.context')))
+          assert.equal(await call({rows:[{value:3,extra:true}]},source.slice(0,-1)+',strict_json_schema=False)'),'total:3')
+        }
         if(c.file==='hermes.py'){
           const call=(args,src=source)=>run('py',src,JSON.stringify({name:'twice',arguments:args}))
           assert.equal(await call({n:21}),'42')

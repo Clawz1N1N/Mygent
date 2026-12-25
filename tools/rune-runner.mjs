@@ -2,7 +2,7 @@
 // Cargo supplies the trusted local Mygent executable and its test arguments.
 import {resolve,basename} from 'node:path'
 import {spawnSync} from 'node:child_process'
-import {runRune} from './start-rune.mjs'
+import runRune from './rune-boot.cjs'
 const [file,...args]=process.argv.slice(2)
 if(!file)throw Error('Missing Cargo executable')
 const name=basename(file)

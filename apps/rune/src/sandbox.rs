@@ -260,6 +260,10 @@ impl Vm {
             }
             let name = fields.next().unwrap();
             let function = fields.next().unwrap();
+            if matches!(function, "_mg_openai" | "_MgToolContext") && !src.contains("FunctionTool")
+            {
+                continue;
+            }
             agent |= matches!(function, "_mg_adk_agent" | "_MgPydantic");
             functions |= matches!(function, "_MgStructured" | "_mg_autogen");
             smol |= function == "_MgTool";
@@ -267,6 +271,7 @@ impl Vm {
         }
         let hermes = hermes_tool(src);
         let haystack = setup.contains("_mg_hay_");
+        let openai = setup.contains("_mg_openai");
         let decorated = claude || !setup.is_empty() || hermes;
         let code = if decorated {
             let mut code = adapter("pythonAdapter").to_owned();
@@ -279,8 +284,11 @@ impl Vm {
             if functions {
                 code.push_str(adapter("pythonFunctionAdapter"))
             }
-            if hermes || haystack {
+            if hermes || haystack || openai {
                 code.push_str(adapter("schemaToolAdapter"))
+            }
+            if openai {
+                code.push_str(adapter("openaiFunctionAdapter"))
             }
             if hermes {
                 code.push_str(adapter("hermesAdapter"))
@@ -732,7 +740,12 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "js" => 32_000_000,
         // MicroPython's compile-only path parses the escaped source and then
         // compiles the original module, including the uncalled SDK client.
-        "py" if src.contains("haystack.tools") || hermes_tool(src) => 45_000_000,
+        "py" if src.contains("haystack.tools")
+            || hermes_tool(src)
+            || src.contains("agents") && src.contains("FunctionTool") =>
+        {
+            55_000_000
+        }
         "py" if src.contains("langchain_core.tools") || src.contains("autogen_core.tools") => {
             40_000_000
         }
@@ -841,6 +854,29 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn openai_function_tool() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../tests/rune-script-cases.json")).unwrap();
+        let sample = cases
+            .iter()
+            .find(|c| c["file"] == "openai-function.py")
+            .unwrap();
+        let source = sample["source"].as_str().unwrap();
+        let call = |code: &str, args: &str| execute("py", code.as_bytes(), args, false);
+        assert!(execute("py", source.as_bytes(), "", true).is_ok());
+        let args = sample["params"].to_string();
+        assert_eq!(call(source, &args).unwrap(), "total:13");
+        assert!(call(source, &sample["bad"].to_string()).is_err());
+        assert!(call(source, r#"{"rows":[{"value":3,"extra":true}]}"#).is_err());
+        assert!(
+            call(
+                &source.replace("=total)", "=total,needs_approval=True)"),
+                &args
+            )
+            .is_err()
+        );
+    }
     #[test]
     fn hermes_registration() {
         let cases: Vec<serde_json::Value> =

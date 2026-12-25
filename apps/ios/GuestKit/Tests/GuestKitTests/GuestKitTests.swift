@@ -6,7 +6,7 @@ import ZIPFoundation
 final class GuestKitTests: XCTestCase {
     @available(macOS 13, iOS 16, *)
     func testRunnerReadiness() {
-        for state in ["unselected", "ready", "hidden", "gone"] {
+        for state in ["unselected", "ready", "hidden", "gone", "on", "off"] {
             XCTAssertTrue(RunnerGesture.allowed(state, next: nil, batch: true))
             XCTAssertTrue(RunnerGesture.allowed("tap", next: state, batch: true))
             XCTAssertFalse(RunnerGesture.allowed(state, next: nil, batch: false))
@@ -135,11 +135,15 @@ final class GuestKitTests: XCTestCase {
         XCTAssertFalse(target.needsConfirmation(element: target.marker, expect: "visible"))
         XCTAssertFalse(target.needsConfirmation(element: "save", expect: "tap"))
         XCTAssertEqual(RunnerGesture.allCases.compactMap { $0.direction }, ["up", "down", "left", "right"])
+        XCTAssertEqual(RunnerGesture.turnOn.requiredState, "on")
+        XCTAssertEqual(RunnerGesture.turnOff.requiredState, "off")
+        XCTAssertNil(RunnerGesture.turnOff.selection)
+        XCTAssertFalse(RunnerGesture.allowed("turnOn", next: "selected", batch: true, element: "x", nextElement: "x"))
+        XCTAssertFalse(RunnerGesture.allowed("off", next: nil, batch: false))
         for gesture in RunnerGesture.allCases {
             let op = gesture.rawValue
             XCTAssertFalse(target.needsConfirmation(element: "list", expect: op))
-            if let selected = gesture.selection {
-                let expected = selected ? "selected" : "unselected"
+            if let expected = gesture.requiredState {
                 XCTAssertTrue(RunnerGesture.allowed(op, next: expected, batch: true, element: "x", nextElement: "x"))
                 XCTAssertFalse(RunnerGesture.allowed(op, next: expected, batch: true, element: "x", nextElement: "y"))
                 XCTAssertFalse(RunnerGesture.allowed(op, next: "visible", batch: true, element: "x", nextElement: "x"))

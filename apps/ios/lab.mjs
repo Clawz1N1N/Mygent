@@ -52,14 +52,15 @@ export function runner(bundleId,send=fetch){
   return async({op,element,text,direction,checks,expected=''},signal)=>{
     check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
     const batch=op==='batch'
-    const gestures=new Set(['select','deselect','tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
-    const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)||batch&&['hidden','gone','ready','unselected'].includes(op)
+    const required=new Map([['select','selected'],['deselect','unselected'],['turnOn','on'],['turnOff','off']])
+    const gestures=new Set([...required.keys(),'tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
+    const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)||batch&&['hidden','gone','ready','unselected','on','off'].includes(op)
     if(batch){
       check(Array.isArray(checks)&&checks.length>=2&&Buffer.byteLength(JSON.stringify({op,checks}))<=16*1024&&checks.every((item,i)=>
         typeof item?.element==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(item.element)&&Object.keys(item).length===2&&
         (observes(item.expect)||gestures.has(item.expect)&&observes(checks[i+1]?.expect)&&
-          (!['select','deselect'].includes(item.expect)||checks[i+1].element===item.element&&
-           checks[i+1].expect===(item.expect==='select'?'selected':'unselected')))),
+          (!required.has(item.expect)||checks[i+1].element===item.element&&
+           checks[i+1].expect===required.get(item.expect)))),
         'Invalid batch. Follow every gesture with a check.')
       const timeout=AbortSignal.timeout(16000)
       signal=signal?AbortSignal.any([signal,timeout]):timeout
@@ -87,7 +88,7 @@ export function runner(bundleId,send=fetch){
         observes(item?.expect)&&typeof item.element==='string'&&
         item.element.trim()&&Buffer.byteLength(item.element)<=128&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(item.element)),'Invalid assertions')
       const passed=[],times=[]
-      let stable,ready
+      let stable,ready,stateTarget
       async function inspect(item,checked=false){
         signal?.throwIfAborted()
         if(!checked)await foreground(signal)
@@ -102,11 +103,20 @@ export function runner(bundleId,send=fetch){
         else{
           const ref=list.value[0]?.['element-6066-11e4-a52e-4f735466cecf']??list.value[0]?.ELEMENT
           check(validId(ref),'Invalid element reference')
+          check(stateTarget===undefined||ref===stateTarget,'Control changed during state verification. Inspect before retrying.')
           const path=base+'/element/'+ref+'/'
           async function read(attribute){
             const result=await call(path+attribute,undefined,'GET',signal)
             check(result.sessionId===id&&typeof result.value==='boolean','Invalid element state')
             return result.value
+          }
+          async function switchIsOn(){
+            const kind=await call(path+'name',undefined,'GET',signal)
+            check(kind.sessionId===id&&kind.value==='XCUIElementTypeSwitch','Expected a native iOS switch.')
+            await foreground(signal)
+            const result=await call(path+'attribute/value',undefined,'GET',signal)
+            check(result.sessionId===id&&['0','1'].includes(result.value),'Invalid iOS switch state.')
+            return result.value==='1'
           }
           async function bounds(){
             const frame=await call(path+'rect',undefined,'GET',signal)
@@ -120,20 +130,25 @@ export function runner(bundleId,send=fetch){
               if(stable?.key!==key)stable={key,since:now}
               ok=now-stable.since>=96
             }else stable=null
+          }else if(item.expect==='on'||item.expect==='off'){
+            ok=await switchIsOn()===(item.expect==='on')
           }else if(gestures.has(item.expect)){
             ok=await read('displayed')&&await read('enabled')
             if(ok){
               if(ready?.element===item.element)check(await bounds()===ready.key,'Control changed after ready. Gesture cancelled.')
               await foreground(signal)
               signal?.throwIfAborted()
-              const selection=['select','deselect'].includes(item.expect)
-              if(selection){
-                const matched=await read('selected')===(item.expect==='select')
+              const desired=required.get(item.expect)
+              if(desired){
+                stateTarget=ref
+                const matched=['on','off'].includes(desired)
+                  ?await switchIsOn()===(desired==='on')
+                  :await read('selected')===(desired==='selected')
                 await foreground(signal)
                 signal?.throwIfAborted()
                 if(matched)return true
               }
-              const response=selection||item.expect==='tap'?await call(path+'click',{},'POST',signal):
+              const response=desired||item.expect==='tap'?await call(path+'click',{},'POST',signal):
                 await call(base+'/wda/element/'+ref+'/swipe',{direction:item.expect.slice(5).toLowerCase()},'POST',signal)
               check(response.sessionId===id,'Session changed after gesture. Inspect the app.')
             }
@@ -160,6 +175,7 @@ export function runner(bundleId,send=fetch){
           ok=await inspect(item)
         }
         if(item.expect==='ready'&&performance.now()-start>=timeout)ok=false
+        if(observes(item.expect))stateTarget=undefined
         ready=ok&&item.expect==='ready'?{element:item.element,key:stable.key}:null
         passed.push(ok)
         if(batch){

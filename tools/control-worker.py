@@ -4,8 +4,11 @@ import io
 import json
 import os
 import secrets
+import struct
 import sys
 import time
+
+COARSE_RGB = bytes(i & 0xf0 for i in range(256))
 
 
 class Refused(Exception):
@@ -379,9 +382,58 @@ class Session:
         # Fingerprint 16 × 12 tiles with four samples per tile. Ignore low
         # colour bits to tolerate small changes. Do not retain a second image.
         thumb = image.resize((32, 24), Image.Resampling.NEAREST).tobytes()
-        samples = thumb.translate(bytes(i & 0xf0 for i in range(256)))
+        samples = thumb.translate(COARSE_RGB)
         return tuple(hash(samples[p:p+6] + samples[p+96:p+102])
                      for y in range(0, 24, 2) for p in range(y*96, (y+1)*96, 6))
+
+    @staticmethod
+    def grid(image):
+        # A small changed button can be invisible to the whole-window test.
+        # Keep salted tile hashes only. Sample directly from the OS image, so
+        # the checks need neither a JPEG round trip nor a full-size copy.
+        cols = min(96, (image.width + 15) // 16)
+        rows = min(72, (image.height + 15) // 16)
+        data = image.resize((cols * 4, rows * 4), Image.Resampling.NEAREST).tobytes()
+        return cols, rows, data.translate(COARSE_RGB)
+
+    @staticmethod
+    def fingerprints(grid):
+        # Each tile is four rows of four RGB pixels. Unpack the scanlines
+        # in C and group by column instead of slicing every pixel in Python.
+        cols, _, data = grid
+        lines = struct.iter_unpack("12s" * cols, data)
+        return tuple(hash(tile) for block in zip(lines, lines, lines, lines)
+                     for tile in zip(*block))
+
+    @staticmethod
+    def tile(grid, index):
+        cols, _, data = grid
+        y, x = divmod(index, cols)
+        stride = cols * 12
+        offset = y * 4 * stride + x * 12
+        return hash(tuple(data[p:p+12] for p in range(offset, offset+4*stride, stride)))
+
+    def check_scene(self, w, h, pointers, partial):
+        image = self.desktop.capture(self.target, w, h)
+        self.guard()
+        current = self.scene(image)
+        changed = sum(a != b for a, b in zip(current, self.scene_id)) * 6 >= len(current)
+        if pointers and not changed:
+            grid = self.grid(image)
+            cols, rows, _ = grid
+            changed = (cols, rows) != self.grid_size
+            for a in pointers:
+                x = int((a["x"] + .5) * w / self.size[0]) * cols // w
+                y = int((a["y"] + .5) * h / self.size[1]) * rows // h
+                index = y * cols + x
+                if changed or self.tile(grid, index) != self.tiles[index]:
+                    changed = True
+                    break
+        if changed:
+            self.rect = None
+            raise Refused("Window changed during input. Inspect partial results and refresh."
+                          if partial else "Window contents changed. Refresh and review before acting.")
+        self.guard()
 
     def frame(self, key, reuse=False, settle=False):
         target = self.targets[key]
@@ -412,7 +464,8 @@ class Session:
                 self.guard()
             image = self.desktop.capture(target, w, h)
             self.guard()
-            self.scene_id = self.scene(image)
+            scene = self.scene(image)
+            grid = self.grid(image)
             image.thumbnail((1600, 1200), Image.Resampling.BILINEAR)
             signature = (self.rect, image.size, hashlib.sha256(image.tobytes()).digest())
             if not reuse or signature != self.signature:
@@ -420,6 +473,9 @@ class Session:
         self.size = image.size
         if reuse and signature == self.signature:
             return {"width": image.width, "height": image.height, "unchanged": True}, b""
+        self.scene_id = scene
+        self.grid_size = grid[:2]
+        self.tiles = self.fingerprints(grid)
         self.signature = signature
         data = io.BytesIO()
         image.save(data, "JPEG", quality=82)
@@ -427,24 +483,22 @@ class Session:
 
     def act(self, actions):
         require(not self.preview_only, "Read-only window check.")
+        require(self.rect is not None, "Refresh the frame before acting.")
         self.focus()
         self.guard()
         x, y, w, h = self.rect
-        # Window identity and bounds survive navigation. Check once per batch
-        # after refocus without JPEG encoding or another model request.
-        current = self.scene(self.desktop.capture(self.target, w, h))
-        self.guard()
-        if sum(a != b for a, b in zip(current, self.scene_id)) * 6 >= len(current):
-            self.rect = None
-            raise Refused("Window contents changed. Refresh and review before acting.")
+        pointers = [a for a in actions if a["type"] in ("click", "scroll")]
+        self.check_scene(w, h, pointers, partial=False)
         next_action = 0
-        for a in actions:
+        for i, a in enumerate(actions):
             # Pace start-to-start, accounting for time spent inside OS calls.
             remaining = next_action - time.monotonic()
             if remaining > 0:
                 time.sleep(remaining)
             self.guard()
             next_action = time.monotonic() + .016
+            if i and a["type"] in ("click", "scroll"):
+                self.check_scene(w, h, [a], partial=True)
             if isinstance(self.desktop, Windows):
                 self.desktop.ready()
             if a["type"] in ("click", "scroll"):

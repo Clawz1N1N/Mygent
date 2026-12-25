@@ -27,6 +27,10 @@ export async function scratchRoot(current,home){
 
 export async function openHost(){
   const root=join(homedir(),'.mygent','rune')
+  if(process.platform==='win32'){
+    const dir=await scratchRoot(tmpdir(),homedir()).catch(()=>null)
+    if(dir)process.env.TEMP=process.env.TMP=dir
+  }
   const {profiles,agyProfiles,create}=await profileStore(root)
   const plugins=manager(root)
   const systemCodex=process.env.MYGENT_CODEX_BIN||await existingCodex()
@@ -44,11 +48,6 @@ export async function openHost(){
 }
 
 if(process.argv[1]&&pathToFileURL(resolve(process.argv[1])).href===import.meta.url){
-  // Only adjust the dedicated child host. The desktop parent owns its own env.
-  if(process.platform==='win32'){
-    const dir=await scratchRoot(tmpdir(),homedir()).catch(()=>null)
-    if(dir)process.env.TEMP=process.env.TMP=dir
-  }
   const {close,hello}=await openHost()
   process.stdin.on('end',()=>{close();setTimeout(()=>process.exit(0),1500).unref()})
   process.stdin.resume()

@@ -1,6 +1,14 @@
 [
   {
     "lang": "py",
+    "file": "openai-function.py",
+    "source": "import json\nfrom agents.tool import FunctionTool as Tool\nfrom agents.tool_context import ToolContext\nasync def total(ctx: ToolContext, args: str):\n    assert ctx.tool_arguments==args\n    return ctx.tool_name+':'+str(sum(row['value'] for row in json.loads(args)['rows']))\nschema={'type':'object','properties':{'rows':{'type':'array','items':{'type':'object','properties':{'value':{'type':'integer'}}}}}}\ncalc=Tool(name='total',description='Sum rows',params_json_schema=schema,on_invoke_tool=total)",
+    "params": {"rows":[{"value":6},{"value":7}]},
+    "bad": {"rows":[{"value":true}]},
+    "out": "total:13"
+  },
+  {
+    "lang": "py",
     "file": "hermes.py",
     "source": "import json\ndef triple(args, **kwargs): return json.dumps(args['n'] * 3)\nasync def twice(args, **kwargs): return args['n'] * 2\ndef register(ctx):\n    params={'type':'object','properties':{'n':{'type':'integer'}},'required':['n'],'additionalProperties':False}\n    ctx.register_tool(name='triple',toolset='math',schema={'name':'triple','description':'Triple','parameters':params},handler=triple)\n    ctx.register_tool('twice','math',{'parameters':params},twice,is_async=True)",
     "params": {"name":"triple","arguments":{"n":14}},

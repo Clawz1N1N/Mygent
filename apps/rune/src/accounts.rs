@@ -156,6 +156,10 @@ pub mod host {
     }
     fn link() -> Result<Link, String> {
         #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+        if std::env::var("MYGENT_RUNE_HOST").as_deref() == Ok("offline") {
+            return Err("Private account service could not start. Check write access to the Mygent data folder and restart. Local and API models are still available.".into());
+        }
+        #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
         if std::env::var("MYGENT_RUNE_HOST").as_deref() == Ok("parent") {
             static PARENT: std::sync::OnceLock<Result<Link, String>> = std::sync::OnceLock::new();
             return PARENT

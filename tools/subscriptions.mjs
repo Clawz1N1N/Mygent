@@ -49,7 +49,8 @@ function chatQueue(capacity){
 }
 const hostCapacity=()=>Math.min(availableParallelism(),Math.floor(freemem()/(512*1024*1024)))
 export async function serve({port=17349,capacity=hostCapacity,native,rune,providerAllowed=()=>true,profiles=new Map([['',undefined]]),agyProfiles=new Map([['',undefined]]),systemCodex,invoke=codex,login=loginCodex,agy=antigravity,claude=claudePlugin,copilot=createCopilot()}={}){
-  const files=new Set(await readdir(root))
+  // The private Rune host has no public HTTP assets or dependency on the PWA.
+  const files=new Set(rune?[]:await readdir(root))
   // Keep a profile stable through all running and queued conversations.
   const acquire=chatQueue(capacity)
   const busy=new Map()
