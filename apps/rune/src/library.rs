@@ -207,9 +207,10 @@ pub struct Library {
     error: String,
     repo: TextEdit,
     topic: Option<net::Topic>,
+    markets: bool,
     catalog: Option<net::Catalog>,
     show_scripts: bool,
-    script_filter: TextEdit,
+    path_filter: TextEdit,
     offset: usize,
     review: bool,
     preview: Option<Skill>,
@@ -292,7 +293,7 @@ impl State {
                     }
                     Ok(Load::List(catalog)) => {
                         l.show_scripts = catalog.paths.is_empty();
-                        l.script_filter = TextEdit::default();
+                        l.path_filter = TextEdit::default();
                         l.catalog = Some(catalog);
                         l.offset = 0;
                     }
@@ -318,8 +319,8 @@ impl State {
         #[cfg(target_arch = "wasm32")]
         wasm_bindgen_futures::spawn_local(async move { finish(op.await) });
     }
-    fn discover_skills(&mut self, page: u64) {
-        self.load_library(async move { net::discover(page).await.map(Load::Topic) })
+    fn discover_skills(&mut self, tag: &'static str, page: u64) {
+        self.load_library(async move { net::discover(tag, page).await.map(Load::Topic) })
     }
     fn browse_skills(&mut self, repo: String) {
         self.load_library(async move { net::browse(repo).await.map(Load::List) })
@@ -750,32 +751,42 @@ pub fn view(s: &State) -> El {
                 |s| {
                     s.library.show_scripts ^= true;
                     s.library.offset = 0;
-                    s.library.script_filter = TextEdit::default();
+                    s.library.path_filter = TextEdit::default();
                 },
             ));
         }
-        let more;
-        if l.show_scripts {
-            content=content
-                .child(note("Only standalone functions can run. Check a file in isolation, review its source, then install it disabled. Dependencies and server processes stay off."))
-                .child(text_input(&l.script_filter,type_::BODY).key("catalog-script-filter")
-                    .w_full().h(40.).label("Search script paths").placeholder("Search script paths",t.text_secondary)
-                    .color(t.text).on_edit(|s:&mut State| {
-                        s.library.offset=0;
-                        &mut s.library.script_filter
-                    }));
-            let query = l.script_filter.text.trim().to_ascii_lowercase();
-            let mut matching = catalog
-                .scripts
-                .iter()
-                .enumerate()
-                .filter(|(_, p)| query.is_empty() || p.to_ascii_lowercase().contains(&query))
-                .skip(l.offset)
-                .peekable();
-            if matching.peek().is_none() {
-                content = content.child(note("No matching scripts."));
-            }
-            for (i, path) in matching.by_ref().take(LIMIT) {
+        let paths = if l.show_scripts {
+            content = content.child(note("Only standalone functions can run. Check a file in isolation, review its source, then install it disabled. Dependencies and server processes stay off."));
+            &catalog.scripts
+        } else {
+            content = content.child(note("Review portable texts together or choose one component. Install script tools separately."));
+            &catalog.paths
+        };
+        content = content.child(
+            text_input(&l.path_filter, type_::BODY)
+                .key("catalog-path-filter")
+                .w_full()
+                .h(40.)
+                .label("Search paths")
+                .placeholder("Search files and folders", t.text_secondary)
+                .color(t.text)
+                .on_edit(|s: &mut State| {
+                    s.library.offset = 0;
+                    &mut s.library.path_filter
+                }),
+        );
+        let query = l.path_filter.text.trim().to_ascii_lowercase();
+        let mut matching = paths
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| query.is_empty() || p.to_ascii_lowercase().contains(&query))
+            .skip(l.offset)
+            .peekable();
+        if matching.peek().is_none() {
+            content = content.child(note("No matching files."));
+        }
+        for (i, path) in matching.by_ref().take(LIMIT) {
+            if l.show_scripts {
                 let Some(url) = catalog.script_url(i) else {
                     continue;
                 };
@@ -796,14 +807,11 @@ pub fn view(s: &State) -> El {
                         }
                     },
                 ));
-            }
-            more = matching.next().is_some();
-        } else {
-            content=content.child(note("Review portable texts together or choose one component. Install script tools separately."));
-            more = l.offset + LIMIT < catalog.paths.len();
-            for (k, path) in catalog.paths.iter().enumerate().skip(l.offset).take(LIMIT) {
+            } else {
+                let (source, revision, file) =
+                    (catalog.repo.clone(), catalog.revision.clone(), path.clone());
                 content = content.child(note(path)).child(button(
-                    &format!("skill-preview-{k}"),
+                    &format!("skill-preview-{i}"),
                     &format!(
                         "Review {}",
                         portable::kind(path).map(Kind::label).unwrap_or("file")
@@ -811,21 +819,18 @@ pub fn view(s: &State) -> El {
                     false,
                     s.dark,
                     move |s| {
-                        let Some(catalog) = &s.library.catalog else {
-                            return;
-                        };
-                        let Some(path) = catalog.paths.get(k) else {
-                            return;
-                        };
-                        s.fetch_skill(
-                            catalog.repo.clone(),
-                            path.clone(),
-                            Some(catalog.revision.clone()),
-                        )
+                        if s.library.catalog.as_ref().is_some_and(|c| {
+                            c.repo == source
+                                && c.revision == revision
+                                && c.paths.get(i) == Some(&file)
+                        }) {
+                            s.fetch_skill(source.clone(), file.clone(), Some(revision.clone()))
+                        }
                     },
                 ));
             }
         }
+        let more = matching.next().is_some();
         if l.offset > 0 {
             content = content.child(button("skills-prev", "Previous page", false, s.dark, |s| {
                 s.library.offset = s.library.offset.saturating_sub(LIMIT)
@@ -838,6 +843,7 @@ pub fn view(s: &State) -> El {
         }
     } else if let Some(topic) = &l.topic {
         let page = topic.page;
+        let tag = topic.tag;
         content = content
             .child(button(
                 "topic-back",
@@ -849,7 +855,7 @@ pub fn view(s: &State) -> El {
                     s.library.error.clear()
                 },
             ))
-            .child(title(&format!("GitHub · #mygent · page {page}")))
+            .child(title(&format!("GitHub · #{tag} · page {page}")))
             .child(note(
                 "Anyone can use this topic. Review the source before trusting any instructions.",
             ));
@@ -875,12 +881,12 @@ pub fn view(s: &State) -> El {
                 "Previous page",
                 false,
                 s.dark,
-                move |s| s.discover_skills(page - 1),
+                move |s| s.discover_skills(tag, page - 1),
             ));
         }
         if topic.more {
             content = content.child(button("topic-next", "Next page", false, s.dark, move |s| {
-                s.discover_skills(page + 1)
+                s.discover_skills(tag, page + 1)
             }));
         }
         content = content.child(button(
@@ -888,7 +894,7 @@ pub fn view(s: &State) -> El {
             "Refresh",
             false,
             s.dark,
-            move |s| s.discover_skills(page),
+            move |s| s.discover_skills(tag, page),
         ));
     } else {
         let installed = &s.chats[s.active].skills;
@@ -990,8 +996,29 @@ pub fn view(s: &State) -> El {
                 "Browse #mygent",
                 false,
                 s.dark,
-                |s| s.discover_skills(1),
+                |s| s.discover_skills("mygent", 1),
             ));
+        content = content.child(button(
+            "other-markets",
+            "Other agent catalogs",
+            l.markets,
+            s.dark,
+            |s| {
+                s.library.markets ^= true;
+            },
+        ));
+        if l.markets {
+            content = content.child(note("Search public repositories by agent. A match does not guarantee a compatible tool. Check a pinned file before installation."));
+            for &(label, tag) in net::MARKETS {
+                content = content.child(button(
+                    &format!("market-{tag}"),
+                    label,
+                    false,
+                    s.dark,
+                    move |s| s.discover_skills(tag, 1),
+                ));
+            }
+        }
         for (i, &name) in SOURCES.iter().enumerate() {
             content = content.child(button(
                 &format!("market-{i}"),
@@ -1267,19 +1294,29 @@ mod tests {
     fn narrow_topic_and_pinned_catalog_views() {
         let mut rt = app().headless_runtime((360., 720.), rune::Env::default());
         rt.state.library.show(false);
+        rt.state.library.markets = true;
+        rt.frame(0.);
+        for &(_, tag) in net::MARKETS {
+            assert!(rt.find(&format!("market-{tag}")).is_some());
+        }
         rt.state.library.topic = Some(net::Topic {
+            tag: "opencode-plugin",
             page: 1,
             more: true,
             incomplete: false,
             repos: vec!["example/project".into()],
         });
-        rt.frame(0.);
+        rt.invalidate();
+        rt.frame(0.01);
         assert!(rt.find("topic-0").is_some());
         assert!(rt.find("topic-next").is_some());
         rt.state.library.catalog = Some(net::Catalog {
             repo: "example/project".into(),
             revision: "b".repeat(40),
-            paths: vec!["SKILL.md".into()],
+            paths: vec![
+                "SKILL.md".into(),
+                "plugins/demo/.codex-plugin/plugin.json".into(),
+            ],
             scripts: vec!["tools/calc.py".into(), "examples/other.js".into()],
         });
         rt.invalidate();
@@ -1296,8 +1333,14 @@ mod tests {
             )
         );
         assert!(catalog.script_url(2).is_none());
+        rt.state.library.path_filter = TextEdit::new("DEMO");
+        rt.invalidate();
+        rt.frame(0.15);
+        assert!(rt.find("catalog-path-filter").is_some());
+        assert!(rt.find("skill-preview-0").is_none());
+        assert!(rt.find("skill-preview-1").is_some());
         rt.state.library.show_scripts = true;
-        rt.state.library.script_filter = TextEdit::new("CALC");
+        rt.state.library.path_filter = TextEdit::new("CALC");
         rt.invalidate();
         rt.frame(0.2);
         assert!(rt.find("catalog-script-0").is_some());

@@ -17,7 +17,28 @@ pub const SERVERS: [(&str, &str); 4] = [
     ("Context7", "https://mcp.context7.com/mcp"),
     ("DeepWiki", "https://mcp.deepwiki.com/mcp"),
 ];
-pub const SOURCES: [&str; 2] = ["obra/superpowers", "anthropics/skills"];
+pub const SOURCES: [&str; 4] = [
+    "obra/superpowers",
+    "anthropics/skills",
+    "openai/plugins",
+    "anthropics/claude-plugins-official",
+];
+pub const MARKETS: &[(&str, &str)] = &[
+    ("Claude Code", "claude-code-plugin"),
+    ("Codex", "codex-plugin"),
+    ("OpenCode", "opencode-plugin"),
+    ("Pi", "pi-package"),
+    ("Kiro", "kiro-cli"),
+    ("Amazon Q", "amazon-q-cli"),
+    ("Kilo Code", "kilocode"),
+    ("Hermes", "hermes-agent"),
+    ("Cursor", "cursor-plugin"),
+    ("Cline", "cline"),
+    ("Continue", "continue-dev"),
+    ("Gemini", "gemini-cli-extension"),
+    ("Antigravity", "antigravity-skills"),
+    ("Agent Skills", "agent-skills"),
+];
 pub type Result<T> = std::result::Result<T, String>;
 const MAX: u64 = 1024 * 1024;
 type Reply = (String, String);
@@ -254,13 +275,14 @@ pub fn repository(value: &str) -> Result<String> {
         .ok_or_else(|| "Enter owner/repository or a public GitHub repository URL.".into())
 }
 pub struct Topic {
+    pub tag: &'static str,
     pub page: u64,
     pub more: bool,
     pub incomplete: bool,
     pub repos: Vec<String>,
 }
 const PAGE: u64 = 20;
-fn topics(page: u64, data: &Value) -> Result<Topic> {
+fn topics(tag: &'static str, page: u64, data: &Value) -> Result<Topic> {
     let total = data["total_count"]
         .as_u64()
         .ok_or("Missing repository count.")?;
@@ -274,29 +296,34 @@ fn topics(page: u64, data: &Value) -> Result<Topic> {
         if let Some(name) = item["full_name"].as_str().filter(|s| repo_ok(s))
             && item["private"] == false
             && item["disabled"] != true
+            && item["archived"] != true
             && item["topics"]
                 .as_array()
-                .is_some_and(|t| t.iter().any(|v| v == "mygent"))
+                .is_some_and(|t| t.iter().any(|v| v == tag))
             && !repos.iter().any(|n: &String| n.eq_ignore_ascii_case(name))
         {
             repos.push(name.to_owned());
         }
     }
     Ok(Topic {
+        tag,
         page,
         more: page * PAGE < total.min(1000),
         incomplete: total > 1000 || data["incomplete_results"] == true,
         repos,
     })
 }
-pub async fn discover(page: u64) -> Result<Topic> {
+pub async fn discover(tag: &'static str, page: u64) -> Result<Topic> {
+    if tag != "mygent" && !MARKETS.iter().any(|&(_, allowed)| allowed == tag) {
+        return Err("Unknown catalog.".into());
+    }
     if !(1..=1000 / PAGE).contains(&page) {
         return Err("Invalid GitHub page.".into());
     }
     let url = format!(
-        "https://api.github.com/search/repositories?q=topic%3Amygent+is%3Apublic&sort=stars&per_page={PAGE}&page={page}"
+        "https://api.github.com/search/repositories?q=topic%3A{tag}+is%3Apublic+archived%3Afalse&sort=stars&per_page={PAGE}&page={page}"
     );
-    topics(page, &get_json(&url).await?)
+    topics(tag, page, &get_json(&url).await?)
 }
 
 pub struct Catalog {
@@ -749,15 +776,64 @@ mod tests {
         }
     }
     #[test]
+    fn market_topics_match_web_and_exclude_unrelated_or_archived_sources() {
+        let web = include_str!("../../web/market-sources.js");
+        for &(label, tag) in MARKETS {
+            assert!(web.contains(&format!("'{label}','{tag}'")));
+            let data = json!({"total_count":3,"items":[
+                {"full_name":"org/live","private":false,"topics":[tag]},
+                {"full_name":"org/wrong","private":false,"topics":["mygent"]},
+                {"full_name":"org/archived","archived":true,"private":false,"topics":[tag]}
+            ]});
+            let page = topics(tag, 1, &data).unwrap();
+            assert_eq!(page.tag, tag);
+            assert_eq!(page.repos, ["org/live"]);
+        }
+        assert!(blocking(discover("agent-skills+is:private", 1)).is_err());
+    }
+    #[test]
+    #[ignore = "Browse official plugin repositories and read portable manifests"]
+    fn live_official_markets() {
+        for (repo, family) in [
+            ("openai/plugins", ".codex-plugin"),
+            ("anthropics/claude-plugins-official", ".claude-plugin"),
+        ] {
+            let catalog =
+                blocking(browse(repo.to_owned())).unwrap_or_else(|e| panic!("{repo}: {e}"));
+            let suffix = format!("{family}/plugin.json");
+            let manifest = catalog
+                .paths
+                .iter()
+                .find(|path| path.ends_with(&suffix))
+                .unwrap();
+            let text = blocking(preview(repo, &catalog.revision, manifest)).unwrap();
+            let metadata: Value = serde_json::from_str(&text).unwrap();
+            assert!(
+                metadata["name"]
+                    .as_str()
+                    .is_some_and(|name| !name.is_empty())
+            );
+        }
+    }
+    #[test]
+    #[ignore = "Read public plugin markets from GitHub"]
+    fn live_external_markets() {
+        for tag in ["claude-code-plugin", "opencode-plugin", "agent-skills"] {
+            let page = blocking(discover(tag, 1)).unwrap();
+            assert_eq!(page.tag, tag);
+            assert!(!page.repos.is_empty(), "{tag}");
+        }
+    }
+    #[test]
     fn topic_discovery_filters_redirects_duplicates_and_non_topic_repos() {
         let candidate = |repo: &str| json!({"full_name":repo,"topics":["mygent"],"private":false});
         let response = json!({"items":[candidate("org/first"),candidate("Org/First"),candidate("x/.."),candidate("x/path?query"),candidate("x/first/name"),{"full_name":"other/repo","private":false,"topics":["wrong"]},{"full_name":"private/org","private":true,"topics":["mygent"]}],"total_count":21});
-        let first = topics(1, &response).unwrap();
+        let first = topics("mygent", 1, &response).unwrap();
         assert_eq!(first.repos, ["org/first"]);
         assert!(first.more);
-        assert!(!topics(2, &response).unwrap().more);
-        assert!(topics(1, &json!({"message":"rate limited"})).is_err());
-        assert!(blocking(discover(51)).is_err());
+        assert!(!topics("mygent", 2, &response).unwrap().more);
+        assert!(topics("mygent", 1, &json!({"message":"rate limited"})).is_err());
+        assert!(blocking(discover("mygent", 51)).is_err());
     }
     #[test]
     fn skill_tree_excludes_symlinks_scripts_traversal_and_oversized_blobs() {
@@ -782,7 +858,7 @@ mod tests {
     #[test]
     #[ignore = "Reads public GitHub topic results."]
     fn live_topic_search() {
-        let topic = blocking(discover(1)).unwrap();
+        let topic = blocking(discover("mygent", 1)).unwrap();
         println!(
             "{} public repositories on the first page",
             topic.repos.len()
