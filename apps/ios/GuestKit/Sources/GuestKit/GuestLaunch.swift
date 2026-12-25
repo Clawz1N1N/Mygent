@@ -104,13 +104,24 @@ public struct RunnerStability {
 
 /// Element-scoped actions can only run once, followed by an observation.
 public enum RunnerGesture: String, Sendable, CaseIterable {
-    case tap, swipeUp, swipeDown, swipeLeft, swipeRight
+    case tap, swipeUp, swipeDown, swipeLeft, swipeRight, select, deselect
 
-    public var direction: String? {
-        self == .tap ? nil : String(rawValue.dropFirst(5)).lowercased()
+    public var selection: Bool? {
+        switch self {
+        case .select: return true
+        case .deselect: return false
+        default: return nil
+        }
     }
 
-    public static func allowed(_ operation: String, next: String?, batch: Bool) -> Bool {
+    public var direction: String? {
+        rawValue.hasPrefix("swipe") ? String(rawValue.dropFirst(5)).lowercased() : nil
+    }
+
+    public static func allowed(_ operation: String, next: String?, batch: Bool, element: String? = nil, nextElement: String? = nil) -> Bool {
+        if let selected = Self(rawValue: operation)?.selection {
+            return batch && element != nil && element == nextElement && next == (selected ? "selected" : "unselected")
+        }
         let states = ["unique", "visible", "enabled", "disabled", "selected", "absent"]
         if states.contains(operation) { return true }
         if batch && ["ready", "unselected", "hidden", "gone"].contains(operation) { return true }
@@ -166,7 +177,7 @@ public struct GuestTestHistory {
         var lines = [String]()
         for (i, step) in steps.enumerated() {
             let next = i + 1 < steps.count ? steps[i + 1].expect : nil
-            guard RunnerGesture.allowed(step.expect, next: next, batch: true),
+            guard RunnerGesture.allowed(step.expect, next: next, batch: true, element: step.element, nextElement: i + 1 < steps.count ? steps[i+1].element : nil),
                   step.element.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil else { return }
             lines.append(step.expect + " " + step.element)
         }

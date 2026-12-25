@@ -52,12 +52,14 @@ export function runner(bundleId,send=fetch){
   return async({op,element,text,direction,checks,expected=''},signal)=>{
     check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
     const batch=op==='batch'
-    const gestures=new Set(['tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
+    const gestures=new Set(['select','deselect','tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
     const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)||batch&&['hidden','gone','ready','unselected'].includes(op)
     if(batch){
       check(Array.isArray(checks)&&checks.length>=2&&Buffer.byteLength(JSON.stringify({op,checks}))<=16*1024&&checks.every((item,i)=>
         typeof item?.element==='string'&&/^[a-zA-Z0-9_.-]{1,128}$/.test(item.element)&&Object.keys(item).length===2&&
-        (observes(item.expect)||gestures.has(item.expect)&&observes(checks[i+1]?.expect))),
+        (observes(item.expect)||gestures.has(item.expect)&&observes(checks[i+1]?.expect)&&
+          (!['select','deselect'].includes(item.expect)||checks[i+1].element===item.element&&
+           checks[i+1].expect===(item.expect==='select'?'selected':'unselected')))),
         'Invalid batch. Follow every gesture with a check.')
       const timeout=AbortSignal.timeout(16000)
       signal=signal?AbortSignal.any([signal,timeout]):timeout
@@ -124,7 +126,14 @@ export function runner(bundleId,send=fetch){
               if(ready?.element===item.element)check(await bounds()===ready.key,'Control changed after ready. Gesture cancelled.')
               await foreground(signal)
               signal?.throwIfAborted()
-              const response=item.expect==='tap'?await call(path+'click',{},'POST',signal):
+              const selection=['select','deselect'].includes(item.expect)
+              if(selection){
+                const matched=await read('selected')===(item.expect==='select')
+                await foreground(signal)
+                signal?.throwIfAborted()
+                if(matched)return true
+              }
+              const response=selection||item.expect==='tap'?await call(path+'click',{},'POST',signal):
                 await call(base+'/wda/element/'+ref+'/swipe',{direction:item.expect.slice(5).toLowerCase()},'POST',signal)
               check(response.sessionId===id,'Session changed after gesture. Inspect the app.')
             }

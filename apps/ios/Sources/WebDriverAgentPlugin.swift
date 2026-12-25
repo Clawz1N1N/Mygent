@@ -223,7 +223,7 @@ private struct WDAStep {
                 guard let name = item["element"], let expectation = item["expect"],
                       item.count == 2,
                       !batch || name.range(of: #"\A[A-Za-z0-9_.-]{1,128}\z"#, options: .regularExpression) != nil,
-                      RunnerGesture.allowed(expectation, next: index + 1 < list.count ? list[index+1]["expect"] : nil, batch: batch),
+                      RunnerGesture.allowed(expectation, next: index + 1 < list.count ? list[index+1]["expect"] : nil, batch: batch, element: name, nextElement: index + 1 < list.count ? list[index+1]["element"] : nil),
                       name.utf8.count <= 128, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       name.rangeOfCharacter(from: forbidden) == nil
                 else { throw LabError("Invalid assertion.") }
@@ -466,6 +466,13 @@ private struct WDAStep {
                                         throw LabError("Control changed after ready. No gesture sent for this step.")
                                     }
                                 }
+                                // Only use this for controls exposing accessibility selection.
+                                // Skip input on a match, never skip marker or postcondition checks.
+                                var alreadySelected = false
+                                if let desired = gesture.selection {
+                                    alreadySelected = try await read("selected") == desired
+                                    try await foreground()
+                                }
                                 // The host bundle can remain active after a guest exits.
                                 // Resolve its marker after all checks on the gesture target.
                                 if let guestTest {
@@ -474,6 +481,10 @@ private struct WDAStep {
                                     }
                                 }
                                 try Task.checkCancellation()
+                                if alreadySelected {
+                                    try await foreground()
+                                    return true
+                                }
                                 let response: JSON
                                 if let direction = gesture.direction {
                                     response = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])

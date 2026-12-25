@@ -189,6 +189,8 @@ Before a gesture, the iOS test plan may use `ready` to wait for one visible, ena
 
 The IPA library records pending handoffs locally across restarts. After confirming installation and saving the guest target, you can keep the shortcut and explicitly remove the local IPA and its Mygent profile data.
 
+For selectable iOS controls, pair **select** with **selected** or **deselect** with **unselected** on the same accessibility ID. The runner skips a redundant tap and still verifies the result. This checks accessibility selection, which may differ from a switch’s value.
+
 If LiveContainer is already in front and ignores the launch URL, use **Restart host and verify guest**. Confirm only after saving guest work. This one-time restart verifies the expected marker before any test actions.
 
 Use **Load last passing sequence** to review a successful LiveContainer test again for the same guest, data folder, host and marker. This in-memory history is cleared by **Forget guest test history** or on exit.

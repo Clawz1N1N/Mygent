@@ -138,7 +138,14 @@ final class GuestKitTests: XCTestCase {
         for gesture in RunnerGesture.allCases {
             let op = gesture.rawValue
             XCTAssertFalse(target.needsConfirmation(element: "list", expect: op))
-            XCTAssertTrue(RunnerGesture.allowed(op, next: "visible", batch: true))
+            if let selected = gesture.selection {
+                let expected = selected ? "selected" : "unselected"
+                XCTAssertTrue(RunnerGesture.allowed(op, next: expected, batch: true, element: "x", nextElement: "x"))
+                XCTAssertFalse(RunnerGesture.allowed(op, next: expected, batch: true, element: "x", nextElement: "y"))
+                XCTAssertFalse(RunnerGesture.allowed(op, next: "visible", batch: true, element: "x", nextElement: "x"))
+            } else {
+                XCTAssertTrue(RunnerGesture.allowed(op, next: "visible", batch: true))
+            }
             XCTAssertFalse(RunnerGesture.allowed(op, next: "visible", batch: false))
             XCTAssertFalse(RunnerGesture.allowed(op, next: nil, batch: true))
             for next in RunnerGesture.allCases {

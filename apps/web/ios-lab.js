@@ -68,6 +68,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
   const states=batch&&!scene?new Map([...checks,['ready','Visible, enabled and stable'],['hidden','Present but hidden'],
     ['gone','Hidden or absent'],['unselected','Not selected']]):checks
   const choices=batch?new Map([...states,['tap','Tap once']]):guest?guestChecks:checks
+  if(batch&&!scene)choices.set('select','Select if needed').set('deselect','Deselect if needed')
   if(batch&&!scene)for(const dir of ['Up','Down','Left','Right'])choices.set('swipe'+dir,'Swipe '+dir.toLowerCase())
   const limit=batch?Infinity:4
   const ids=scene?.controls??(guest?guestIds:library?libraryIds:null)
@@ -133,6 +134,11 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
       if(values.some(({element,expect})=>!choices.has(expect)||!element||(ids&&!ids.includes(element))||
         new TextEncoder().encode(element).length>128||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(element))){
         info.textContent='Enter a single-line accessibility ID of up to 128 bytes per assertion.'
+        return
+      }
+      if(batch&&values.some(({element,expect},i)=>['select','deselect'].includes(expect)&&
+        (values[i+1]?.element!==element||values[i+1]?.expect!==(expect==='select'?'selected':'unselected')))){
+        info.textContent='Follow select with selected or deselect with unselected on the same ID.'
         return
       }
       if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||

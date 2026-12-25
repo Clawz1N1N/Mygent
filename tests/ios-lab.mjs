@@ -133,6 +133,25 @@ test('WDA reviewed checks support enabled, disabled, selected and never mutate c
 const tap={element:'continueButton',expect:'tap'}
 const visible={element:'nextView',expect:'visible'}
 const plan={op:'batch',checks:[tap,visible]}
+test('selection changes at most once and always verifies the same control',async()=>{
+  const {run,calls,state}=fixture()
+  await run({op:'start'})
+  state.enabled=true
+  state.selected=false
+  state.afterTap=()=>{state.selected=!state.selected}
+  const select={...tap,expect:'select'},selected={...tap,expect:'selected'}
+  const deselect={...tap,expect:'deselect'},unselected={...tap,expect:'unselected'}
+  for(const checks of [[select,visible],[deselect,selected],[select,{...selected,element:'nextView'}]]){
+    await assert.rejects(run({op:'batch',checks}),/Invalid batch/)
+  }
+  const checks=[select,selected,select,selected,deselect,unselected,deselect,unselected]
+  assert.deepEqual((await run({op:'batch',checks})).passed,checks.map(()=>true))
+  assert.equal(calls.filter(c=>c.endsWith('/click')).length,2)
+  assert.equal(calls.filter(c=>c.endsWith('/selected')).length,8)
+  assert.equal(state.selected,false)
+  await run({op:'end'})
+})
+
 
 test('Ready checks stability and revalidates before a gesture, without replay',async()=>{
   const {run,calls,state}=fixture()

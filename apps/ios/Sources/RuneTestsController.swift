@@ -79,7 +79,7 @@ final class RuneTestsController: UIViewController {
             label.adjustsFontForContentSizeCategory = true
         }
         result.text = "Use a dedicated, signed WebDriverAgent runner on 127.0.0.1:8100. Test your own apps only."
-        help.text = "At least two lines, 16 KiB and 21 seconds per session. Enter an operation and accessibility ID per line. Follow each tap, swipeLeft, swipeRight, swipeUp or swipeDown with unique, visible, enabled, disabled, selected, unselected, absent, hidden, gone or ready. Hidden requires a non-displayed match. Gone also accepts a missing control. Use ready immediately before a gesture on the same ID to wait up to 6 seconds for a visible, enabled control with stable bounds."
+        help.text = "At least two lines, 16 KiB and 21 seconds per session. Enter an operation and accessibility ID per line. Follow each tap, swipeLeft, swipeRight, swipeUp or swipeDown with unique, visible, enabled, disabled, selected, unselected, absent, hidden, gone or ready. For selectable controls, use select then selected or deselect then unselected on the same ID. These tap only if needed. Hidden requires a non-displayed match. Gone also accepts a missing control. Use ready immediately before a gesture on the same ID to wait up to 6 seconds for a visible, enabled control with stable bounds."
         for (field, hint) in [(bundle, "Test app bundle ID"), (element, "Accessibility ID"),
                               (expected, "Expected enabled control ID (optional)"),
                               (sample, "Sample text only, no secrets")] {

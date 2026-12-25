@@ -1,7 +1,7 @@
 //! Open native review only. Chat output cannot choose the target or start a test.
 use super::*;
 
-pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, unselected, absent, hidden, gone, ready. Hidden requires a single non-displayed match. Gone permits either hidden or absent. Use ready immediately before a gesture on the same ID to wait up to six seconds for a visible, enabled target with stable bounds. Gestures tap, swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. For a linked guest, the user can load the last passing sequence in memory for the same data folder, host and marker. Loading only edits the draft and requires fresh review. You cannot read the saved sequence. Only user-approved run summaries return as editable drafts. Match step numbers to the proposal only for an unchanged plan. A failed step stops the batch. An interruption can leave a gesture applied without confirmation. Inspect state before suggesting a retry. Never infer a pass or replay an uncertain action.";
+pub(super) const GUIDE: &str = "\nOn iOS, when asked to prepare a UI test with known accessibility IDs, propose one fenced mygent-wda block, at least two lines, under 16 KiB. Each line is operation then space then one ID (1–128 ASCII letters, digits, dot, underscore or hyphen). Operations: unique, visible, enabled, disabled, selected, unselected, absent, hidden, gone, ready. Hidden requires a single non-displayed match. Gone permits either hidden or absent. Use ready immediately before a gesture on the same ID to wait up to six seconds for a visible, enabled target with stable bounds. Gestures tap, swipeUp, swipeDown, swipeLeft or swipeRight must each be immediately followed by an assertion. For known selectable controls only, use select then selected, or deselect then unselected on the same ID. This avoids a redundant tap. Never infer switch state from selection. Ask for missing IDs. Never include credentials. The user chooses the installed app or linked LiveContainer guest, reviews and starts it locally. For a linked guest, the user can load the last passing sequence in memory for the same data folder, host and marker. Loading only edits the draft and requires fresh review. You cannot read the saved sequence. Only user-approved run summaries return as editable drafts. Match step numbers to the proposal only for an unchanged plan. A failed step stops the batch. An interruption can leave a gesture applied without confirmation. Inspect state before suggesting a retry. Never infer a pass or replay an uncertain action.";
 
 fn proposal(chat: &Chat) -> Option<&str> {
     let msg = chat.messages.last()?;
@@ -21,6 +21,7 @@ fn proposal(chat: &Chat) -> Option<&str> {
     }
     let mut need_check = false;
     let mut count = 0;
+    let mut expected = None;
     for line in plan.lines() {
         let mut words = line.split_ascii_whitespace();
         let (op, id) = (words.next()?, words.next()?);
@@ -32,7 +33,23 @@ fn proposal(chat: &Chat) -> Option<&str> {
         {
             return None;
         }
+        if let Some(pair) = expected.take()
+            && pair != (op, id)
+        {
+            return None;
+        }
         need_check = match op {
+            "select" | "deselect" if !need_check => {
+                expected = Some((
+                    if op == "select" {
+                        "selected"
+                    } else {
+                        "unselected"
+                    },
+                    id,
+                ));
+                true
+            }
             "unique" | "visible" | "enabled" | "disabled" | "selected" | "unselected" | "ready"
             | "absent" | "hidden" | "gone" => false,
             "tap" | "swipeUp" | "swipeDown" | "swipeLeft" | "swipeRight" if !need_check => true,
@@ -187,9 +204,12 @@ fn only_offer_a_single_reviewable_sequence_from_the_latest_answer() {
     let rt = app().headless_runtime((390., 840.), rune::Env::default());
     let _controls = buttons(&rt.state, |_, _, _| panic!("render must not launch a test"));
     let mut c = Chat::default();
-    let plan = "ready Feed\nswipeLeft Feed\nvisible Details\ntap Back\nunselected Details\nhidden Overlay\ngone Spinner\nunique Feed";
+    let plan = "select Tab\nselected Tab\ndeselect Tab\nunselected Tab\nready Feed\nswipeLeft Feed\nvisible Details\ntap Back\nunselected Details\nhidden Overlay\ngone Spinner\nunique Feed";
     for bad in [
         "tap x",
+        "select Tab\nselected Other",
+        "deselect Tab\nselected Tab",
+        "select Tab\nvisible Tab",
         "tap a\ntap a\nvisible a",
         "unique y\ntext password",
         "visible ok\ntap x",
