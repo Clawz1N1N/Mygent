@@ -11,11 +11,13 @@ test('Rune migration reads legacy IndexedDB without creating, changing or forwar
     await page.goto(new URL('standard.json',process.env.MYGENT_TEST_URL).href)
     const code=(await readFile('apps/rune/src/history_import.rs','utf8')).match(/inline_js\s*=\s*r#"([\s\S]*?)"#/)[1]
     const result=await page.evaluate(async code=>{
-      const {oldChats}=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+      const {oldChats,workspacePresent}=await import(URL.createObjectURL(new Blob([code],{type:'text/javascript'})))
+      if(await workspacePresent())throw Error('Empty profile must not offer migration')
       const missing=await oldChats(4096).then(()=>false,()=>true)
       const empty=(await indexedDB.databases()).length===0
       const {storage,transact}=await import('./store.js')
       const db=await storage()
+      if(!await workspacePresent())throw Error('Existing workspace not detected')
       await transact(db,store=>{
         store.put({kind:'project',id:'p',name:'Робота'},'p')
         store.put({id:'a',title:'One',projectId:'p',updated:42,provider:'private',instructions:'private',

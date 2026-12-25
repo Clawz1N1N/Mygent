@@ -29,7 +29,7 @@ function put(exports,text,alloc){
 
 // This adapter is evaluated by QuickJS in the Wasm instance. Validate the
 // supported argument forms inside the guest.
-import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,haystackAdapter,hermesAdapter,openaiFunctionAdapter,schemaToolAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter} from './plugin-adapter.js'
+import {vercelAdapter,langchainAdapter,pythonBindings,pythonModules,toolAdapter,piAdapter,smolClassAdapter,pythonAdapter,pythonAgentAdapter,pythonFunctionAdapter,haystackAdapter,hermesAdapter,openaiFunctionAdapter,schemaToolAdapter,sdkAdapter,adkAdapter,claudeAdapter,claudeJsAdapter,mcpAdapter,fastMcpAdapter} from './plugin-adapter.js'
 async function javascript(module,source,input,validate){
   // Resolve common standalone exports, CommonJS functions and OpenCode's
   // object-style tool({execute}) interface. There is no dynamic import bridge.
@@ -193,12 +193,15 @@ async function python(module,source,input,validate){
   const hermes=source.includes('.register_tool(')&&/^def register\(/m.test(source)
   const haystack=setup.includes('_mg_hay_')
   const openai=setup.includes('_mg_openai')
+  const fast=setup.includes('("fastmcp')
   const decorated=claude||!!setup||hermes
+  if(fast)source+='\n_mg_discover()\n'
   if(hermes)source+='\nregister(_MgHermes())\n'
   if(smol)source+="\n"+smolClassAdapter
   if(decorated)source=pythonAdapter+(agent?pythonAgentAdapter:'')+(claude?claudeAdapter:'')+
     (functions?pythonFunctionAdapter:'')+(hermes||haystack||openai?schemaToolAdapter:'')+
     (openai?openaiFunctionAdapter:'')+
+    (fast?fastMcpAdapter:'')+
     (haystack?haystackAdapter:'')+(hermes?hermesAdapter:'')+
     (setup?pythonModules+setup:'')+'\n__name__="mygent_tool"\n'+source
   if(validate){

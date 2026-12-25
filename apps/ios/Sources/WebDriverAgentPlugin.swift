@@ -230,7 +230,8 @@ private struct WDAStep {
                 budget -= name.utf8.count + expectation.utf8.count + 2
                 guard budget >= -1 else { throw LabError("Review one script of up to 16 KiB at a time.") }
                 checks.append((name, expectation))
-                labels.append("• \(expectation) · \(name)")
+                let label = expectation == "longPress" ? "longPress (0.8 s)" : expectation
+                labels.append("• \(label) · \(name)")
             }
             checkID = id
             review = heading + (batch ? "Run once? Gestures may change app data.\n" : "Run these read-only checks?\n") + labels.joined(separator: "\n")
@@ -511,7 +512,11 @@ private struct WDAStep {
                                     return true
                                 }
                                 let response: JSON
-                                if let direction = gesture.direction {
+                                if let gesture = gesture.nativeGesture {
+                                    var parameters = JSON()
+                                    if let seconds = gesture.seconds { parameters["duration"] = seconds }
+                                    response = try await call(base + "/wda/element/" + ref + "/" + gesture.route, parameters)
+                                } else if let direction = gesture.direction {
                                     response = try await call(base + "/wda/element/" + ref + "/swipe", ["direction": direction])
                                 } else {
                                     response = try await call(path + "click", [:])

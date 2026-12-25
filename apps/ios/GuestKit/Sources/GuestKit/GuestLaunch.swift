@@ -104,7 +104,8 @@ public struct RunnerStability {
 
 /// Element-scoped actions can only run once, followed by an observation.
 public enum RunnerGesture: String, Sendable, CaseIterable {
-    case tap, swipeUp, swipeDown, swipeLeft, swipeRight, select, deselect, turnOn, turnOff
+    case tap, doubleTap, twoFingerTap, longPress
+    case swipeUp, swipeDown, swipeLeft, swipeRight, select, deselect, turnOn, turnOff
 
     public var selection: Bool? {
         switch self {
@@ -126,6 +127,16 @@ public enum RunnerGesture: String, Sendable, CaseIterable {
 
     public var direction: String? {
         rawValue.hasPrefix("swipe") ? String(rawValue.dropFirst(5)).lowercased() : nil
+    }
+
+    // One WDA request per gesture. A double tap must never be split into two
+    // clicks, as the first click may already have navigated to another view.
+    public var nativeGesture: (route: String, seconds: Double?)? {
+        switch self {
+        case .doubleTap, .twoFingerTap: return (rawValue, nil)
+        case .longPress: return ("touchAndHold", 0.8)
+        default: return nil
+        }
     }
 
     public static func allowed(_ operation: String, next: String?, batch: Bool, element: String? = nil, nextElement: String? = nil) -> Bool {

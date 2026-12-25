@@ -2,6 +2,11 @@
 /target/
 /apps/rune/target/
 **/node_modules/
+__pycache__/
+/apps/web/mygent_ui.js
+/apps/web/mygent_ui_bg.wasm
+/apps/web/snippets/
+/apps/ios/Rune/
 .env
 .env.*
 !.env.example

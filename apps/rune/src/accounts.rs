@@ -64,6 +64,38 @@ pub mod host {
         token: Option<String>,
     }
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    fn host_files(root: &std::path::Path, os: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+        let (service, node) = match os {
+            "macos" => (root.join("../Resources/host"), root.join("../Helpers/node")),
+            "linux" => (
+                root.join("../lib/mygent"),
+                root.join("../lib/mygent/runtime/node"),
+            ),
+            _ => (root.to_owned(), root.join("runtime/node.exe")),
+        };
+        (service.join("tools/rune-subscriptions.mjs"), node)
+    }
+    #[cfg(all(
+        test,
+        any(target_os = "windows", target_os = "macos", target_os = "linux")
+    ))]
+    #[test]
+    fn unix_host_follows_the_executable_not_the_working_directory() {
+        let bin = std::path::Path::new("Mygent/bin");
+        let (script, node) = host_files(bin, "linux");
+        assert_eq!(
+            script,
+            bin.join("../lib/mygent/tools/rune-subscriptions.mjs")
+        );
+        assert_eq!(node, bin.join("../lib/mygent/runtime/node"));
+        let (script, node) = host_files(bin, "macos");
+        assert_eq!(
+            script,
+            bin.join("../Resources/host/tools/rune-subscriptions.mjs")
+        );
+        assert_eq!(node, bin.join("../Helpers/node"));
+    }
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     fn private() -> Result<Link, String> {
         use std::{
             io::{BufRead, BufReader, Read},
@@ -82,7 +114,13 @@ pub mod host {
         }
         let dir = std::env::current_exe().map_err(|_| "Cannot locate Mygent")?;
         let root = dir.parent().ok_or("Invalid Mygent directory")?;
-        let mut script = root.join("tools/rune-subscriptions.mjs");
+        let (mut script, mut node) = host_files(root, std::env::consts::OS);
+        if !script.is_file() && root.join("tools/rune-subscriptions.mjs").is_file() {
+            script = root.join("tools/rune-subscriptions.mjs");
+            node = root
+                .join("runtime")
+                .join(if cfg!(windows) { "node.exe" } else { "node" });
+        }
         if cfg!(debug_assertions) && !script.is_file() {
             script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../tools/rune-subscriptions.mjs")
@@ -91,8 +129,13 @@ pub mod host {
             return Err("Missing Mygent subscription host.".into());
         }
         let exe = if cfg!(windows) { "node.exe" } else { "node" };
-        let mut node = root.join("runtime").join(exe);
         if !node.is_file() {
+            if !cfg!(debug_assertions) && !cfg!(windows) {
+                return Err(
+                    "Bundled subscription runtime is missing. Restore the application files."
+                        .into(),
+                );
+            }
             node = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
                 .filter(|d| d.is_absolute())
                 .map(|d| d.join(exe))
@@ -108,6 +151,7 @@ pub mod host {
         let mut child = cmd
             .arg(&script)
             .env_remove("NODE_OPTIONS")
+            .env_remove("NODE_PATH")
             .env_remove("MYGENT_CLOUD_URL")
             .env_remove("MYGENT_CLOUD_TOKEN")
             .env_remove("MYGENT_CLOUD_PASSPHRASE")

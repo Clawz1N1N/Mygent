@@ -73,6 +73,12 @@ class Host(TestCase):
             self.assertEqual(list(libs), ["lib/arm64-v8a/libmygent_ui.so"])
             self.assertEqual(len(jars), 2)
             app = parse(manifest).find("application")
+            providers = {p.get(ns+"name"): p for p in app.findall("provider")}
+            for service in ("Share", "Clipboard"):
+                provider = providers[f"dev.rune.Rune{service}Provider"]
+                self.assertEqual(provider.get(ns+"authorities"), f"local.mygent.app.rune.{service.lower()}")
+                self.assertEqual(provider.get(ns+"exported"), "false")
+                self.assertEqual(provider.get(ns+"grantUriPermissions"), "true")
             screens = {a.get(ns+"name"): a for a in app.findall("activity")}
             self.assertEqual([k for k,v in screens.items() if v.get(ns+"exported") == "true"], [".RuneHost"])
             self.assertIsNotNone(screens[".RuneHost"].find("intent-filter"))

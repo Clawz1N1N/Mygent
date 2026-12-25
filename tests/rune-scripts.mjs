@@ -32,6 +32,14 @@ test('Rune Web worker accepts the same isolated JS and Python tools as the nativ
         const args=JSON.stringify(c.params)
         assert.equal(await run(c.lang,source,args),c.out)
         await assert.rejects(run(c.lang,source,JSON.stringify(c.bad)))
+        if(['fastmcp-server.py','fastmcp-tools.py','mcp-register.py'].includes(c.file)){
+          const twice='{"name":"twice","arguments":{"n":21}}'
+          assert.equal(await run('py',source,twice),'42')
+          for(const option of ['auth=True','task=True','timeout=2','output_schema={}','enabled=False']){
+            await assert.rejects(run('py',source.replace("title='Demo'",option),args))
+          }
+          await assert.rejects(run('py',source.replace("'plus'", "'twice'"),twice))
+        }
         if(c.file==='openai-function.py'){
           const call=(params=c.params,src=source)=>run('py',src,JSON.stringify(params))
           const root=source.replace('agents.tool import','agents import')

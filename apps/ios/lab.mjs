@@ -53,7 +53,8 @@ export function runner(bundleId,send=fetch){
     check(['status','start','end','capture','find','tap','type','swipe','check','batch'].includes(op),'Unknown test operation')
     const batch=op==='batch'
     const required=new Map([['select','selected'],['deselect','unselected'],['turnOn','on'],['turnOff','off']])
-    const gestures=new Set([...required.keys(),'tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
+    const nativeGestures=new Map([['doubleTap','doubleTap'],['twoFingerTap','twoFingerTap'],['longPress','touchAndHold']])
+    const gestures=new Set([...required.keys(),...nativeGestures.keys(),'tap','swipeUp','swipeDown','swipeLeft','swipeRight'])
     const observes=op=>['unique','visible','enabled','disabled','selected','absent'].includes(op)||batch&&['hidden','gone','ready','unselected','on','off'].includes(op)
     if(batch){
       check(Array.isArray(checks)&&checks.length>=2&&Buffer.byteLength(JSON.stringify({op,checks}))<=16*1024&&checks.every((item,i)=>
@@ -148,8 +149,12 @@ export function runner(bundleId,send=fetch){
                 signal?.throwIfAborted()
                 if(matched)return true
               }
-              const response=desired||item.expect==='tap'?await call(path+'click',{},'POST',signal):
-                await call(base+'/wda/element/'+ref+'/swipe',{direction:item.expect.slice(5).toLowerCase()},'POST',signal)
+              let response
+              if(desired||item.expect==='tap')response=await call(path+'click',{},'POST',signal)
+              else if(nativeGestures.has(item.expect)){
+                const args=item.expect==='longPress'?{duration:0.8}:{}
+                response=await call(base+'/wda/element/'+ref+'/'+nativeGestures.get(item.expect),args,'POST',signal)
+              }else response=await call(base+'/wda/element/'+ref+'/swipe',{direction:item.expect.slice(5).toLowerCase()},'POST',signal)
               check(response.sessionId===id,'Session changed after gesture. Inspect the app.')
             }
           }else{

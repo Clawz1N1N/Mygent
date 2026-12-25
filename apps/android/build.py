@@ -85,7 +85,7 @@ def jdk(tool):
 
 
 def rune_inputs(tmp, root):
-    """Opt-in native host. Keep existing grants and components in one manifest."""
+    """Keep existing grants and components alongside the native host."""
     manifest = ROOT / "AndroidManifest.xml"
     if root is None:
         return manifest, [], {}
@@ -114,6 +114,11 @@ def rune_inputs(tmp, root):
     app = tree.find("application")
     tree.getroot().insert(1, ET.Element("uses-permission", {a+"name": "android.permission.ACCESS_NETWORK_STATE"}))
     app.set(a+"extractNativeLibs", "true")
+    for purpose in ("Share", "Clipboard"):
+        ET.SubElement(app, "provider", {
+            a+"name": f"dev.rune.Rune{purpose}Provider",
+            a+"authorities": tree.getroot().attrib["package"] + ".rune." + purpose.lower(),
+            a+"exported": "false", a+"grantUriPermissions": "true"})
     ET.SubElement(app, "uses-library", {a+"name": "androidx.window.extensions", a+"required": "false"})
     main = app.find(f"activity[@{a}name='.MainActivity']")
     launcher = main.find("intent-filter")

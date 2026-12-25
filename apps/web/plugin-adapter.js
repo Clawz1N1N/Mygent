@@ -237,6 +237,9 @@ class _MgFunctionTool:
 class _MgMCP:
     def __init__(self,name=None,*,instructions=None): pass
     def tool(self,*a,**kw): return _mg_tool(*a,**kw)
+    def add_tool(self,fn,name=None,title=None,description=None):
+        if not callable(fn): raise TypeError()
+        _mg_strands(fn,name=name)
     def resource(self,*a,**kw): return lambda f:f
     def prompt(self,*a,**kw): return lambda f:f
 def _mg_invoke(text):
@@ -254,6 +257,43 @@ def _mg_invoke(text):
         except StopIteration as done: value=done.value
         else: raise TypeError()
     return value if isinstance(value,str) else _mg_json.dumps(value)
+`
+// FastMCP's filesystem provider discovers standalone definitions. In an
+// explicit server only its registered tools are public, not every decorator.
+export const fastMcpAdapter=String.raw`
+_mg_defs={}
+_mg_server=False
+def _mg_fast(name_or_fn=None,*,name=None,title=None,description=None,tags=None):
+    if isinstance(name_or_fn,str):
+        if name is not None: raise ValueError()
+        name,name_or_fn=name_or_fn,None
+    if name is not None and (not isinstance(name,str) or not name): raise ValueError()
+    if tags is not None and (not isinstance(tags,set) or any(not isinstance(t,str) for t in tags)): raise TypeError()
+    def register(fn):
+        if not callable(fn) or fn in _mg_defs: raise TypeError()
+        _mg_defs[fn]=name or fn.__name__
+        return fn
+    return register if name_or_fn is None else register(name_or_fn)
+class _MgFastTool:
+    @staticmethod
+    def from_function(fn,**kw):
+        if not callable(fn): raise TypeError()
+        return _mg_fast(fn,**kw)
+class _MgFastMCP(_MgMCP):
+    def __init__(self,name=None,*,instructions=None):
+        global _mg_server
+        if _mg_server: raise ValueError()
+        _mg_server=True
+    def add_tool(self,tool):
+        if not callable(tool): raise TypeError()
+        return _mg_strands(tool,name=_mg_defs.get(tool))
+    def tool(self,name_or_fn=None,**kw):
+        item=_mg_fast(name_or_fn,**kw)
+        if callable(name_or_fn): return self.add_tool(item)
+        return lambda fn:self.add_tool(item(fn))
+def _mg_discover():
+    if not _mg_server:
+        for fn,name in _mg_defs.items(): _mg_strands(fn,name=name)
 `
 export const smolClassAdapter=String.raw`
 def _mg_matches(kind,v):
@@ -526,7 +566,11 @@ class __mgMcpServer {
 
 // Shared allowlist. Only these local bindings are made available to MicroPython.
 export const pythonBindings=String.raw`
-fastmcp FastMCP _MgMCP
+fastmcp FastMCP _MgFastMCP
+fastmcp.tools tool _mg_fast
+fastmcp.tools.function_tool tool _mg_fast
+fastmcp.tools Tool _MgFastTool
+fastmcp.tools.base Tool _MgFastTool
 mcp.server FastMCP _MgMCP
 strands tool _mg_strands
 google.adk Agent _mg_adk_agent

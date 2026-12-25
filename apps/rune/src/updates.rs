@@ -1,4 +1,4 @@
-//! Package jobs set MYGENT_RUNE_PACKAGE and MYGENT_RUNE_VERSION for this target.
+//! The distribution job opts in. One GUI can serve different package formats.
 //! Never send development builds to an unrelated package.
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "../../desktop/src/release.rs"]
@@ -44,11 +44,76 @@ fn matches_target(asset: &str) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn package_name(os: &str, arch: &str, kind: &str) -> Option<String> {
+    let cpu = match arch {
+        "x86_64" => "x64",
+        "aarch64" => "arm64",
+        _ => return None,
+    };
+    match (os, kind) {
+        ("windows", "msi" | "exe") | ("linux", "AppImage" | "flatpak" | "tar.gz") => {
+            Some(format!("Mygent-{os}-{cpu}.{kind}"))
+        }
+        ("macos", _) => Some(
+            if cpu == "x64" {
+                "Mygent-macos-intel.dmg"
+            } else {
+                "Mygent-macos-apple-silicon.dmg"
+            }
+            .into(),
+        ),
+        _ => None,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn current_asset() -> Option<String> {
+    let package = option_env!("MYGENT_RUNE_PACKAGE")?;
+    if package != "desktop" {
+        return Some(package.to_owned());
+    }
+    let kind = match std::env::consts::OS {
+        "windows" => std::env::var("MYGENT_RUNE_FORMAT").ok()?,
+        "linux" if std::env::var("FLATPAK_ID").as_deref() == Ok("io.github.Clawz1N1N.Mygent") => {
+            "flatpak".into()
+        }
+        "linux" if std::env::var_os("APPIMAGE").is_some() => "AppImage".into(),
+        "linux" => "tar.gz".into(),
+        "macos" => "dmg".into(),
+        _ => return None,
+    };
+    package_name(std::env::consts::OS, std::env::consts::ARCH, &kind)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn package_selection_separates_hosts_and_architectures() {
+    for (os, arch, kind, expected) in [
+        ("windows", "x86_64", "exe", "Mygent-windows-x64.exe"),
+        ("windows", "x86_64", "msi", "Mygent-windows-x64.msi"),
+        (
+            "linux",
+            "aarch64",
+            "AppImage",
+            "Mygent-linux-arm64.AppImage",
+        ),
+        ("linux", "x86_64", "flatpak", "Mygent-linux-x64.flatpak"),
+        ("linux", "aarch64", "tar.gz", "Mygent-linux-arm64.tar.gz"),
+        ("macos", "x86_64", "dmg", "Mygent-macos-intel.dmg"),
+        ("macos", "aarch64", "dmg", "Mygent-macos-apple-silicon.dmg"),
+    ] {
+        assert_eq!(package_name(os, arch, kind).as_deref(), Some(expected));
+    }
+    assert!(package_name("windows", "x86_64", "tar.gz").is_none());
+    assert!(package_name("linux", "unknown", "AppImage").is_none());
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn check() -> Result<Option<Update>, String> {
-    let Some(asset) = option_env!("MYGENT_RUNE_PACKAGE") else {
+    let Some(asset) = current_asset() else {
         return Ok(None);
     };
-    if !matches_target(asset) {
+    if !matches_target(&asset) {
         return Err("Package does not match the current platform.".into());
     }
     let current = option_env!("MYGENT_RUNE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"));
@@ -68,14 +133,14 @@ pub fn check() -> Result<Option<Update>, String> {
         .limit(release::MAX_METADATA)
         .read_json()
         .map_err(|_| "Invalid release metadata.")?;
-    let info = release::latest(&data, current, asset)?;
+    let info = release::latest(&data, current, &asset)?;
     let Some(version) = info["version"].as_str() else {
         return Ok(None);
     };
     Ok(Some(Update {
         version: version.into(),
         notes: info["notes"].as_str().unwrap_or_default().into(),
-        asset: asset.into(),
+        asset,
         url: release_url(version),
     }))
 }

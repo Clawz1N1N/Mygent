@@ -2,9 +2,7 @@
 
 > These packages are built for verification from the development branch. All previous public releases have been withdrawn.
 
-The default Windows workflow now targets the [Rune client](../apps/rune/README.md). Its new packaging path is awaiting installed-machine verification.
-
-The legacy Windows packages, Linux tar.gz and AppImage, and macOS DMG include [Electron 45.8.1](https://github.com/electron/electron/releases/tag/v45.8.1). Packaging checks each archive against the SHA-256 for its architecture in [shell.rs](../apps/desktop/src/shell.rs). You can start these builds offline. Downloads of models, provider plugins and updates are separate. Flatpak uses the system browser.
+The manual desktop workflow targets Rune on Windows, macOS and Linux. Each package includes a private Node runtime for subscriptions. Provider downloads and account sign-in are separate. Native packages still need verification on the target systems. The legacy Windows option keeps the previous Electron and WebView2 hosts.
 
 For legacy builds, keep port 17347 available. To change the desktop data directory, set `MYGENT_DESKTOP_DATA` to an absolute private path. Protect this folder because it can contain saved browser sessions.
 
@@ -44,19 +42,18 @@ Use [Desktop distribution](https://github.com/Clawz1N1N/Mygent/actions/workflows
 
 ## Linux x64 and ARM64
 
-Choose the file matching your CPU. The tar.gz and AppImage both require system unzip, Chromium's shared libraries and a working sandbox. On first launch the executable verifies and extracts its embedded runtime under `~/.mygent/desktop`. Later launches reuse that local copy.
+Use the file matching your CPU. The tar.gz and AppImage targets use the system GTK 3 and WebKitGTK 4.1 libraries. The workflow targets Ubuntu 24.04 x64 and ARM64. Compatibility with older distributions is unverified.
 
-- **tar.gz** — Extract the archive into a writable directory and launch `./mygent`. The single executable includes its matching runtime so both travel together during an update.
-- **AppImage** — Restore the executable bit with `chmod +x Mygent-linux-x64.AppImage` or the ARM64 equivalent and open the file. If FUSE is unavailable, launch it with `--appimage-extract-and-run`.
-
-For the Flatpak, install the local bundle with `flatpak install --user ./Mygent-linux-x64.flatpak` or the ARM64 equivalent. Run `flatpak run io.github.Clawz1N1N.Mygent`. The bundle references the Freedesktop 25.08 runtime from Flathub. First installation can require network access. The Flatpak starts a local web host and asks the desktop portal to open it in the system browser. Use the loopback URL printed in the terminal if the portal cannot open it. For the integrated Chromium viewer and private CLI plugins use the tar.gz or AppImage. Use a fresh package for upgrades of AppImage and Flatpak installations.
+- **tar.gz** — Keep the extracted `bin`, `lib` and `share` folders together and start `./bin/mygent`.
+- **AppImage** — Make the matching file executable and launch it. Use `--appimage-extract-and-run` when FUSE is unavailable.
+- **Flatpak** — The bundle references GNOME Platform 49. Install it with `flatpak install --user ./Mygent-linux-x64.flatpak` or the ARM64 equivalent and run `flatpak run io.github.Clawz1N1N.Mygent`. The sandbox limits access to host applications, CLI profiles and display control.
 
 ## macOS Intel and Apple Silicon
 
-Mount the matching DMG, drag **Mygent.app** into **Applications**, eject the disk image and open Mygent from Finder. The app includes its Chromium helper and opens without Terminal. Mygent requires macOS 13 or later. The app is ad-hoc signed and lacks Apple notarization. Your system may restrict launching it.
+Mount the matching DMG, drag **Mygent.app** into **Applications**, eject the disk image and open Mygent from Finder. The native GUI opens from Finder. The subscription runtime is in Contents/Helpers. Mygent requires macOS 13 or later. The app is ad-hoc signed and lacks Apple notarization. Your system may restrict launching it.
 
 ## Package checks
 
-The manual workflow includes a [Windows MSI smoke test](../tools/windows/smoke-hosted.ps1) for folder selection, shortcuts, runtime files and uninstall on a disposable GitHub runner. The [Unix packaging tool](../tools/unix_runtime.py) verifies the Linux archives and checks both macOS binaries before signing the app. The workflow runs the version command for the x64 AppImage, tarball and Intel app, validates Linux desktop entries and verifies both disk images. These checks do not establish successful installation on a user's machine.
+The manual workflow includes a [Windows MSI smoke test](../tools/windows/smoke-hosted.ps1) for folder selection, shortcuts, runtime files and uninstall on a disposable GitHub runner. The [Unix host preparation script](../tools/rune_unix.py) checks the official Node archive digest and the native macOS CPU before signing. The Linux jobs target each CPU on its own runner.
 
-The [release assembly tool](../tools/release_apps.py) expects the Linux tarballs alongside the AppImage and Flatpak files extracted from the desktop workflow artifacts. It checks the embedded Linux runtimes and bundled web assets again before copying the tarballs. For development builds launched directly from Cargo on Linux or macOS, set `MYGENT_RUNTIME_ZIP` to the absolute path to the matching official archive for offline startup. Otherwise the unpackaged host can download it on first launch.
+Extract the desktop workflow artifacts including their SHA-256 receipts into a private directory. The [release assembly tool](../tools/release_apps.py) uses them to check for file changes and checks the expected platform layouts. The receipts stay out of releases. Use artifacts from trusted workflows only. Receipts distributed alongside files do not authenticate their publisher.

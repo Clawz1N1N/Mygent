@@ -9,6 +9,7 @@ import sys
 import time
 
 COARSE_RGB = bytes(i & 0xf0 for i in range(256))
+POINTERS = ("click", "scroll", "hover")
 
 
 class Refused(Exception):
@@ -139,10 +140,16 @@ class Windows:
             self.gui.DeleteObject(bitmap.GetHandle())
 
     def pointer(self, target, point, a):
+        require(not any(self.api.GetAsyncKeyState(k) & 0x8000 for k in (1, 2, 4, 5, 6)),
+                "Release mouse buttons and refresh the frame.")
+        hit = self.gui.WindowFromPoint(point)
+        require(hit and self.gui.GetAncestor(hit, 2) == target[0] and self.foreground(target))
         self.api.SetCursorPos(point)
         hit = self.gui.WindowFromPoint(point)
         require(hit and self.gui.GetAncestor(hit, 2) == target[0] and self.foreground(target))
         require(self.api.GetCursorPos() == point)
+        if a["type"] == "hover":
+            return
         if a["type"] == "scroll":
             self.send(self.Mouse(0, 0, -120 * a["dy"], 0x800))
         else:
@@ -214,9 +221,13 @@ class Mac:
     def pointer(self, target, point, a):
         q = self.q
         ax = self.ax
+        require(not any(q.CGEventSourceButtonState(q.kCGEventSourceStateCombinedSessionState, i)
+                        for i in range(5)), "Release mouse buttons and refresh the frame.")
         err, element = ax.AXUIElementCopyElementAtPosition(ax.AXUIElementCreateSystemWide(), *point, None)
         require(not err and ax.AXUIElementGetPid(element, None) == (0, target[1]))
         self.post(q.CGEventCreateMouseEvent(None, q.kCGEventMouseMoved, point, 0))
+        if a["type"] == "hover":
+            return
         if a["type"] == "scroll":
             self.post(q.CGEventCreateScrollWheelEvent(None, q.kCGScrollEventUnitLine, 1, -a["dy"]))
             return
@@ -298,11 +309,16 @@ class X11:
         return Image.frombytes("RGB", (w, h), reply.data, "raw", "BGRX")
 
     def pointer(self, target, point, a):
+        buttons = (self.X.Button1Mask | self.X.Button2Mask | self.X.Button3Mask |
+                   self.X.Button4Mask | self.X.Button5Mask)
+        require(not self.root.query_pointer().mask & buttons, "Release mouse buttons and refresh the frame.")
         self.xtest.fake_input(self.d, self.X.MotionNotify, x=point[0], y=point[1])
         window = self.root.query_pointer().child
         while window and window != target[0]:
             window = window.query_pointer().child
         require(window and self.foreground(target))
+        if a["type"] == "hover":
+            return
         if a["type"] == "scroll":
             button, count = (5 if a["dy"] > 0 else 4), abs(a["dy"])
         else:
@@ -346,6 +362,7 @@ class Session:
         self.targets = {}
         self.target = self.rect = None
         self.signature = None
+        self.hovered = None
 
     def start(self, preview_only=False):
         self.preview_only = preview_only
@@ -440,7 +457,9 @@ class Session:
         require(self.target is None or self.target == target)
         self.target = target
         self.issued = time.monotonic()
-        if settle:
+        hover = self.hovered
+        self.hovered = None
+        if settle or hover is not None:
             # Never steal focus back after an action opens another window.
             require(self.desktop.foreground(target))
         else:
@@ -449,6 +468,13 @@ class Session:
         _, _, w, h = self.rect
         require(0 < w <= 16384 and 0 < h <= 16384 and w * h <= 33554432,
                 "Unsupported window size.")
+        # A change in highlight alone is too early to observe a delayed menu.
+        # Only an explicit hover waits, charging any host round trip to the delay.
+        if hover is not None:
+            remaining = hover + .550 - time.monotonic()
+            if remaining > 0:
+                time.sleep(remaining)
+            self.guard()
         # A changed preview can return immediately. A slow repaint gets a
         # short, bounded backoff. Retain no raw pixels between requests.
         started = time.monotonic()
@@ -484,10 +510,13 @@ class Session:
     def act(self, actions):
         require(not self.preview_only, "Read-only window check.")
         require(self.rect is not None, "Refresh the frame before acting.")
+        require(all(a["type"] in (*POINTERS, "text", "key") for a in actions))
+        require(len(actions) == 1 or not any(a["type"] == "hover" for a in actions),
+                "Review the result of hovering before another action.")
         self.focus()
         self.guard()
         x, y, w, h = self.rect
-        pointers = [a for a in actions if a["type"] in ("click", "scroll")]
+        pointers = [a for a in actions if a["type"] in POINTERS]
         self.check_scene(w, h, pointers, partial=False)
         next_action = 0
         for i, a in enumerate(actions):
@@ -497,14 +526,16 @@ class Session:
                 time.sleep(remaining)
             self.guard()
             next_action = time.monotonic() + .016
-            if i and a["type"] in ("click", "scroll"):
+            if i and a["type"] in POINTERS:
                 self.check_scene(w, h, [a], partial=True)
             if isinstance(self.desktop, Windows):
                 self.desktop.ready()
-            if a["type"] in ("click", "scroll"):
+            if a["type"] in POINTERS:
                 point = (x + int((a["x"] + .5) * w / self.size[0]),
                          y + int((a["y"] + .5) * h / self.size[1]))
                 self.desktop.pointer(self.target, point, a)
+                if a["type"] == "hover":
+                    self.hovered = time.monotonic()
             elif a["type"] == "key":
                 self.desktop.key(a["key"])
             elif a["type"] == "text":

@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+env:
+  MYGENT_RUNE_PACKAGE: desktop
+  MYGENT_RUNE_VERSION: '0.6.0'
+
 jobs:
   windows:
     if: inputs.platform == 'all' || inputs.platform == 'windows' || inputs.platform == 'windows-legacy'
@@ -56,22 +60,30 @@ jobs:
           $options = @{}
           if ($env:MYGENT_PLATFORM -ne 'windows-legacy') { $options.RuneBinary = 'target/release/mygent-rune.exe' }
           ./tools/windows/smoke-hosted.ps1 -Path Mygent-windows-x64.msi @options
+          foreach ($file in 'Mygent-windows-x64.exe','Mygent-windows-x64.msi') {
+            (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() | Set-Content -LiteralPath "$file.sha256" -Encoding ascii
+          }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Mygent-windows-x64-portable
-          path: Mygent-windows-x64.exe
+          path: |
+            Mygent-windows-x64.exe
+            Mygent-windows-x64.exe.sha256
           if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Mygent-windows-x64-msi
-          path: Mygent-windows-x64.msi
+          path: |
+            Mygent-windows-x64.msi
+            Mygent-windows-x64.msi.sha256
           if-no-files-found: error
   macos:
     if: inputs.platform == 'all' || inputs.platform == 'macos'
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 90
     env:
       MACOSX_DEPLOYMENT_TARGET: '13.0'
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -79,102 +91,108 @@ jobs:
       - name: Compile, ad-hoc sign and verify both disk images
         run: |
           set -euo pipefail
-          rustup target add x86_64-apple-darwin aarch64-apple-darwin
-          cargo build --locked -p mygent --release --target x86_64-apple-darwin --target aarch64-apple-darwin
+          rustup toolchain install 1.99.1 --profile minimal --target x86_64-apple-darwin,aarch64-apple-darwin
+          cargo +1.99.1 build --manifest-path apps/rune/Cargo.toml --bin mygent-rune --locked --release --target x86_64-apple-darwin --target aarch64-apple-darwin
           for arch in x86_64 aarch64; do
             label=intel
             cpu=x64
             if [[ "$arch" == aarch64 ]]; then label=apple-silicon; cpu=arm64; fi
             stage="$RUNNER_TEMP/Mygent-$label"
-            python3 tools/unix_runtime.py "darwin-$cpu" "target/$arch-apple-darwin/release/mygent" "$stage"
+            python3 tools/rune_unix.py "darwin-$cpu" "target/$arch-apple-darwin/release/mygent-rune" "$stage"
             if [[ "$arch" == x86_64 ]]; then
               "$stage/image/Mygent.app/Contents/MacOS/Mygent" --version
             fi
             dmg="Mygent-macos-$label.dmg"
             hdiutil create -srcfolder "$stage/image" -volname Mygent -format UDZO "$dmg"
             hdiutil verify "$dmg"
+            shasum -a 256 "$dmg" | cut -d ' ' -f1 > "$dmg.sha256"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: Mygent-macos-dmg
-          path: Mygent-macos-*.dmg
+          path: |
+            Mygent-macos-*.dmg
+            Mygent-macos-*.dmg.sha256
           if-no-files-found: error
   linux:
     if: inputs.platform == 'all' || inputs.platform == 'linux'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, arch: x86_64}
+          - {os: ubuntu-24.04-arm, arch: aarch64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - name: Build offline tarballs, AppImages and browser-based Flatpaks for x64 and ARM64
+      - name: Prepare native Rune tarball, AppImage and Flatpak
         env:
+          ARCH: ${{ matrix.arch }}
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends flatpak squashfs-tools librsvg2-bin desktop-file-utils
-          rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
-          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-          export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
-          cargo build --locked -p mygent --release --target x86_64-unknown-linux-musl --target aarch64-unknown-linux-musl
+          sudo apt-get install -y --no-install-recommends flatpak squashfs-tools librsvg2-bin desktop-file-utils \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-x11-dev libwayland-dev libx11-xcb-dev libasound2-dev libvulkan-dev
+          test "$(uname -m)" = "$ARCH"
+          rustup toolchain install 1.99.1 --profile minimal
+          cargo +1.99.1 build --manifest-path apps/rune/Cargo.toml --locked --release --bin mygent-rune
           id=io.github.Clawz1N1N.Mygent
-          for arch in x86_64 aarch64; do
-            label=x64
-            asset=657374641
-            digest=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
-            if [ "$arch" = aarch64 ]; then
-              label=arm64
-              asset=657373827
-              digest=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900
-            fi
-            app="$RUNNER_TEMP/$arch.AppDir"
-            bundle="$RUNNER_TEMP/$arch-package"
-            host="target/$arch-unknown-linux-musl/release/mygent"
-            python3 tools/unix_runtime.py "linux-$label" "$host" "$bundle"
-            mv "$bundle/Mygent-linux-$label.tar.gz" ./
-            mkdir -p "$app/usr/bin" "$app/usr/share/applications" "$app/usr/share/icons/hicolor/256x256/apps"
-            install -m755 "$bundle/mygent" "$app/usr/bin/mygent"
-            icon="$app/usr/share/icons/hicolor/256x256/apps/$id.png"
-            rsvg-convert -w 256 -h 256 apps/web/mark.svg -o "$icon"
-            entry="$app/usr/share/applications/$id.desktop"
-            printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Mygent' 'Exec=mygent' "Icon=$id" 'Terminal=false' 'Categories=Development;' > "$entry"
-            desktop-file-validate "$entry"
-            cp "$entry" "$app/"
-            cp "$icon" "$app/"
-            cp "$icon" "$app/.DirIcon"
-            printf '%s\n' '#!/bin/sh' 'exec "$APPDIR/usr/bin/mygent" "$@"' > "$app/AppRun"
-            chmod +x "$app/AppRun"
-            runtime="$RUNNER_TEMP/runtime-$arch"
-            gh api -H 'Accept: application/octet-stream' "repos/AppImage/type2-runtime/releases/assets/$asset" > "$runtime"
-            echo "$digest  $runtime" | sha256sum -c -
-            image="Mygent-linux-$label.AppImage"
-            mksquashfs "$app" "$RUNNER_TEMP/$arch.squashfs" -root-owned -noappend -comp gzip -no-progress
-            cat "$runtime" "$RUNNER_TEMP/$arch.squashfs" > "$image"
-            chmod 755 "$image"
-            if [ "$arch" = x86_64 ]; then
-              "./$image" --appimage-extract-and-run --version
-              tar -xzf "Mygent-linux-$label.tar.gz" -C "$RUNNER_TEMP" mygent
-              "$RUNNER_TEMP/mygent" --version
-            fi
-            stage="$RUNNER_TEMP/flatpak-$arch"
-            repo="$RUNNER_TEMP/repo-$arch"
-            mkdir -p "$stage"
-            cp -a "$app/usr" "$stage/files"
-            # Flatpak uses the portal to open a system browser.
-            install -m755 "$host" "$stage/files/bin/mygent"
-            sed -i 's/Terminal=false/Terminal=true/' "$stage/files/share/applications/$id.desktop"
-            printf '%s\n' '[Application]' "name=$id" "runtime=org.freedesktop.Platform/$arch/25.08" "sdk=org.freedesktop.Sdk/$arch/25.08" > "$stage/metadata"
-            flatpak build-finish --command=mygent --share=network "$stage"
-            flatpak build-export --arch="$arch" "$repo" "$stage"
-            flatpak build-bundle --arch="$arch" --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo "$repo" "Mygent-linux-$label.flatpak" "$id"
-            test -s "Mygent-linux-$label.flatpak"
+          arch=$ARCH
+          label=x64
+          asset=657374641
+          digest=617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46
+          if [ "$arch" = aarch64 ]; then
+            label=arm64
+            asset=657373827
+            digest=9a72a744d221576c9347ec074243acc5c3c7568896b12714e0e82e9f0bf47900
+          fi
+          app="$RUNNER_TEMP/$arch.AppDir"
+          python3 tools/rune_unix.py "linux-$label" target/release/mygent-rune "$app"
+          mkdir -p "$app/usr/share/applications" "$app/usr/share/icons/hicolor/256x256/apps"
+          icon="$app/usr/share/icons/hicolor/256x256/apps/$id.png"
+          rsvg-convert -w 256 -h 256 apps/web/mark.svg -o "$icon"
+          entry="$app/usr/share/applications/$id.desktop"
+          printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Mygent' 'Exec=mygent' "Icon=$id" 'Terminal=false' 'Categories=Development;' > "$entry"
+          desktop-file-validate "$entry"
+          cp "$entry" "$app/"
+          cp "$icon" "$app/"
+          cp "$icon" "$app/.DirIcon"
+          printf '%s\n' '#!/bin/sh' 'exec "$APPDIR/usr/bin/mygent" "$@"' > "$app/AppRun"
+          chmod +x "$app/AppRun"
+          runtime="$RUNNER_TEMP/runtime-$arch"
+          gh api -H 'Accept: application/octet-stream' "repos/AppImage/type2-runtime/releases/assets/$asset" > "$runtime"
+          echo "$digest  $runtime" | sha256sum -c -
+          image="Mygent-linux-$label.AppImage"
+          mksquashfs "$app" "$RUNNER_TEMP/$arch.squashfs" -root-owned -noappend -comp gzip -no-progress
+          cat "$runtime" "$RUNNER_TEMP/$arch.squashfs" > "$image"
+          chmod 755 "$image"
+          "./$image" --appimage-extract-and-run --version
+          tar -czf "Mygent-linux-$label.tar.gz" -C "$app/usr" bin lib share
+          tar -tzf "Mygent-linux-$label.tar.gz" | grep -x 'lib/mygent/tools/rune-subscriptions.mjs'
+          "$app/usr/bin/mygent" --version
+          stage="$RUNNER_TEMP/flatpak-$arch"
+          repo="$RUNNER_TEMP/repo-$arch"
+          mkdir -p "$stage"
+          cp -a "$app/usr" "$stage/files"
+          printf '%s\n' '[Application]' "name=$id" "runtime=org.gnome.Platform/$arch/49" "sdk=org.gnome.Sdk/$arch/49" > "$stage/metadata"
+          flatpak build-finish --command=mygent --share=network --share=ipc --socket=wayland --socket=fallback-x11 --device=dri --socket=pulseaudio "$stage"
+          flatpak build-export --arch="$arch" "$repo" "$stage"
+          flatpak build-bundle --arch="$arch" --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo "$repo" "Mygent-linux-$label.flatpak" "$id"
+          test -s "Mygent-linux-$label.flatpak"
+          for file in "$image" "Mygent-linux-$label.tar.gz" "Mygent-linux-$label.flatpak"; do
+            sha256sum "$file" | cut -d ' ' -f1 > "$file.sha256"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: Mygent-linux-AppImage-Flatpak
+          name: Mygent-linux-${{ matrix.arch }}-Rune
           path: |
             Mygent-linux-*.AppImage
             Mygent-linux-*.flatpak
             Mygent-linux-*.tar.gz
+            Mygent-linux-*.sha256
           if-no-files-found: error

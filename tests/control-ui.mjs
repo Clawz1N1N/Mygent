@@ -2,8 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {chromium} from 'playwright-core'
 import {serve} from '../tools/control-host.mjs'
-import {captureDelay,localBatch,visualPlan} from '../apps/web/control-core.js'
+import {captureDelay,localBatch,visualPlan,describe,instructions} from '../apps/web/control-core.js'
 import {visionPayload} from '../apps/web/vision.js'
+
+test('Hover is offered only for desktop approval with a single preview-bound point',()=>{
+  const frame={width:64,height:48},desktop={...frame,hover:true}
+  const hover={type:'hover',x:63,y:47}
+  const plan=JSON.stringify({summary:'Inspect menu',actions:[hover]})
+  assert.doesNotMatch(instructions(frame),/hover/)
+  assert.match(instructions(desktop),/without clicking/)
+  assert.throws(()=>visualPlan(plan,frame))
+  assert.deepEqual(visualPlan(plan,desktop).actions,[hover])
+  assert.equal(describe(hover),'Hover (63, 47)')
+  assert.deepEqual(localBatch('наведи 63 47',desktop),[hover])
+  for(const bad of ['hover 64 0','hover 1 2 3','hover 0 0\nkey tab']){
+    assert.throws(()=>localBatch(bad,desktop))
+  }
+})
 
 test('Screen planning validates model suggestions and attaches pixels to the last user turn only',()=>{
   const frame={width:640,height:480}
@@ -153,6 +168,16 @@ test('Computer use previews screenshots and sends only a confirmed, rescaled bat
       {type:'click',x:300,y:180,button:'left',count:1},
       {type:'text',text:'Hello'},{type:'key',key:'tab'}
     ])
+    const preview=dialog.locator('canvas')
+    await preview.click({position:{x:30,y:30},modifiers:['Shift']})
+    await preview.click({position:{x:31,y:31}})
+    assert.equal(await dialog.locator('li').count(),1)
+    assert.match(await dialog.locator('output').textContent(),/Hover needs its own frame/)
+    await button('Run · 1').click()
+    await dialog.getByText(/Actions sent · 1/).waitFor()
+    assert.match(confirmations.at(-1),/Hover \(/)
+    assert.equal(calls.at(-2).actions[0].type,'hover')
+    assert.equal(calls.at(-1).settle,true)
     await page.setViewportSize({width:360,height:740})
     assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1))
     const stopped=page.waitForResponse(r=>r.url().endsWith('/control/stop'))

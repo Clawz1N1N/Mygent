@@ -272,7 +272,10 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
     if(canvas.height!==height)canvas.height=height
     canvas.getContext('2d').drawImage(src,0,0,canvas.width,canvas.height)
     if(live&&frame?.w===w&&frame.h===h)return
-    frame={width:canvas.width,height:canvas.height,w,h}
+    frame={width:canvas.width,height:canvas.height,w,h,hover:controller===api&&!!session&&!stream}
+    canvas.title=frame.hover?'Click to plan a click. Shift-click to inspect a hover menu.':'Click to plan a click.'
+    canvas.setAttribute('aria-label','Window preview. '+canvas.title)
+    goal.placeholder=frame.hover?'hover 150 80':'click 150 80\ntext Hello\nkey tab'
     renew(id,began)
     if(!live)status.textContent='Frame ready. Remove private information before sharing with a model.'
   }
@@ -367,9 +370,14 @@ export async function openControl({route,recover,onLimits,onReport,snapshotUrl})
   }
   canvas.onclick=e=>{
     if(!frame||active||actions.length>=8)return
+    const hover=e.shiftKey&&frame.hover
+    if(actions[0]?.type==='hover'||(hover&&actions.length)){
+      status.textContent='Hover needs its own frame. Run or clear the current plan first.'
+      return
+    }
     freeze()
     const {x,y}=point(canvas,e)
-    actions=validateActions([...actions,{type:'click',x,y}],frame);paint()
+    actions=validateActions([...actions,{type:hover?'hover':'click',x,y}],frame);paint()
   }
   canvas.onpointermove=e=>{
     const p=point(canvas,e)

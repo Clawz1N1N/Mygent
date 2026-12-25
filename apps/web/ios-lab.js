@@ -70,6 +70,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
   const choices=batch?new Map([...states,['tap','Tap once']]):guest?guestChecks:checks
   const required=new Map([['select','selected'],['deselect','unselected'],['turnOn','on'],['turnOff','off']])
   if(batch&&!scene)choices.set('select','Select if needed').set('deselect','Deselect if needed')
+    .set('doubleTap','Double tap').set('twoFingerTap','Two-finger tap').set('longPress','Long press (0.8 s)')
     .set('turnOn','Turn switch on if needed').set('turnOff','Turn switch off if needed')
   if(batch&&!scene)for(const dir of ['Up','Down','Left','Right'])choices.set('swipe'+dir,'Swipe '+dir.toLowerCase())
   const limit=batch?Infinity:4
@@ -145,7 +146,7 @@ function reviewCheck(bundle,goal,signal,library=false,guest=false,batch=false,sc
       }
       if(batch&&(values.length<2||values.some(({element,expect},i)=>!/^[a-zA-Z0-9_.-]{1,128}$/.test(element)||
         !states.has(expect)&&!states.has(values[i+1]?.expect)))){
-        info.textContent='Use at least two steps and follow every tap'+(scene?'':' or swipe')+' with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
+        info.textContent='Use at least two steps and follow every gesture with a check. IDs allow letters A–Z, numbers, dots, underscores and hyphens.'
         return
       }
       if(batch&&new TextEncoder().encode(JSON.stringify({op:'batch',checks:values})).length>16*1024){

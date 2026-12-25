@@ -20,6 +20,10 @@ pub(super) struct Panel {
 mod web {
     use wasm_bindgen::prelude::*;
     #[wasm_bindgen(inline_js = r#"
+export async function workspacePresent(){
+  try{return (await indexedDB.databases()).some(db=>db.name==='mygent.chat')}
+  catch{return false}
+}
 export async function oldChats(max){
   const db=await new Promise((resolve,reject)=>{
     const req=indexedDB.open("mygent.chat")
@@ -58,6 +62,8 @@ export async function oldChats(max){
 }
 "#)]
     extern "C" {
+        #[wasm_bindgen(catch,js_name=workspacePresent)]
+        pub async fn present() -> Result<JsValue, JsValue>;
         #[wasm_bindgen(catch,js_name=oldChats)]
         pub async fn read(max: u32) -> Result<String, JsValue>;
     }
@@ -184,6 +190,21 @@ fn known(s: &State) -> HashSet<[u8; 32]> {
         .collect()
 }
 impl State {
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn discover_workspace(handle: AppHandle<State>) {
+        wasm_bindgen_futures::spawn_local(async move {
+            if web::present().await.ok().and_then(|v| v.as_bool()) == Some(true) {
+                handle.update(|s, _| s.previous_workspace = true);
+            }
+        });
+    }
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn review_workspace(&mut self) {
+        self.devices.open = true;
+        self.history = false;
+        self.previous_workspace = false;
+        self.browse_history(None);
+    }
     fn browse_history(&mut self, file: Option<rune::FileHandle>) {
         if self.devices.running || self.devices.migration.busy {
             return;

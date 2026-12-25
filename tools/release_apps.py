@@ -7,19 +7,17 @@ from pathlib import Path
 import argparse
 import copy
 import hashlib
+import json
 import plistlib
 import shutil
+import tarfile
 import tomllib
 import zipfile
-
-if __package__:
-    from .unix_runtime import verify_linux
-else:
-    from unix_runtime import verify_linux
 
 root = Path(__file__).resolve().parents[1]
 version = tomllib.loads((root / "apps/desktop/Cargo.toml").read_text(encoding="utf8"))["package"]["version"]
 web = {p.name: p.read_bytes() for p in (root / "apps/web").iterdir() if p.is_file() and p.suffix != ".md"}
+host_files = json.loads((root / "tools/windows/rune-files.json").read_text())
 
 
 def check(ok, message):
@@ -33,10 +31,61 @@ def unique(folder, name):
     return hits[0]
 
 
+def desktop_input(folder, name):
+    """Compare extracted files with the original CI receipt. Receipts stay out of dist."""
+    src = unique(folder, name)
+    receipt = unique(folder, name + ".sha256").read_text(encoding="ascii").strip()
+    with src.open("rb") as stream:
+        check(hashlib.file_digest(stream, "sha256").hexdigest() == receipt, "Desktop digest mismatch " + name)
+    return src
+
+
 def verify_web(archive, prefix):
     check(archive.testzip() is None, "Invalid archive")
     for name, data in web.items():
         check(archive.read(prefix + name) == data, "Stale asset " + name)
+
+
+def verify_elf(header, arch):
+    machine = {"x64": 62, "arm64": 183}[arch]
+    check(len(header) >= 64 and header[:6] == b"\x7fELF\x02\x01" and
+          int.from_bytes(header[18:20], "little") == machine, "Incorrect ELF architecture")
+
+
+def verify_linux(package, arch):
+    """Read each regular file once. Never unpack a supplied tarball."""
+    prefix = "lib/mygent/"
+    required = {"bin/mygent", prefix + "runtime/node", prefix + "Node-LICENSE",
+                "share/applications/io.github.Clawz1N1N.Mygent.desktop",
+                "share/icons/hicolor/256x256/apps/io.github.Clawz1N1N.Mygent.png"}
+    modules = {prefix + name: root / name for name in host_files}
+    remaining = required.union(modules)
+    for index, item in enumerate(package):
+        check(index < 128, "Too many Linux entries")
+        name = item.name
+        if item.isdir():
+            check(any(p.startswith(name + "/") for p in required.union(modules)), "Invalid Linux directory")
+            continue
+        check(name in remaining and item.isfile() and 0 < item.size <= 256 * 1024 * 1024,
+              "Unexpected, duplicate or empty Linux member")
+        remaining.remove(name)
+        with package.extractfile(item) as stream:
+            if name in modules:
+                expected = modules[name].read_bytes()
+                check(item.size == len(expected) and stream.read() == expected, "Stale host module " + name)
+            elif name in ("bin/mygent", prefix + "runtime/node"):
+                check(item.mode & 0o7777 == 0o755, "Incorrect Linux permissions")
+                verify_elf(stream.read(64), arch)
+    check(not remaining, "Incomplete Linux package")
+
+
+def verify_windows(binary):
+    offset = int.from_bytes(binary[60:64], "little")
+    check(binary.startswith(b"MZ") and offset >= 64 and binary[offset:offset+6] == b"PE\0\0\x64\x86" and
+          binary[offset+92:offset+94] == b"\x02\x00", "Expected a Windows x64 GUI launcher")
+    check(b"NODE_SEA_BLOB" in binary and b"mygent-rune.exe" in binary, "Missing native Windows host")
+    for name in host_files + ["tools/windows/rune-entry.mjs"]:
+        check((root / name).read_bytes() in binary, "Stale portable module " + name)
 
 
 def verify_ios(z, prefix, device):
@@ -61,22 +110,21 @@ def package(desktop, ios):
 
     for arch in ("x64", "arm64"):
         dst = path("linux-" + arch + ".tar.gz")
-        src = unique(desktop, dst.name)
-        binary = verify_linux(src, "linux-" + arch)
-        check(all(data in binary for data in web.values()), "Stale Linux host")
+        src = desktop_input(desktop, dst.name)
+        with tarfile.open(src, "r|gz") as archive:
+            verify_linux(archive, arch)
         shutil.copyfile(src, dst)
 
-    win = unique(desktop, "Mygent-windows-x64.exe")
+    win = desktop_input(desktop, "Mygent-windows-x64.exe")
     binary = win.read_bytes()
-    check(binary.startswith(b"MZ") and all(data in binary for data in web.values()), "Stale Windows host")
-    check(binary[-16:] == b"MYGENT-RUNTIME01", "Missing offline Windows runtime")
-    length = int.from_bytes(binary[-24:-16], "little")
-    check(0 < length < len(binary) - 24 and hashlib.sha256(binary[-24-length:-24]).hexdigest()
-          == "79952d052efe63056a11e868b1261585222a2bad42591d92ee90e7c0e10d1178", "Invalid Windows runtime")
+    verify_windows(binary)
     shutil.copyfile(win, path("windows-x64.exe"))
     apk = root / "apps/android/build/mygent-debug.apk"
     with zipfile.ZipFile(apk) as z:
         verify_web(z, "assets/")
+        for abi, arch in (("arm64-v8a", "arm64"), ("x86_64", "x64")):
+            with z.open(f"lib/{abi}/libmygent_ui.so") as lib:
+                verify_elf(lib.read(64), arch)
     shutil.copyfile(apk, path("android-debug.apk"))
     prefix = "Mygent.xcarchive/Products/Applications/Mygent.app/"
     ipa = path("ios-unsigned.ipa")
@@ -98,7 +146,7 @@ def package(desktop, ios):
     files += [f"linux-{arch}.{kind}" for arch in ("x64", "arm64") for kind in ("AppImage", "flatpak")]
     for suffix in files:
         dest = path(suffix)
-        src = unique(desktop, dest.name)
+        src = desktop_input(desktop, dest.name)
         check(src.stat().st_size > 1000000, "Unexpected package size")
         data = src.read_bytes()
         if suffix.endswith(".dmg"):

@@ -2,7 +2,7 @@ name: GitHub Pages
 on:
   push:
     branches: [main]
-    paths: ['apps/web/**', 'tools/build-shell.mjs', 'tools/service-worker.js', '.github/workflows/pages.yml']
+    paths: ['apps/web/**', 'apps/rune/**', 'tools/rune-targets.sh', 'tools/rune-web-assets.mjs', 'tools/build-shell.mjs', 'tools/service-worker.js', '.github/workflows/pages.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
       name: github-pages
       url: ${{ steps.publish.outputs.page_url }}
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -25,9 +25,11 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - name: Prepare locked Rune browser runtime
+        run: bash tools/rune-targets.sh pages
       - id: bundle
         run: |
-          node tools/build-shell.mjs --pages
+          node tools/build-shell.mjs --pages --rune
           git diff --exit-code -- apps/web/sw.js
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:

@@ -272,6 +272,7 @@ impl Vm {
         let hermes = hermes_tool(src);
         let haystack = setup.contains("_mg_hay_");
         let openai = setup.contains("_mg_openai");
+        let fast = setup.contains("(\"fastmcp");
         let decorated = claude || !setup.is_empty() || hermes;
         let code = if decorated {
             let mut code = adapter("pythonAdapter").to_owned();
@@ -290,6 +291,9 @@ impl Vm {
             if openai {
                 code.push_str(adapter("openaiFunctionAdapter"))
             }
+            if fast {
+                code.push_str(adapter("fastMcpAdapter"))
+            }
             if hermes {
                 code.push_str(adapter("hermesAdapter"))
             }
@@ -302,6 +306,9 @@ impl Vm {
             }
             code.push_str("\n__name__='mygent_tool'\n");
             code.push_str(src);
+            if fast {
+                code.push_str("\n_mg_discover()\n")
+            }
             if hermes {
                 code.push_str("\nregister(_MgHermes())\n")
             }
@@ -749,7 +756,8 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
         "py" if src.contains("langchain_core.tools") || src.contains("autogen_core.tools") => {
             40_000_000
         }
-        "py" if src.contains("mcp.server") || src.contains("fastmcp") => 32_000_000,
+        "py" if src.contains("fastmcp") => 45_000_000,
+        "py" if src.contains("mcp.server") => 32_000_000,
         "py" if src.contains("smolagents") => 45_000_000,
         "py" if src.contains("google.adk") || src.contains("pydantic_ai") => 36_000_000,
         "py" if src.contains("claude_agent_sdk") => {
@@ -854,6 +862,27 @@ pub fn execute(kind: &str, bytes: &[u8], input: &str, validate: bool) -> Res<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fastmcp_tools() {
+        let cases: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../../tests/rune-script-cases.json")).unwrap();
+        for c in cases.iter().filter(|c| {
+            matches!(
+                c["file"].as_str(),
+                Some("fastmcp-server.py" | "fastmcp-tools.py" | "mcp-register.py")
+            )
+        }) {
+            let source = c["source"].as_str().unwrap();
+            let args = c["params"].to_string();
+            let call = |code: &str, input: &str| execute("py", code.as_bytes(), input, false);
+            assert!(execute("py", source.as_bytes(), "", true).is_ok());
+            assert_eq!(call(source, &args).unwrap(), c["out"]);
+            assert!(call(source, &c["bad"].to_string()).is_err());
+            let guarded = source.replace("title='Demo'", "auth=True");
+            assert_ne!(guarded, source);
+            assert!(call(&guarded, &args).is_err());
+        }
+    }
     #[test]
     fn openai_function_tool() {
         let cases: Vec<serde_json::Value> =

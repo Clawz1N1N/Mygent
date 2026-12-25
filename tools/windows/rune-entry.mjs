@@ -67,6 +67,7 @@ export async function startInstalled(executable,root=join(dirname(executable),'r
 if(isSea()){
   try{
     const keys=getAssetKeys()
+    process.env.MYGENT_RUNE_FORMAT=keys.length?'exe':'msi'
     const root=keys.length?await portableRoot(join(homedir(),'.mygent','rune','portable'),keys,getRawAsset):undefined
     process.exitCode=await startInstalled(process.execPath,root)
   }

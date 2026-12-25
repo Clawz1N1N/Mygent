@@ -112,6 +112,20 @@ test('Only a matching preview can be reused, and a static frame renews its one-u
   assert.equal(calls.at(-1).reuse,undefined)
 })
 
+test('A desktop hover cannot carry a click or skip the next preview',async t=>{
+  const {start,post,calls}=await fixture(t)
+  const {session}=await start()
+  const frame=(await post('frame',{session,target:'a'})).headers.get('x-frame-id')
+  const act=actions=>post('act',{session,frame,actions})
+  const hover={type:'hover',x:79,y:41},click={...hover,type:'click'}
+  for(const actions of [[hover,click],[click,hover],[{...hover,count:1}],[{...hover,x:80}]]){
+    assert.equal((await act(actions)).status,400)
+  }
+  assert.equal((await act([hover])).status,200)
+  assert.deepEqual(calls.at(-1).actions,[hover])
+  assert.equal((await act([click])).status,409)
+})
+
 test('Stop interrupts a busy control session and late replies cannot reopen it',async t=>{
   const waiting=Promise.withResolvers(),started=Promise.withResolvers()
   const {start,post,closed}=await fixture(t,{override:request=>{
@@ -131,6 +145,51 @@ test('Stop interrupts a busy control session and late replies cannot reopen it',
 })
 
 // A private synthetic framebuffer and input recorder. Never enumerate, capture or control a desktop.
+test('Windows, macOS and X11 hover emit only motion and refuse to drag a held button',
+  {skip:!process.env.MYGENT_TEST_CONTROL_PYTHON},async t=>{
+    const code=String.raw`
+import sys, importlib.util
+from types import SimpleNamespace as Obj
+spec = importlib.util.spec_from_file_location("ctrl", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+target, point = (1, 23), (31, 42)
+moves = []
+for held in [False, True]:
+    win = m.Windows.__new__(m.Windows)
+    win.api = Obj(GetAsyncKeyState=lambda k: 0x8000 if held and k == 1 else 0,
+                  SetCursorPos=moves.append, GetCursorPos=lambda: point)
+    win.gui = Obj(WindowFromPoint=lambda pt: 4, GetAncestor=lambda child, mode: target[0])
+    mac = m.Mac.__new__(m.Mac)
+    mac.q = Obj(kCGEventSourceStateCombinedSessionState=0, kCGEventMouseMoved=5,
+                CGEventSourceButtonState=lambda source, index: held and index == 0,
+                CGEventCreateMouseEvent=lambda _,kind,pt,button: pt if kind == 5 else None)
+    mac.ax = Obj(AXUIElementCopyElementAtPosition=lambda *args: (0, 1),
+                 AXUIElementCreateSystemWide=lambda: 1, AXUIElementGetPid=lambda *args: (0,target[1]))
+    mac.post = moves.append
+    x = m.X11.__new__(m.X11)
+    x.X = Obj(Button1Mask=256, Button2Mask=512, Button3Mask=1024, Button4Mask=2048,
+              Button5Mask=4096, MotionNotify=6)
+    x.d = None
+    x.root = Obj(query_pointer=lambda: Obj(mask=256 if held else 0, child=target[0]))
+    x.xtest = Obj(fake_input=lambda _,kind,x,y:moves.append((x,y) if kind == 6 else None))
+    for adapter in [win,mac,x]:
+        adapter.foreground = lambda t: t == target
+        moves.clear()
+        try:
+            adapter.pointer(target,point,{"type":"hover"})
+            assert not held and moves == [point]
+        except m.Refused:
+            assert held and moves == []
+sys.stdin.buffer.readline()
+m.reply({"checked":6})
+sys.stdin.buffer.readline()
+`
+    const worker=desktopWorker((bin,args,opts)=>spawn(bin,[...args.slice(0,-1),'-c',code,args.at(-1)],opts))
+    t.after(()=>worker.close())
+    assert.equal((await worker.call({op:'test'})).checked,6)
+  })
+
 test('Python worker streams synthetic JPEG frames, maps coordinates and rejects focus loss',
   {skip:!process.env.MYGENT_TEST_CONTROL_PYTHON},async t=>{
     const code=String.raw`
@@ -164,10 +223,16 @@ class Fake:
     def capture(self, t, w, h):
         self.captures += 1
         if self.captures == 4: self.base.paste("black",(0,0,100,100))
+        if getattr(self, "popup", None) and m.time.now >= self.popup:
+            self.base.paste("green",(2100,900,3200,1800))
+            self.popup = None
         return self.base.copy()
     def pointer(self, t, pt, action):
         assert pt == (3099, 1819)
         assert not getattr(self, "stale", False), "stale input injected"
+        if action["type"] == "hover":
+            self.popup = m.time.now + .5
+            return
         self.presses += 1
         if getattr(self, "navigate", False):
             assert action.get("button") == "right"
@@ -244,6 +309,15 @@ for line in sys.stdin.buffer:
     const result=await worker.call({...fast,actions:Array(8).fill(fast.actions[0])})
     assert.equal(result.unchanged,true)
     assert.equal(result.waitMs,7*16+16+32+64)
+    const hover={type:'hover',x:1599,y:899}
+    await assert.rejects(worker.call({...fast,actions:[hover,fast.actions[0]]}),/result of hovering/)
+    const last=await worker.call({op:'metrics'})
+    const menu=await worker.call({...fast,actions:[hover]})
+    assert.ok(menu.bytes.length>0)
+    assert.equal(menu.waitMs,550)
+    const opened=await worker.call({op:'metrics'})
+    assert.equal(opened.presses,last.presses)
+    assert.equal(opened.captures-last.captures,2)
     await worker.call({op:'replace'})
     await assert.rejects(worker.call(fast),/contents changed/)
     await worker.call(next)

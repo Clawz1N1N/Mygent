@@ -173,7 +173,7 @@ export async function serve({port=17350,worker=desktopWorker,now=Date.now,portal
         const f=s.frame
         check(f&&data.frame===f.id&&now()-f.issued<frameTtlMs,409,'Refresh the frame before acting.')
         let actions
-        try{actions=validateActions(data.actions,f)}catch{throw new ControlError(400,'Invalid action.')}
+        try{actions=validateActions(data.actions,{...f,hover:true})}catch{throw new ControlError(400,'Invalid action.')}
         check(actions.length>0)
         s.frame=null
         await s.worker.call({op,actions})

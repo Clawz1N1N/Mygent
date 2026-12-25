@@ -1,6 +1,48 @@
 [
   {
     "lang": "py",
+    "file": "fastmcp-server.py",
+    "source": "from fastmcp import FastMCP\nfrom fastmcp.tools import Tool, tool\n@tool\ndef hidden(n): return -1\nasync def increment(n): return n+1\nm=FastMCP('Math')\nm.add_tool(Tool.from_function(increment,name='plus',title='Demo'))\n@m.tool(tags={'numbers'})\ndef twice(n): return 2*n",
+    "params": {"name":"plus","arguments":{"n":41}},
+    "bad": {"name":"hidden","arguments":{"n":1}},
+    "out": "42"
+  },
+  {
+    "lang": "py",
+    "file": "fastmcp-tools.py",
+    "source": "from fastmcp.tools.function_tool import tool as define\n@define('plus',title='Demo',tags={'math','demo'})\ndef add(a,b): return a+b\n@define\ndef twice(n): return 2*n",
+    "params": {"name":"plus","arguments":{"a":26,"b":16}},
+    "bad": {"name":"add","arguments":{"a":3,"b":7}},
+    "out": "42"
+  },
+  {
+    "lang": "py",
+    "file": "mcp-register.py",
+    "source": "from mcp.server.mcpserver import MCPServer\nm=MCPServer('Math')\ndef increment(n): return n+1\nm.add_tool(fn=increment,name='plus',title='Demo')\n@m.tool()\ndef twice(n): return 2*n",
+    "params": {"name":"plus","arguments":{"n":41}},
+    "bad": {"name":"increment","arguments":{"n":1}},
+    "out": "42"
+  },
+  {
+    "lang": "py",
+    "file": "greeting.py",
+    "url": "https://raw.githubusercontent.com/PrefectHQ/fastmcp/45c67f35d4c12980e2343a231c3549a12e79c9d4/examples/filesystem-provider/components/tools/greeting.py",
+    "sha256": "a2ef0407e05c557de3a44a0972a6332a277d6c67f11d10333688067ca0742147",
+    "params": {"name":"farewell","arguments":{"name":"Ada"}},
+    "bad": {"name":"_format_message","arguments":{"msg":"private"}},
+    "out": "Goodbye, Ada!"
+  },
+  {
+    "lang": "py",
+    "file": "calculator.py",
+    "url": "https://raw.githubusercontent.com/PrefectHQ/fastmcp/45c67f35d4c12980e2343a231c3549a12e79c9d4/examples/filesystem-provider/components/tools/calculator.py",
+    "sha256": "adf11d9ac4b2e2a3cae46a66deee434a17b3f7fbf9a934611ea489c049e73204",
+    "params": {"name":"add-numbers","arguments":{"a":33,"b":9}},
+    "bad": {"name":"add","arguments":{"a":1,"b":1}},
+    "out": "42"
+  },
+  {
+    "lang": "py",
     "file": "openai-function.py",
     "source": "import json\nfrom agents.tool import FunctionTool as Tool\nfrom agents.tool_context import ToolContext\nasync def total(ctx: ToolContext, args: str):\n    assert ctx.tool_arguments==args\n    return ctx.tool_name+':'+str(sum(row['value'] for row in json.loads(args)['rows']))\nschema={'type':'object','properties':{'rows':{'type':'array','items':{'type':'object','properties':{'value':{'type':'integer'}}}}}}\ncalc=Tool(name='total',description='Sum rows',params_json_schema=schema,on_invoke_tool=total)",
     "params": {"rows":[{"value":6},{"value":7}]},

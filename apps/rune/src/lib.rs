@@ -125,6 +125,8 @@ struct State {
     nav: projects::Navigation,
     #[cfg(target_arch = "wasm32")]
     voice: voice::Voice,
+    #[cfg(target_arch = "wasm32")]
+    previous_workspace: bool,
     visible: usize,
     catalog: catalog::Catalog,
     instruction: TextEdit,
@@ -559,6 +561,13 @@ fn api_response(
 use wasm_bindgen::prelude::*;
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen(
+    inline_js = "export function open_workspace(){window.open('./index.html','_blank','noopener,noreferrer')}"
+)]
+extern "C" {
+    fn open_workspace();
+}
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen(
     inline_js = "export async function browser_reply(data){const a=JSON.parse(data),q=a.pop();const s=await LanguageModel.create({initialPrompts:a});try{return await s.prompt(q.content)}finally{s.destroy()}}"
 )]
 extern "C" {
@@ -692,6 +701,10 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .on_edit(|s: &mut State| &mut s.query),
         )
         .child(projects::history(s, &search));
+    #[cfg(target_arch = "wasm32")]
+    let side = side.child(button("workspace", "Web workspace", false, s.dark, |_| {
+        open_workspace()
+    }));
     #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
     let side = side.child(button("computer-use", "Computer use", false, s.dark, |s| {
         s.control.open = true;
@@ -1046,6 +1059,16 @@ fn view(s: &State, cx: &mut Cx<State>) -> El {
                         .color(t.text),
                 ),
         );
+        #[cfg(target_arch = "wasm32")]
+        if s.previous_workspace && s.chats.iter().all(|c| c.messages.is_empty()) {
+            body = body.child(button(
+                "review-workspace",
+                "Review previous web chats",
+                false,
+                s.dark,
+                State::review_workspace,
+            ));
+        }
     } else {
         // Rendering a large conversation never needs to lay out every prior turn.
         let start = chat.messages.len().saturating_sub(s.visible) & !1;
@@ -1256,6 +1279,10 @@ fn app() -> App<State> {
     app.init(move || {
         cloud::startup(&handle);
         let (store, state) = session::Store::open();
+        #[cfg(target_arch = "wasm32")]
+        if state.chats.iter().all(|c| c.messages.is_empty()) {
+            State::discover_workspace(handle.clone());
+        }
         let current = &state.chats[state.active];
         let active_endpoint = state
             .api_base
@@ -1302,6 +1329,8 @@ fn app() -> App<State> {
             nav: Default::default(),
             #[cfg(target_arch = "wasm32")]
             voice: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            previous_workspace: false,
             visible: 40,
             catalog: catalog::Catalog::new(state.effort),
             edit: TextEdit::new(current.draft.clone()),

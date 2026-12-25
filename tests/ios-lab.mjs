@@ -64,6 +64,12 @@ function fixture(){
       case 'POST /session/B-13/wda/element/A-12/swipe':
         assert.deepEqual(body,{direction:'left'})
         break
+      case 'POST /session/B-13/wda/element/A-12/doubleTap':
+      case 'POST /session/B-13/wda/element/A-12/twoFingerTap':
+      case 'POST /session/B-13/wda/element/A-12/touchAndHold':
+        assert.deepEqual(body,path.endsWith('/touchAndHold')?{duration:0.8}:{})
+        state.afterTap?.()
+        break
       case 'POST /session/B-13/appium/settings':assert.equal(body.settings.screenshotQuality,0);break
       case 'GET /session/B-13/screenshot':
         value='iVBORw0KGgo='
@@ -261,6 +267,33 @@ test('A WDA batch uses one target session, repeats only observations and reports
   await run({op:'end'})
 })
 
+for(const [expect,route] of [['doubleTap','doubleTap'],['twoFingerTap','twoFingerTap'],['longPress','touchAndHold']]){
+  test(expect+' sends one scoped gesture, even with delayed observations, and never retries lost input',async()=>{
+    const {run,calls,state}=fixture()
+    const gesture={...tap,expect}
+    for(const checks of [[gesture,tap,visible],[visible,gesture],[{...gesture,duration:9},visible]]){
+      await assert.rejects(run({op:'batch',checks}),/Invalid batch/)
+    }
+    assert.deepEqual(calls,[])
+    await run({op:'start'})
+    await assert.rejects(run({op:'check',checks:[gesture]}),/Invalid assertions/)
+    const batch=()=>run({op:'batch',checks:[gesture,visible]})
+    const sent=()=>calls.filter(c=>c==='POST /session/B-13/wda/element/A-12/'+route).length
+    assert.deepEqual((await batch()).passed,[false])
+    assert.equal(sent(),0)
+    state.enabled=true
+    state.delayed=true
+    assert.deepEqual((await batch()).passed,[true,true])
+    assert.equal(sent(),1)
+    state.afterTap=()=>{state.bundleId='com.other.app'}
+    await assert.rejects(batch(),/foreground/)
+    assert.equal(sent(),2)
+    assert.equal(calls.filter(c=>c.endsWith('/click')).length,0)
+    state.bundleId=bundleId
+    await run({op:'end'})
+  })
+}
+
 test('Reviewed element swipe runs once and must be followed by a read-only check',async()=>{
   const {run,calls,state}=fixture()
   const swipe={...tap,expect:'swipeLeft'}
@@ -276,6 +309,53 @@ test('Reviewed element swipe runs once and must be followed by a read-only check
   assert.equal(calls.filter(c=>c.endsWith('/click')).length,0)
   await run({op:'end'})
 })
+
+test('The browser lab offers native gestures, requires assertions and reviews the target before a batch',
+  {skip:!process.env.CHROMIUM_PATH,timeout:25000},async t=>{
+    const {chromium}=await import('playwright-core')
+    const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH})
+    t.after(()=>browser.close())
+    const page=await browser.newPage()
+    page.setDefaultTimeout(4000)
+    const {run,calls,state}=fixture()
+    state.enabled=true
+    const confirmations=[]
+    page.on('dialog',async dialog=>{confirmations.push(dialog.message());await dialog.accept()})
+    await page.route('**/*',async route=>{
+      const request=route.request()
+      if(request.url()===origin+'/')
+        return route.fulfill({contentType:'text/html',body:'<main></main>'})
+      if(request.url()===origin+'/ios-lab.js')
+        return route.fulfill({contentType:'text/javascript',path:'apps/web/ios-lab.js'})
+      if(request.url()!=='http://127.0.0.1:17351/test')return route.abort()
+      const headers={'access-control-allow-origin':origin,'access-control-allow-headers':'Authorization, Content-Type'}
+      if(request.method()==='OPTIONS')return route.fulfill({headers,status:204})
+      return route.fulfill({headers,json:await run(request.postDataJSON())})
+    })
+    await page.goto(origin)
+    await page.evaluate(async()=>{(await import('/ios-lab.js')).mountIosLab(document.querySelector('main'))})
+    const click=name=>page.getByRole('button',{name,exact:true}).click()
+    await page.getByPlaceholder('One local helper only').fill('a'.repeat(48))
+    await click('Check runner')
+    await click('Start test')
+    await click('Run fast batch')
+    const dialog=page.locator('dialog[open]')
+    await dialog.locator('input').first().fill(tap.element)
+    await dialog.locator('input').last().fill(visible.element)
+    const first=dialog.locator('select').first()
+    for(const op of ['twoFingerTap','doubleTap','longPress'])await first.selectOption(op)
+    await dialog.locator('select').last().selectOption('tap')
+    await click('Run checks')
+    assert.match(await dialog.locator('output').innerText(),/gesture/)
+    assert.ok(!calls.some(c=>c.endsWith('/touchAndHold')))
+    await dialog.locator('select').last().selectOption('visible')
+    await click('Run checks')
+    await page.locator('main output').filter({hasText:'longPress continueButton'}).waitFor()
+    assert.match(confirmations.at(-1),/local\.mygent\.app.+longPress.+continueButton/s)
+    assert.equal(calls.filter(c=>c.endsWith('/touchAndHold')).length,1)
+    await click('End test')
+    await page.locator('main output').filter({hasText:'Test ended'}).waitFor()
+  })
 
 test('Batch validates every step before starting, including checks after taps',async()=>{
   const {run,calls}=fixture()

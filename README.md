@@ -123,12 +123,12 @@ Pair trusted devices in **Devices**, compare verification codes and enable live 
 
 [Desktop installation for development builds](docs/desktop-distribution.md)
 
-The following table describes packages built from this branch. Desktop, web and mobile clients have separate local profiles. Back up your existing chats before moving between them.
+The following table describes the Rune targets configured on this branch. Their final packages and physical device behavior still need verification. Desktop, web and mobile clients have separate local profiles. Back up your existing chats before moving between them.
 
 | Platform | Entry point |
 |---|---|
-| Windows x64 | The per-user MSI lets you choose a folder and shortcuts. The portable EXE extracts its embedded runtime locally. Both include Electron, are unsigned and support a WebView2 fallback for a specific Chromium startup failure. |
-| Linux x64 and ARM64 | Extract the tar.gz and run `./mygent`, or make the AppImage executable. The Flatpak uses a local web host and your system browser via the desktop portal. Desktop control requires X11. |
+| Windows x64 | The per-user MSI lets you choose a folder and shortcuts. The portable EXE extracts its embedded runtime locally. The default workflow selects Rune. The legacy Windows option keeps the previous Electron and WebView2 clients. |
+| Linux x64 and ARM64 | Extract the tar.gz and run `./bin/mygent`, or make the AppImage executable. The native Flatpak targets GNOME Platform 49. Desktop control requires X11. |
 | macOS Intel and Apple Silicon | Mount the matching DMG and drag **Mygent.app** into Applications. The build is ad-hoc signed without Apple notarization. |
 | Android 14+ | Install the debug APK for testing. Background connection is optional. Android can still suspend the process. |
 | iPhone and iPad | Sign the unsigned IPA including its Live Activity extension with compatible provisioning profiles, or build in Xcode. Device testing requires a separately signed WebDriverAgent runner. Launching guests requires LiveContainer. |
